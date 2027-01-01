@@ -40,6 +40,28 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled = true
+        // Strip unused AndroidX / Play Services locale strings; app UI is English.
+        resourceConfigurations += listOf("en")
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native .so libraries (libflutter, libapp, ML Kit OCR)
+            // with DEFLATE inside the APK (~60% smaller download size).
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/*.kotlin_module",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "**/*.proto",
+            )
+        }
     }
 
     signingConfigs {
