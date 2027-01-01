@@ -30,20 +30,29 @@ void main(){
       tester.view.resetDevicePixelRatio();
     });
     final flutterRoot=Platform.environment['FLUTTER_ROOT'];
-    expect(flutterRoot,isNotNull,reason:'Flutter SDK path required for screenshot fonts');
-    final font=File('$flutterRoot/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf');
-    expect(font.existsSync(),isTrue,reason:'Roboto font not found in Flutter SDK');
+    expect(flutterRoot,isNotNull,reason:'Flutter SDK path required for screenshot icon font');
     final iconFont=File('$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
     expect(iconFont.existsSync(),isTrue,reason:'Flutter Material icon font is unavailable');
     await tester.runAsync(() async {
-      final robotoBytes=font.readAsBytesSync();
-      final iconsBytes=iconFont.readAsBytesSync();
-      final robotoLoader=FontLoader('Roboto')
-        ..addFont(Future<ByteData>.value(ByteData.sublistView(robotoBytes)));
       final iconLoader=FontLoader('MaterialIcons')
-        ..addFont(Future<ByteData>.value(ByteData.sublistView(iconsBytes)));
-      await robotoLoader.load();
+        ..addFont(Future<ByteData>.value(ByteData.sublistView(iconFont.readAsBytesSync())));
       await iconLoader.load();
+
+      final interLoader=FontLoader('Inter');
+      for(final name in const ['Inter-Regular.ttf','Inter-Medium.ttf','Inter-SemiBold.ttf','Inter-Bold.ttf']){
+        final f=File('assets/fonts/$name');
+        expect(f.existsSync(),isTrue,reason:'Missing bundled font $name');
+        interLoader.addFont(Future<ByteData>.value(ByteData.sublistView(f.readAsBytesSync())));
+      }
+      await interLoader.load();
+
+      final manropeLoader=FontLoader('Manrope');
+      for(final name in const ['Manrope-Medium.ttf','Manrope-SemiBold.ttf','Manrope-Bold.ttf','Manrope-ExtraBold.ttf']){
+        final f=File('assets/fonts/$name');
+        expect(f.existsSync(),isTrue,reason:'Missing bundled font $name');
+        manropeLoader.addFont(Future<ByteData>.value(ByteData.sublistView(f.readAsBytesSync())));
+      }
+      await manropeLoader.load();
     });
     final store=PortfolioStore();await store.loadDemo();
     await store.upsertBeneficiary(const BeneficiaryRecord(
@@ -111,8 +120,7 @@ void main(){
     for(final page in pages){
       final repaintKey=GlobalKey();
       await tester.pumpWidget(RepaintBoundary(key:repaintKey,child:
-        MaterialApp(theme:LG.theme.copyWith(textTheme:LG.theme.textTheme.apply(fontFamily:'Roboto'),
-          primaryTextTheme:LG.theme.primaryTextTheme.apply(fontFamily:'Roboto')),
+        MaterialApp(theme:LG.theme,
           debugShowCheckedModeBanner:false,home:page.$2)));
       await tester.pumpAndSettle();
       final boundary=tester.renderObject<RenderRepaintBoundary>(find.byKey(repaintKey));

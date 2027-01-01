@@ -527,10 +527,10 @@ class HistoricalTrendScreen extends StatelessWidget {
                         children: [
                       const Text('RECORDED NET WORTH TREND',
                           style: TextStyle(
-                              color: Colors.white70,
+                              color: LG.onDarkMuted,
                               fontSize: 11,
-                              letterSpacing: 1.4,
-                              fontWeight: FontWeight.w800)),
+                              letterSpacing: 1.1,
+                              fontWeight: FontWeight.w700)),
                       const SizedBox(height: 12),
                       SizedBox(
                           height: 120,
@@ -540,12 +540,14 @@ class HistoricalTrendScreen extends StatelessWidget {
                                   s.netWorthUgx.toDouble()
                               ],
                               lineColor: LG.gold,
-                              fillColor: LG.gold.withValues(alpha: 0.2))),
+                              fillColor: LG.gold.withValues(alpha: 0.18))),
                       const SizedBox(height: 10),
                       Text(
                           '${LG.money(snapshots.first.netWorthUgx, compact: true)} → ${LG.money(snapshots.last.netWorthUgx, compact: true)}',
                           style: const TextStyle(
-                              color: Colors.white, fontWeight: FontWeight.w800)),
+                              color: LG.onDark,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: LG.tabular)),
                     ])),
                 const SizedBox(height: 18),
                 const SectionTitle('Snapshots'),
@@ -608,6 +610,7 @@ class AssetPerformanceScreen extends StatelessWidget {
         return WealthPage(
             title: 'Performance',
             subtitle: asset.name,
+            showSubtitleInline: true,
             children: [
               SoftCard(
                   color: LG.navy,
@@ -616,21 +619,22 @@ class AssetPerformanceScreen extends StatelessWidget {
                       children: [
                     const Text('CURRENT ATTRIBUTABLE VALUE',
                         style: TextStyle(
-                            color: Colors.white70,
+                            color: LG.onDarkMuted,
                             fontSize: 11,
-                            letterSpacing: 1.3,
-                            fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 10),
+                            letterSpacing: 1.1,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
                     Text(LG.money(asset.attributableUgx),
                         style: const TextStyle(
-                            color: Colors.white,
+                            color: LG.onDark,
                             fontSize: 28,
-                            fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 10),
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: LG.tabular)),
+                    const SizedBox(height: 8),
                     Text(
                         'Valued ${LG.date(asset.valuedAt)} · ${asset.status.name}',
                         style: const TextStyle(
-                            color: Colors.white70, fontSize: 12)),
+                            color: LG.onDarkMuted, fontSize: 12)),
                   ])),
               const SizedBox(height: 18),
               const SectionTitle('Return measures'),

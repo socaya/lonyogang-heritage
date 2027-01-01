@@ -73,34 +73,42 @@ class DataSyncStatusScreen extends StatelessWidget {
                 const SizedBox(height: 18),
                 const SectionTitle('Local state'),
                 SoftCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                     child: Column(children: [
                   InfoLabel(
                       label: 'Owner name',
                       value: store.state.ownerName.isEmpty
                           ? 'Not set'
                           : store.state.ownerName),
+                  const Divider(),
                   InfoLabel(
                       label: 'Onboarding',
                       value: store.state.onboardingDone
                           ? 'Complete'
                           : 'Incomplete'),
+                  const Divider(),
                   InfoLabel(
                       label: 'Demo data loaded',
                       value: store.isDemo ? 'Yes' : 'No'),
+                  const Divider(),
                   InfoLabel(
                       label: 'Last saved',
                       value: lastSaved == null
                           ? 'Never'
                           : '${LG.date(lastSaved)} at ${lastSaved.hour.toString().padLeft(2, '0')}:${lastSaved.minute.toString().padLeft(2, '0')}'),
-                  if (store.outbox != null)
+                  if (store.outbox != null) ...[
+                    const Divider(),
                     InfoLabel(
                         label: 'Queued sync changes',
                         value: store.outbox!.length.toString()),
-                  if (store.loadError != null)
+                  ],
+                  if (store.loadError != null) ...[
+                    const Divider(),
                     InfoLabel(
                         label: 'Last error',
                         value: store.loadError!,
                         valueColor: LG.negative),
+                  ],
                 ])),
                 if (store.loadError != null) ...[
                   const SizedBox(height: 10),
@@ -183,10 +191,14 @@ class _RemoteStatusCard extends StatelessWidget {
     final service = sync;
     if (service == null) {
       return const SoftCard(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Column(children: [
         InfoLabel(label: 'Cloud sync', value: 'Not connected'),
+        Divider(),
         InfoLabel(label: 'Server account', value: 'Not configured'),
+        Divider(),
         InfoLabel(label: 'Multi-device access', value: 'Not available'),
+        Divider(),
         InfoLabel(label: 'Server-backed recovery', value: 'Not available'),
       ]));
     }

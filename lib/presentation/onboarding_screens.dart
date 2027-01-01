@@ -51,8 +51,8 @@ class _SplashScreenState extends State<SplashScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Spacer(flex: 2),
-                const Center(child: BrandMark(height: 72)),
-                const SizedBox(height: 36),
+                const Center(child: BrandMark.hero()),
+                const SizedBox(height: 28),
                 const Center(
                   child: Text(
                     'Your wealth, in one steady view.',
@@ -110,18 +110,13 @@ class _CreateAccountStep1ScreenState extends State<CreateAccountStep1Screen> {
 
   @override
   Widget build(BuildContext context) => AppPage(
-        appBar: AppHeader(step: 1, totalSteps: 2, showBrand: true),
+        appBar: const AppHeader(step: 1, totalSteps: 2, showBrand: true),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Create your account',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          const Text(
-            'Set up a private LonyoGang owner profile. This is a design preview — no live account is registered yet.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          const PageHeading(
+            'Create your account',
+            hint:
+                'Set up a private LonyoGang owner profile. In local-only mode no live account is registered until a backend is configured.',
           ),
-          const SizedBox(height: 24),
           const StepProgress(
               currentStep: 1, totalSteps: 2, eyebrow: 'Account details'),
           const SizedBox(height: 22),
@@ -338,16 +333,11 @@ class _CreateAccountStep2ScreenState extends State<CreateAccountStep2Screen> {
   Widget build(BuildContext context) => AppPage(
         appBar: const AppHeader(step: 2, totalSteps: 2),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Secure your account',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          const Text(
-            'Choose how you want to unlock your device copy. Server-backed passkey enrolment is not available yet; this preview protects data on-device only.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          const PageHeading(
+            'Secure your account',
+            hint:
+                'Choose how you want to unlock your device copy. Local vault encryption can also be managed anytime under More → Encryption.',
           ),
-          const SizedBox(height: 24),
           const StepProgress(
               currentStep: 2, totalSteps: 2, eyebrow: 'Security'),
           const SizedBox(height: 22),
@@ -580,15 +570,14 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   Widget build(BuildContext context) => AppPage(
         appBar: const AppHeader(),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Verify your identity',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          Text(
-              'Enter the six-digit code we would send to ${widget.channel}. The preview does not send a real code — any six digits will proceed the design flow.',
-              style: const TextStyle(color: LG.muted, fontSize: 14, height: 1.5)),
-          const SizedBox(height: 28),
+          PageHeading(
+            'Verify your identity',
+            subtitle: 'Code sent to ${widget.channel}',
+            showSubtitleInline: true,
+            hint:
+                'Enter the six-digit verification code sent to ${widget.channel}. In local-only preview mode any six digits proceed the flow.',
+          ),
+          const SizedBox(height: 12),
           _OtpBoxes(controller: controller, focusNode: focus),
           if (_error != null) ...[
             const SizedBox(height: 10),
@@ -778,18 +767,13 @@ class _SignInScreenState extends State<SignInScreen> {
     return AppPage(
         appBar: const AppHeader(),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Welcome back',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          Text(
-            hasBackend
+          PageHeading(
+            'Welcome back',
+            hint: hasBackend
                 ? 'Sign in to your LonyoGang owner profile to sync your encrypted portfolio.'
                 : 'Sign in to your LonyoGang owner profile. In local-only mode no credentials leave this device.',
-            style: const TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 6),
           Form(
             key: form,
             autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -933,16 +917,12 @@ class _RecoverAccountScreenState extends State<RecoverAccountScreen> {
   Widget build(BuildContext context) => AppPage(
         appBar: const AppHeader(),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Recover access',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          const Text(
-            'Enter the email or phone number you used when you set up your account. If it matches, we would send recovery instructions there.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          const PageHeading(
+            'Recover access',
+            hint:
+                'Enter the email or phone number associated with your account. For privacy, we do not confirm whether an account exists.',
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 6),
           Form(
             key: form,
             child: FormFieldBlock(
@@ -1060,16 +1040,12 @@ class _PasswordResetCompleteScreenState
   Widget build(BuildContext context) => AppPage(
         appBar: const AppHeader(),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text('Choose a new password',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          const Text(
-            'Paste the reset code from the email the server sent you. All existing sessions are revoked when the password changes.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          const PageHeading(
+            'Choose a new password',
+            hint:
+                'Paste the reset code from your email and choose a new password. Existing sessions are revoked automatically.',
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 6),
           Form(
             key: form,
             autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -1164,13 +1140,11 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
   Widget build(BuildContext context) => AppPage(
         appBar: AppHeader(step: step + 1, totalSteps: 3),
         children: [
-          const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 24),
           StepProgress(
               currentStep: step + 1,
               totalSteps: 3,
               eyebrow: 'Create your portfolio'),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
           if (step == 0) ..._stepName(context),
           if (step == 1) ..._stepPicks(context),
           if (step == 2) ..._stepConfirm(context),

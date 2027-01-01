@@ -13,7 +13,9 @@ import 'analysis_screens.dart';
 import 'attachments_block.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
+import 'report_actions.dart';
 import 'security_screens.dart';
+import '../data/report_generator.dart';
 
 Widget paddedBody(List<Widget> children)=>ListView(padding:const EdgeInsets.fromLTRB(22,18,22,28),children:children);
 
@@ -116,6 +118,34 @@ class _HomeScreenState extends State<HomeScreen> {
                     : LG.money(total.liabilities, compact: true),
                 valueColor: total.liabilities > 0 ? LG.negative : null)),
       ]),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(
+            child: _QuickAction(
+                icon: Icons.add_rounded,
+                label: 'Add',
+                onTap: widget.onAdd)),
+        const SizedBox(width: 8),
+        Expanded(
+            child: _QuickAction(
+                icon: Icons.receipt_long_outlined,
+                label: 'Expenses',
+                onTap: () => push(context, ExpensesScreen(store: store)))),
+        const SizedBox(width: 8),
+        Expanded(
+            child: _QuickAction(
+                icon: Icons.description_outlined,
+                label: 'Statement',
+                onTap: () =>
+                    push(context, WealthStatementScreen(store: store)))),
+        const SizedBox(width: 8),
+        Expanded(
+            child: _QuickAction(
+                icon: Icons.sync_rounded,
+                label: 'Sync',
+                onTap: () =>
+                    push(context, DataSyncStatusScreen(store: store)))),
+      ]),
       const SizedBox(height: 24),
       SectionTitle('Wealth composition',
           action: TextButton(
@@ -188,17 +218,12 @@ class _NetWorthHero extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              const Text('TOTAL NET WORTH',
-                  style: TextStyle(
-                      color: Color(0xFFAABBC2),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.1)),
+              Text('TOTAL NET WORTH', style: LG.eyebrow(color: LG.onDarkMuted)),
               const SizedBox(width: 4),
               InfoHint(
                 title: 'Total net worth',
                 message: subtitle,
-                color: const Color(0xFFAABBC2),
+                color: LG.onDarkMuted,
                 size: 14,
               ),
               const Spacer(),
@@ -209,7 +234,7 @@ class _NetWorthHero extends StatelessWidget {
                     masked
                         ? Icons.visibility_outlined
                         : Icons.visibility_off_outlined,
-                    color: const Color(0xFFAABBC2),
+                    color: LG.onDarkMuted,
                     size: 19),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
@@ -220,19 +245,45 @@ class _NetWorthHero extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text(netWorth,
-                  style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      letterSpacing: -0.5,
-                      fontFeatures: LG.tabular)),
+              child: Text(netWorth, style: LG.financialHero()),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Compact monochrome quick-action tile on Home for single-tap navigation.
+class _QuickAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => SoftCard(
+        onTap: onTap,
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 19, color: LG.navy),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 11.5, fontWeight: FontWeight.w600, color: LG.navy),
+            ),
+          ],
+        ),
+      );
 }
 
 /// Compact stat card used for the two top-line tiles under the hero.
@@ -252,22 +303,14 @@ class _StatCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label.toUpperCase(),
-                style: const TextStyle(
-                    color: LG.muted,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.7)),
+            Text(label.toUpperCase(), style: LG.eyebrow()),
             const SizedBox(height: 6),
             FittedBox(
               alignment: Alignment.centerLeft,
-              child: Text(value,
-                  style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: valueColor ?? LG.navy,
-                      letterSpacing: -0.2,
-                      fontFeatures: LG.tabular)),
+              child: Text(
+                value,
+                style: LG.financialStat(color: valueColor ?? LG.ink),
+              ),
             ),
           ],
         ),
@@ -967,15 +1010,11 @@ class DebtsScreen extends StatelessWidget {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('TOTAL OUTSTANDING',
-                            style:
-                                TextStyle(color: Colors.white70, fontSize: 12)),
+                        Text('TOTAL OUTSTANDING',
+                            style: LG.eyebrow(color: LG.onDarkMuted)),
                         const SizedBox(height: 8),
                         Text(LG.money(store.totals.liabilities),
-                            style: const TextStyle(
-                                fontSize: 27,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800))
+                            style: LG.financialHero(size: 28))
                       ])),
               const SizedBox(height: 18),
               if (debts.isEmpty)
@@ -999,15 +1038,15 @@ class DebtsScreen extends StatelessWidget {
                             child: Column(children: [
                               Row(children: [
                                 const Icon(Icons.account_balance_outlined,
-                                    color: LG.sage),
+                                    color: LG.navy, size: 20),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Text(d.name,
                                         style: const TextStyle(
-                                            fontWeight: FontWeight.w700))),
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14.5))),
                                 Text(LG.money(d.attributableUgx, compact: true),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800)),
+                                    style: LG.financialCell()),
                                 const SizedBox(width: 6),
                                 const Icon(Icons.chevron_right,
                                     color: LG.muted, size: 18)
@@ -1030,45 +1069,67 @@ class ReportsScreen extends StatelessWidget {
   @override Widget build(BuildContext context) {
     final total=store.totals;
     return paddedBody([
-      const SizedBox(height:10),const PageHeading('Reports & insights',subtitle:'Understand your financial standing and legacy.'),
+      const SizedBox(height:10),
+      PageHeading(
+        'Reports & insights',
+        subtitle:'Understand your financial standing, performance, and legacy.',
+        trailing:ReportActionsButton(store:store,kind:ReportKind.fullWealth),
+      ),
       SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('NET WORTH',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1.1)),
-        const SizedBox(height:7),Text(LG.money(total.netWorth),style:const TextStyle(color:Colors.white,fontSize:29,fontWeight:FontWeight.w800)),
-        const SizedBox(height:4),const Text('Current values • user-entered / estimated',
-          style:TextStyle(color:Colors.white70,fontSize:11)),
-      ])),const SizedBox(height:20),const SectionTitle('Statement of financial position'),
-      SoftCard(child:Column(children:[
+        Row(children:[
+          Text('NET WORTH',style:LG.eyebrow(color:LG.onDarkMuted)),
+          const SizedBox(width:4),
+          const InfoHint(title:'Net worth basis',message:'Based on current user-entered and estimated values recorded in your portfolio.',color:LG.onDarkMuted,size:14),
+        ]),
+        const SizedBox(height:8),Text(LG.money(total.netWorth),style:LG.financialHero(size:28)),
+      ])),
+      const SizedBox(height:12),
+      ReportContextBar(store:store,kind:ReportKind.fullWealth),
+      const SizedBox(height:20),
+      const SectionTitle('Statement of financial position'),
+      SoftCard(padding:const EdgeInsets.symmetric(horizontal:16,vertical:6),child:Column(children:[
         InfoLabel(label:'Gross financial holdings',value:LG.money(total.investments+total.savings)),
+        const Divider(),
         InfoLabel(label:'Owner-attributable property',value:LG.money(total.property)),
-        InfoLabel(label:'Other assets',value:LG.money(total.other)),const Divider(),
+        const Divider(),
+        InfoLabel(label:'Other assets',value:LG.money(total.other)),
+        const Divider(),
         InfoLabel(label:'Gross assets',value:LG.money(total.grossAssets)),
+        const Divider(),
         InfoLabel(label:'Liabilities',value:'− ${LG.money(total.liabilities)}',valueColor:LG.negative),
-        const Divider(),InfoLabel(label:'Net worth',value:LG.money(total.netWorth)),
-      ])),const SizedBox(height:22),const SectionTitle('Asset allocation'),
+        const Divider(),
+        InfoLabel(label:'Net worth',value:LG.money(total.netWorth)),
+      ])),const SizedBox(height:20),const SectionTitle('Asset allocation'),
       SoftCard(child:WealthBreakdown(values:{'Investments':total.investments,'Property':total.property,
         'Savings':total.savings,'Other':total.other})),
-      const SizedBox(height:22),const SectionTitle('Cashflow records'),
-      SoftCard(child:Column(children:[
+      const SizedBox(height:20),const SectionTitle('Cashflow records'),
+      SoftCard(padding:const EdgeInsets.symmetric(horizontal:16,vertical:6),child:Column(children:[
         InfoLabel(label:'Recorded net external contributions',value:LG.money(externalContributions(store.state.events))),
+        const Divider(),
         InfoLabel(label:'Recorded net income after costs',value:LG.money(realizedIncome(store.state.events))),
-      ])),const SizedBox(height:22),const SectionTitle('Returns per asset'),
+      ])),
+      const SizedBox(height:20),
+      const SectionTitle(
+        'Returns per asset',
+        hint:'Tap an asset to view cashflows and valuation history. TWR is annualized; XIRR incorporates contributions, withdrawals, distributions, and current value.',
+      ),
       ReturnsList(store:store),
-      const SizedBox(height:16),const SectionTitle('More analysis'),
-      SoftCard(child:Column(children:[
-        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.account_balance_wallet_outlined,color:LG.sage),
-          title:const Text('Financial position'),trailing:const Icon(Icons.chevron_right,color:LG.muted),
+      const SizedBox(height:18),const SectionTitle('Detailed reports'),
+      SoftCard(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),child:Column(children:[
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.account_balance_wallet_outlined,color:LG.navy,size:20),
+          title:const Text('Financial position',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,WealthStatementScreen(store:store))),
-        const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.payments_outlined,color:LG.sage),
-          title:const Text('Cash flow & income'),trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.payments_outlined,color:LG.navy,size:20),
+          title:const Text('Cash flow & income',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,CashFlowScreen(store:store))),
-        const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.home_work_outlined,color:LG.sage),
-          title:const Text('Rental income'),trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.home_work_outlined,color:LG.navy,size:20),
+          title:const Text('Rental income',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,RentalIncomeScreen(store:store))),
-        const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_outlined,color:LG.sage),
-          title:const Text('Target allocation & drift'),trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_outlined,color:LG.navy,size:20),
+          title:const Text('Target allocation & drift',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,AllocationScreen(store:store))),
-        const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.insights_outlined,color:LG.sage),
-          title:const Text('Historical wealth trend'),trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.insights_outlined,color:LG.navy,size:20),
+          title:const Text('Historical wealth trend',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,HistoricalTrendScreen(store:store))),
       ])),const SizedBox(height:16),const PrivacyBanner(),
     ]);
@@ -1084,25 +1145,28 @@ class ReturnsList extends StatelessWidget {
       .map((a)=>(a,assetReturns(a,store.state.valuations,store.state.events,now)))
       .where((row)=>row.$2.hasAny).toList();
     if(rows.isEmpty){
-      return const SoftCard(child:Text(
-        'Returns appear here once an asset has at least two dated valuations and any linked cashflows.',
-        style:TextStyle(color:LG.muted,fontSize:12,height:1.5)));
+      return const SoftCard(child:Row(children:[
+        Icon(Icons.insights_outlined,color:LG.muted,size:18),
+        SizedBox(width:10),
+        Expanded(child:Text('No return series available yet',style:TextStyle(color:LG.muted,fontSize:13))),
+        InfoHint(title:'Asset returns',message:'Returns appear once an asset has at least two dated valuations or linked cashflows.',size:15),
+      ]));
     }
     String fmt(double? v)=>v==null?'—':'${(v*100).toStringAsFixed(1)}%';
-    return SoftCard(child:Column(children:[
-      for(final row in rows)InkWell(
-        onTap:()=>push(context,AssetPerformanceScreen(store:store,asset:row.$1)),
-        borderRadius:BorderRadius.circular(10),
-        child:Padding(padding:const EdgeInsets.symmetric(vertical:8),
-          child:Row(children:[Expanded(child:Text(row.$1.name,
-            style:const TextStyle(fontWeight:FontWeight.w700))),
-            Text('TWR ${fmt(row.$2.twr)}   XIRR ${fmt(row.$2.xirr)}',
-              style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
-            const SizedBox(width:6),
-            const Icon(Icons.chevron_right,color:LG.muted,size:18)]))),
-      const SizedBox(height:4),const Text(
-        'Tap an asset to see its cashflows and valuation history. TWR is annualized; XIRR uses contributions, withdrawals and recorded distributions plus the current value.',
-        style:TextStyle(color:LG.muted,fontSize:11,height:1.4)),
+    return SoftCard(padding:const EdgeInsets.symmetric(horizontal:16,vertical:6),child:Column(children:[
+      for(var i=0;i<rows.length;i++)...[
+        InkWell(
+          onTap:()=>push(context,AssetPerformanceScreen(store:store,asset:rows[i].$1)),
+          borderRadius:BorderRadius.circular(8),
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:10),
+            child:Row(children:[Expanded(child:Text(rows[i].$1.name,
+              style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14))),
+              Text('TWR ${fmt(rows[i].$2.twr)}  ·  XIRR ${fmt(rows[i].$2.xirr)}',
+                style:LG.financialCell(size:12.5)),
+              const SizedBox(width:6),
+              const Icon(Icons.chevron_right,color:LG.muted,size:18)]))),
+        if(i<rows.length-1)const Divider(),
+      ],
     ]));
   }
 }

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../core/design.dart';
 import '../data/portfolio_store.dart';
+import '../data/report_generator.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
 import 'forms.dart';
+import 'report_actions.dart';
 import 'screens.dart';
 import 'widgets.dart';
 
@@ -20,17 +22,19 @@ class WealthPage extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool showSubtitleInline;
+  final List<Widget>? actions;
   final List<Widget> children;
   const WealthPage({
     super.key,
     required this.title,
     this.subtitle = '',
     this.showSubtitleInline = false,
+    this.actions,
     required this.children,
   });
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const BrandMark(height: 29)),
+        appBar: AppBar(title: const BrandMark(height: 29), actions: actions),
         body: SafeArea(
             child: ListView(
                 padding: const EdgeInsets.fromLTRB(LG.hPad, 16, LG.hPad, 32),
@@ -50,28 +54,39 @@ class WealthStatementScreen extends StatelessWidget {
   const WealthStatementScreen({super.key,required this.store});
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:store,builder:(context,_){
     final t=store.totals;
-    return WealthPage(title:'Financial position',subtitle:'The wealth you own, the amounts you owe, and your net worth.',children:[
+    return WealthPage(
+      title:'Financial position',
+      subtitle:'The wealth you own, the amounts you owe, and your net worth.',
+      actions:[ReportActionsButton(store:store,kind:ReportKind.financialPosition)],
+      children:[
       SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
-          const Text('CURRENT NET WORTH',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1.1,fontWeight:FontWeight.w700)),
+          Text('CURRENT NET WORTH',style:LG.eyebrow(color:LG.onDarkMuted)),
           const SizedBox(width:4),
           const InfoHint(
             title:'Basis of valuation',
             message:'Values reflect the ownership shares and last dates you recorded. This is not a bank statement, certified valuation or verified ownership record.',
-            color:Colors.white70,
+            color:LG.onDarkMuted,
             size:14,
           ),
         ]),
-        const SizedBox(height:10),FittedBox(child:Text(LG.money(t.netWorth),style:const TextStyle(color:LG.white,fontSize:28,fontWeight:FontWeight.w800,fontFeatures:LG.tabular))),
-        const SizedBox(height:6),const Text('Based on recorded balances and estimates',style:TextStyle(color:Colors.white70,fontSize:12)),
-      ])),const SizedBox(height:20),
+        const SizedBox(height:10),FittedBox(child:Text(LG.money(t.netWorth),style:LG.financialHero(size:28))),
+        const SizedBox(height:6),const Text('Based on recorded balances and estimates',style:TextStyle(color:LG.onDarkMuted,fontSize:12.5)),
+      ])),
+      const SizedBox(height:12),
+      ReportContextBar(store:store,kind:ReportKind.financialPosition),
+      const SizedBox(height:20),
       const SectionTitle('Statement of position'),
-      SoftCard(child:Column(children:[
+      SoftCard(padding:const EdgeInsets.symmetric(horizontal:16,vertical:6),child:Column(children:[
         InfoLabel(label:'Investments',value:LG.money(t.investments)),
+        const Divider(),
         InfoLabel(label:'Savings',value:LG.money(t.savings)),
+        const Divider(),
         InfoLabel(label:'Attributable property',value:LG.money(t.property)),
+        const Divider(),
         InfoLabel(label:'Other assets',value:LG.money(t.other)),
         const Divider(),InfoLabel(label:'Total gross assets',value:LG.money(t.grossAssets)),
+        const Divider(),
         InfoLabel(label:'Loans and mortgages',value:LG.money(t.liabilities),valueColor:LG.negative),
         const Divider(),InfoLabel(label:'Net worth',value:LG.money(t.netWorth)),
       ])),
@@ -224,14 +239,21 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final expensesTotal=widget.store.state.expenses
       .where((e)=>!e.archived&&(days==0||!e.occurredAt.isBefore(since)))
       .fold<int>(0,(n,e)=>n+e.amountUgx);
-    return WealthPage(title:'Cash flow & income',subtitle:'Recorded activity only; not an investment-return calculation.',children:[
+    return WealthPage(
+      title:'Cash flow & income',
+      subtitle:'Recorded activity only; transfers do not count as income and reversed entries are excluded.',
+      actions:[ReportActionsButton(store:widget.store,kind:ReportKind.cashFlow,periodDays:days)],
+      children:[
       Wrap(spacing:8,runSpacing:8,children:[for(final option in [30,90,365,0])
         LGFilterChip(label:option==0?'All':option==365?'1 year':option==90?'90 days':'30 days',
           selected:days==option,onTap:()=>setState(()=>days=option))]),
-      const SizedBox(height:20),SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('RECORDED NET INCOME',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1.2)),
-        const SizedBox(height:10),Text(LG.money(income-costs),style:const TextStyle(color:Colors.white,fontSize:26,fontWeight:FontWeight.w800)),
-      ])),const SizedBox(height:14),
+      const SizedBox(height:16),SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('RECORDED NET INCOME',style:LG.eyebrow(color:LG.onDarkMuted)),
+        const SizedBox(height:8),Text(LG.money(income-costs),style:LG.financialHero(size:26)),
+      ])),
+      const SizedBox(height:12),
+      ReportContextBar(store:widget.store,kind:ReportKind.cashFlow,periodDays:days),
+      const SizedBox(height:14),
       SoftCard(child:Column(children:[
         InfoLabel(label:'Dividends, interest and rent',value:LG.money(income)),
         InfoLabel(label:'Ledger expenses, fees and taxes',value:LG.money(costs),valueColor:LG.negative),
@@ -265,11 +287,17 @@ class _RentalIncomeScreenState extends State<RentalIncomeScreen> {
     final properties=widget.store.state.assets.where((a)=>!a.archived&&a.kind==AssetKind.property).toList();
     final all=widget.store.state.events;
     final since=DateTime.now().subtract(Duration(days:days));
-    return WealthPage(title:'Property income',subtitle:'Cash receipts and costs linked to your properties.',children:[
+    return WealthPage(
+      title:'Property income',
+      subtitle:'Cash receipts and costs linked to your properties from your transaction log.',
+      actions:[ReportActionsButton(store:widget.store,kind:ReportKind.propertyIncome,periodDays:days)],
+      children:[
       Wrap(spacing:8,runSpacing:8,children:[for(final option in [30,90,365,0])
         LGFilterChip(label:option==0?'All':option==365?'1 year':option==90?'90 days':'30 days',
           selected:days==option,onTap:()=>setState(()=>days=option))]),
-      const SizedBox(height:18),
+      const SizedBox(height:12),
+      ReportContextBar(store:widget.store,kind:ReportKind.propertyIncome,periodDays:days),
+      const SizedBox(height:16),
       if(properties.isEmpty)const EmptySection(title:'No properties recorded',detail:'Add a property to associate rental income.')
       else ...properties.map((a){
         final entries=all.where((e)=>e.assetId==a.id&&(days==0||!e.occurredAt.isBefore(since))&&

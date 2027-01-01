@@ -2,20 +2,190 @@ import 'package:flutter/material.dart';
 import '../core/design.dart';
 import '../domain/models.dart';
 
+/// Architectural vector Granary emblem rendered at crisp native resolution on
+/// every DPI without raster aliasing or cartoony clipart.
+class GranaryEmblem extends StatelessWidget {
+  final double size;
+  final bool onDark;
+  const GranaryEmblem({super.key, this.size = 32, this.onDark = false});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _GranaryEmblemPainter(onDark: onDark)),
+      );
+}
+
+class _GranaryEmblemPainter extends CustomPainter {
+  final bool onDark;
+  const _GranaryEmblemPainter({required this.onDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final pad = w * 0.06;
+    final uw = w - pad * 2;
+    final uh = h - pad * 2;
+    double x(double u) => pad + u * uw;
+    double y(double v) => pad + v * uh;
+
+    final roofColor = LG.gold;
+    final bodyColor = onDark ? LG.onDark : LG.navy;
+    final weaveColor = onDark ? LG.navy : LG.white;
+
+    // 1. Symmetrical apex diamond finial
+    final crown = Path()
+      ..moveTo(x(0.50), y(0.04))
+      ..lineTo(x(0.56), y(0.135))
+      ..lineTo(x(0.50), y(0.185))
+      ..lineTo(x(0.44), y(0.135))
+      ..close();
+    canvas.drawPath(crown, Paint()..color = roofColor);
+
+    // 2. Architectural conical roof silhouette
+    final roof = Path()
+      ..moveTo(x(0.50), y(0.195))
+      ..lineTo(x(0.92), y(0.465))
+      ..lineTo(x(0.84), y(0.495))
+      ..lineTo(x(0.16), y(0.495))
+      ..lineTo(x(0.08), y(0.465))
+      ..close();
+    canvas.drawPath(roof, Paint()..color = roofColor);
+
+    // Inner recessed roof chevron
+    final chevron = Path()
+      ..moveTo(x(0.24), y(0.435))
+      ..lineTo(x(0.50), y(0.275))
+      ..lineTo(x(0.76), y(0.435));
+    canvas.drawPath(
+      chevron,
+      Paint()
+        ..color = weaveColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.032).clamp(1.0, 2.5)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.miter,
+    );
+
+    // 3. Tapered storage vault chamber
+    final body = Path()
+      ..moveTo(x(0.21), y(0.53))
+      ..lineTo(x(0.79), y(0.53))
+      ..lineTo(x(0.745), y(0.815))
+      ..lineTo(x(0.255), y(0.815))
+      ..close();
+    canvas.drawPath(body, Paint()..color = bodyColor);
+
+    // 3 horizontal architectural weave bands
+    final weavePaint = Paint()
+      ..color = weaveColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (w * 0.034).clamp(1.1, 2.8)
+      ..strokeCap = StrokeCap.round;
+    for (final band in const [(0.61, 0.27), (0.685, 0.285), (0.76, 0.30)]) {
+      canvas.drawLine(
+        Offset(x(band.$2), y(band.$1)),
+        Offset(x(1 - band.$2), y(band.$1)),
+        weavePaint,
+      );
+    }
+
+    // 4. Twin foundation stilts + grounded plinth bar
+    final pillarW = uw * 0.095;
+    final pillarRadius = Radius.circular(pillarW * 0.28);
+    final pillarPaint = Paint()..color = bodyColor;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x(0.32), y(0.835), pillarW, y(0.92) - y(0.835)),
+        pillarRadius,
+      ),
+      pillarPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x(0.68) - pillarW, y(0.835), pillarW, y(0.92) - y(0.835)),
+        pillarRadius,
+      ),
+      pillarPaint,
+    );
+
+    final baseH = (uh * 0.042).clamp(1.4, 3.2);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x(0.18), y(0.935), x(0.82) - x(0.18), baseH),
+        Radius.circular(baseH / 2),
+      ),
+      Paint()..color = roofColor,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GranaryEmblemPainter old) =>
+      old.onDark != onDark;
+}
+
+/// Standardized LonyoGang Heritage wordmark + crisp vector granary emblem.
+/// The `HERITAGE` subtitle is aligned cleanly beneath `GANG` with explicit
+/// Manrope/Inter typography across compact, standard, and hero placements.
 class BrandMark extends StatelessWidget {
   final double height;
-  const BrandMark({super.key,this.height=38});
-  @override Widget build(BuildContext context)=>Row(mainAxisSize:MainAxisSize.min,children:[
-    Image.asset('assets/brand/theme1-granary.png',height:height,width:height,fit:BoxFit.contain,
-      errorBuilder:(_,__,___)=>Icon(Icons.home_work_outlined,color:LG.gold,size:height)),
-    const SizedBox(width:8),Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-      RichText(text:TextSpan(children:[const TextSpan(text:'LONYO',style:TextStyle(color:LG.navy)),
-        const TextSpan(text:'GANG',style:TextStyle(color:LG.gold))],
-        style:TextStyle(fontSize:height*.46,fontFamily:'Roboto',fontWeight:FontWeight.w900,letterSpacing:-1.1))),
-      Align(alignment:Alignment.centerRight,child:Text('H E R I T A G E',
-        style:TextStyle(fontSize:height*.17,color:LG.navy,fontWeight:FontWeight.w800,letterSpacing:1.1))),
-    ]),
-  ]);
+  final bool onDark;
+  const BrandMark({super.key, this.height = 34, this.onDark = false});
+  const BrandMark.compact({super.key, this.onDark = false}) : height = 26;
+  const BrandMark.standard({super.key, this.onDark = false}) : height = 34;
+  const BrandMark.hero({super.key, this.onDark = false}) : height = 44;
+
+  @override
+  Widget build(BuildContext context) {
+    final wordSize = (height * 0.48).clamp(13.0, 24.0);
+    final subSize = (height * 0.22).clamp(7.5, 11.0);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        GranaryEmblem(size: height, onDark: onDark),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RichText(
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'LONYO',
+                    style: TextStyle(color: onDark ? LG.onDark : LG.navy),
+                  ),
+                  const TextSpan(text: 'GANG', style: TextStyle(color: LG.gold)),
+                ],
+                style: TextStyle(
+                  fontSize: wordSize,
+                  fontFamily: LG.displayFont,
+                  fontWeight: FontWeight.w800,
+                  height: 1.0,
+                  letterSpacing: -0.4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'HERITAGE',
+              style: TextStyle(
+                fontFamily: LG.uiFont,
+                fontSize: subSize,
+                color: onDark ? LG.onDarkMuted : LG.muted,
+                fontWeight: FontWeight.w600,
+                height: 1.0,
+                letterSpacing: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 /// Subtle inline info trigger that keeps screens clean and free of verbose
@@ -191,10 +361,11 @@ class SectionTitle extends StatelessWidget {
               child: Text(
                 title,
                 style: const TextStyle(
+                  fontFamily: LG.displayFont,
                   color: LG.navy,
-                  fontSize: 14,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -0.1,
+                  letterSpacing: -0.15,
                 ),
               ),
             ),
@@ -243,15 +414,18 @@ class InfoLabel extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Flexible(
-              child: Text(
-                value,
-                style: TextStyle(
-                  color: valueColor ?? LG.navy,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13.5,
-                  fontFeatures: LG.tabular,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  value,
+                  style: TextStyle(
+                    color: valueColor ?? LG.navy,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                    fontFeatures: LG.tabular,
+                  ),
+                  textAlign: TextAlign.end,
                 ),
-                textAlign: TextAlign.end,
               ),
             ),
           ],
@@ -458,12 +632,7 @@ class WealthBreakdown extends StatelessWidget {
   const WealthBreakdown({super.key, required this.values});
   @override
   Widget build(BuildContext context) {
-    final colors = [
-      LG.navy,
-      LG.sage,
-      LG.gold,
-      const Color(0xFF9AA8AE),
-    ];
+    final colors = LG.chartPalette;
     final total = values.values.fold<int>(0, (a, b) => a + b);
     return Column(children: [
       ClipRRect(

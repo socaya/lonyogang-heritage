@@ -154,21 +154,11 @@ class _SummaryTile extends StatelessWidget {
   Widget build(BuildContext context) => SoftCard(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label.toUpperCase(),
-              style: const TextStyle(
-                  color: LG.muted,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.7)),
+          Text(label.toUpperCase(), style: LG.eyebrow()),
           const SizedBox(height: 6),
           FittedBox(
               alignment: Alignment.centerLeft,
-              child: Text(value,
-                  style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                      fontFeatures: LG.tabular))),
+              child: Text(value, style: LG.financialStat())),
         ]),
       );
 }

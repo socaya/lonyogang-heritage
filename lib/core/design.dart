@@ -1,144 +1,436 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+/// Standardized LonyoGang Heritage brand palette, semantic tokens, typography,
+/// spacing, and Material 3 theme. All presentation code should reference tokens
+/// from [LG] rather than hardcoding hex values or ad-hoc [Colors].
 class LG {
+  LG._();
+
+  // ── Brand Core (Theme 1) ──────────────────────────────────────────────────
   static const navy = Color(0xFF102D3F);
   static const navyDark = Color(0xFF0C2738);
   static const gold = Color(0xFFB58A3A);
-  static const goldSoft = Color(0xFFF3F5F4);
   static const sage = Color(0xFF62816B);
-  static const sageSoft = Color(0xFFF3F5F4);
-  static const surfaceSubtle = Color(0xFFF3F5F4);
-  static const canvas = Color(0xFFF7F8F7);
-  static const white = Colors.white;
-  static const muted = Color(0xFF607079);
-  static const line = Color(0xFFE3E7E5);
-  static const negative = Color(0xFFAB4E46);
-  static const r = 12.0;
-  static const hPad = 20.0;
 
-  static const tabular = [FontFeature.tabularFigures()];
+  // ── Surfaces & Borders ────────────────────────────────────────────────────
+  static const canvas = Color(0xFFF6F8F7);
+  static const white = Color(0xFFFFFFFF);
+  static const surfaceSubtle = Color(0xFFF1F4F2);
+  static const line = Color(0xFFE2E7E4);
+  static const lineStrong = Color(0xFFCDD5D1);
+
+  // Backward-compatible neutral surface aliases (never pastel fills).
+  static const sageSoft = surfaceSubtle;
+  static const goldSoft = surfaceSubtle;
+
+  // ── Ink & Contrast Hierarchy (WCAG AA+) ───────────────────────────────────
+  static const ink = navy;
+  static const muted = Color(0xFF5A6B74);
+  static const subtle = Color(0xFF83929A);
+  static const onDark = Color(0xFFFFFFFF);
+  static const onDarkMuted = Color(0xFFB8C7CE);
+  static const onDarkLine = Color(0xFF234256);
+
+  // ── Semantic Status & Chart Sequence ──────────────────────────────────────
+  static const positive = Color(0xFF2E6F4E);
+  static const negative = Color(0xFFAB4E46);
+  static const warning = Color(0xFF946B1E);
+  static const chartPalette = <Color>[
+    navy,
+    sage,
+    gold,
+    Color(0xFF7D929C),
+  ];
+
+  // ── Geometry & Typography Helpers ─────────────────────────────────────────
+  static const uiFont = 'Inter';
+  static const displayFont = 'Manrope';
+  static const r = 12.0;
+  static const rControl = 10.0;
+  static const rTag = 6.0;
+  static const hPad = 20.0;
+  static const tabular = <FontFeature>[FontFeature.tabularFigures()];
+
+  /// Balanced hero currency style (Manrope Bold + tabular figures).
+  static TextStyle financialHero({Color color = onDark, double size = 32}) =>
+      TextStyle(
+        fontFamily: displayFont,
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        height: 1.15,
+        letterSpacing: -0.6,
+        color: color,
+        fontFeatures: tabular,
+      );
+
+  /// Secondary stat figure style (Manrope Bold + tabular figures).
+  static TextStyle financialStat({Color color = ink, double size = 19}) =>
+      TextStyle(
+        fontFamily: displayFont,
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        height: 1.2,
+        letterSpacing: -0.3,
+        color: color,
+        fontFeatures: tabular,
+      );
+
+  /// Ledger / list row monetary amount (Inter SemiBold + tabular figures).
+  static TextStyle financialCell({Color color = ink, double size = 14.5}) =>
+      TextStyle(
+        fontFamily: uiFont,
+        fontSize: size,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+        letterSpacing: -0.1,
+        color: color,
+        fontFeatures: tabular,
+      );
+
+  /// Tracked uppercase eyebrow label for hero and statement cards.
+  static TextStyle eyebrow({Color color = muted}) => TextStyle(
+        fontFamily: uiFont,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        height: 1.25,
+        letterSpacing: 0.9,
+        color: color,
+      );
 
   static ThemeData get theme {
-    final base = ThemeData(useMaterial3: true, brightness: Brightness.light);
+    final base = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      fontFamily: uiFont,
+    );
+    const scheme = ColorScheme.light(
+      primary: navy,
+      onPrimary: white,
+      primaryContainer: surfaceSubtle,
+      onPrimaryContainer: navy,
+      secondary: sage,
+      onSecondary: white,
+      secondaryContainer: surfaceSubtle,
+      onSecondaryContainer: navy,
+      tertiary: gold,
+      onTertiary: white,
+      surface: white,
+      onSurface: ink,
+      onSurfaceVariant: muted,
+      surfaceContainerLowest: white,
+      surfaceContainerLow: canvas,
+      surfaceContainer: surfaceSubtle,
+      surfaceContainerHigh: surfaceSubtle,
+      surfaceContainerHighest: line,
+      outline: lineStrong,
+      outlineVariant: line,
+      error: negative,
+      onError: white,
+    );
+
     return base.copyWith(
       scaffoldBackgroundColor: canvas,
-      colorScheme: ColorScheme.fromSeed(
-          seedColor: navy, primary: navy, secondary: navy, surface: white),
-      textTheme: base.textTheme.apply(bodyColor: navy, displayColor: navy).copyWith(
+      colorScheme: scheme,
+      textTheme: base.textTheme
+          .apply(fontFamily: uiFont, bodyColor: ink, displayColor: ink)
+          .copyWith(
             displaySmall: const TextStyle(
-                fontSize: 28, fontWeight: FontWeight.w800, height: 1.12, letterSpacing: -0.7, color: navy),
-            headlineMedium: const TextStyle(
-                fontSize: 24, fontWeight: FontWeight.w700, height: 1.18, letterSpacing: -0.5, color: navy),
-            headlineSmall: const TextStyle(
-                fontSize: 20, fontWeight: FontWeight.w700, height: 1.22, letterSpacing: -0.3, color: navy),
-            titleLarge: const TextStyle(
-                fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: navy),
-            titleMedium: const TextStyle(
-                fontSize: 15.5, fontWeight: FontWeight.w700, color: navy),
-            titleSmall: const TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w700, color: navy),
-            bodyLarge: const TextStyle(fontSize: 15, color: navy, height: 1.45),
-            bodyMedium: const TextStyle(fontSize: 14, color: navy, height: 1.45),
-            bodySmall: const TextStyle(fontSize: 12.5, color: muted, height: 1.4),
-            labelLarge: const TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w600, color: navy),
-          ),
-      appBarTheme: const AppBarTheme(
-          backgroundColor: canvas,
-          foregroundColor: navy,
-          centerTitle: false,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          titleTextStyle: TextStyle(
-              fontSize: 17,
+              fontFamily: displayFont,
+              fontSize: 28,
               fontWeight: FontWeight.w700,
-              color: navy,
-              letterSpacing: -0.2)),
-      cardTheme: const CardThemeData(
-          color: white,
-          shadowColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-              side: BorderSide(color: line, width: 1),
-              borderRadius: BorderRadius.all(Radius.circular(r)))),
-      inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: white,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          hintStyle: const TextStyle(color: Color(0xFF93A0A6), fontSize: 14),
-          labelStyle: const TextStyle(
-              color: muted, fontSize: 14, fontWeight: FontWeight.w500),
-          floatingLabelStyle: const TextStyle(
-              color: navy, fontSize: 12.5, fontWeight: FontWeight.w600),
-          border: OutlineInputBorder(
-              borderSide: const BorderSide(color: line, width: 1),
-              borderRadius: BorderRadius.circular(10)),
-          enabledBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: line, width: 1),
-              borderRadius: BorderRadius.circular(10)),
-          focusedBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: navy, width: 1.4),
-              borderRadius: BorderRadius.circular(10)),
-          errorBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: negative, width: 1.2),
-              borderRadius: BorderRadius.circular(10)),
-          focusedErrorBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: negative, width: 1.5),
-              borderRadius: BorderRadius.circular(10))),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-              backgroundColor: navy,
-              foregroundColor: white,
-              elevation: 0,
-              minimumSize: const Size.fromHeight(50),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-              textStyle: const TextStyle(
-                  fontFamily: 'Roboto',
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.1))),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-              foregroundColor: navy,
-              backgroundColor: white,
-              minimumSize: const Size.fromHeight(48),
-              side: const BorderSide(color: line, width: 1),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-              textStyle: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w600))),
-      textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-              foregroundColor: navy,
-              textStyle: const TextStyle(
-                  fontSize: 13.5, fontWeight: FontWeight.w600))),
-      navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: white,
-          surfaceTintColor: Colors.transparent,
-          indicatorColor: const Color(0xFFECEFED),
-          height: 66,
-          labelTextStyle: WidgetStateProperty.all(const TextStyle(
-              fontFamily: 'Roboto',
+              height: 1.16,
+              letterSpacing: -0.5,
+              color: ink,
+            ),
+            headlineMedium: const TextStyle(
+              fontFamily: displayFont,
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              height: 1.22,
+              letterSpacing: -0.4,
+              color: ink,
+            ),
+            headlineSmall: const TextStyle(
+              fontFamily: displayFont,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              height: 1.26,
+              letterSpacing: -0.25,
+              color: ink,
+            ),
+            titleLarge: const TextStyle(
+              fontFamily: displayFont,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              height: 1.28,
+              letterSpacing: -0.2,
+              color: ink,
+            ),
+            titleMedium: const TextStyle(
+              fontFamily: displayFont,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              height: 1.34,
+              letterSpacing: -0.1,
+              color: ink,
+            ),
+            titleSmall: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              height: 1.38,
+              color: ink,
+            ),
+            bodyLarge: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w400,
+              color: ink,
+              height: 1.5,
+            ),
+            bodyMedium: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w400,
+              color: ink,
+              height: 1.48,
+            ),
+            bodySmall: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+              color: muted,
+              height: 1.45,
+            ),
+            labelLarge: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              height: 1.35,
+              color: ink,
+            ),
+            labelMedium: const TextStyle(
+              fontFamily: uiFont,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              height: 1.3,
+              letterSpacing: 0.2,
+              color: muted,
+            ),
+            labelSmall: const TextStyle(
+              fontFamily: uiFont,
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              color: navy))),
+              height: 1.25,
+              letterSpacing: 0.6,
+              color: muted,
+            ),
+          ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: canvas,
+        foregroundColor: ink,
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+          fontFamily: displayFont,
+          fontSize: 17.5,
+          fontWeight: FontWeight.w700,
+          color: ink,
+          letterSpacing: -0.2,
+        ),
+      ),
+      cardTheme: const CardThemeData(
+        color: white,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: line, width: 1),
+          borderRadius: BorderRadius.all(Radius.circular(r)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        hintStyle: const TextStyle(color: subtle, fontSize: 14),
+        labelStyle: const TextStyle(
+          color: muted,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        floatingLabelStyle: const TextStyle(
+          color: ink,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+        border: OutlineInputBorder(
+          borderSide: const BorderSide(color: line, width: 1),
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderSide: const BorderSide(color: line, width: 1),
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderSide: const BorderSide(color: navy, width: 1.4),
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderSide: const BorderSide(color: negative, width: 1.2),
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderSide: const BorderSide(color: negative, width: 1.5),
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: navy,
+          foregroundColor: white,
+          disabledBackgroundColor: line,
+          disabledForegroundColor: subtle,
+          elevation: 0,
+          minimumSize: const Size.fromHeight(50),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(rControl),
+          ),
+          textStyle: const TextStyle(
+            fontFamily: uiFont,
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.05,
+          ),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: navy,
+          foregroundColor: white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(rControl),
+          ),
+          textStyle: const TextStyle(
+            fontFamily: uiFont,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
+          backgroundColor: white,
+          minimumSize: const Size.fromHeight(48),
+          side: const BorderSide(color: lineStrong, width: 1),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(rControl),
+          ),
+          textStyle: const TextStyle(
+              fontFamily: uiFont, fontSize: 14.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: ink,
+          textStyle: const TextStyle(
+              fontFamily: uiFont, fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? white : muted,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? navy : line,
+        ),
+        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? navy : white,
+        ),
+        checkColor: WidgetStateProperty.all(white),
+        side: const BorderSide(color: lineStrong, width: 1.4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: navy,
+        linearTrackColor: line,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: lineStrong,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: line, width: 1),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(rControl),
+          side: const BorderSide(color: line, width: 1),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: surfaceSubtle,
+        height: 66,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected) ? navy : muted,
+            size: 22,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontFamily: uiFont,
+            fontSize: 12,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w600
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected) ? navy : muted,
+          ),
+        ),
+      ),
       dividerTheme: const DividerThemeData(color: line, space: 1, thickness: 1),
       snackBarTheme: SnackBarThemeData(
-          backgroundColor: navy,
-          contentTextStyle: const TextStyle(color: white, fontSize: 13.5),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10))),
+        backgroundColor: navy,
+        contentTextStyle: const TextStyle(color: white, fontSize: 13.5),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(rControl),
+        ),
+      ),
     );
   }
-  static String money(int amount,{bool compact=false}) {
-    if(compact && amount.abs()>=1000000000) return 'UGX ${(amount/1000000000).toStringAsFixed(2)}B';
-    if(compact && amount.abs()>=1000000)return 'UGX ${(amount/1000000).toStringAsFixed(1)}M';
+
+  static String money(int amount, {bool compact = false}) {
+    if (compact && amount.abs() >= 1000000000) {
+      return 'UGX ${(amount / 1000000000).toStringAsFixed(2)}B';
+    }
+    if (compact && amount.abs() >= 1000000) {
+      return 'UGX ${(amount / 1000000).toStringAsFixed(1)}M';
+    }
     return 'UGX ${NumberFormat('#,##0').format(amount)}';
   }
-  static String date(DateTime date)=>DateFormat('dd MMM yyyy').format(date);
+
+  static String date(DateTime date) => DateFormat('dd MMM yyyy').format(date);
 }

@@ -192,7 +192,7 @@ class PrimaryCTA extends StatelessWidget {
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
+                        strokeWidth: 2, color: LG.onDark),
                   )
                 : Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -207,7 +207,7 @@ class PrimaryCTA extends StatelessWidget {
                       if (showArrow) ...[
                         const SizedBox(width: 8),
                         const Icon(Icons.arrow_forward_rounded,
-                            size: 17, color: Colors.white70),
+                            size: 17, color: LG.onDarkMuted),
                       ],
                     ],
                   ),
@@ -267,9 +267,9 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = switch (tone) {
       StatusTone.danger => LG.negative,
-      StatusTone.positive => LG.navy,
+      StatusTone.positive => LG.positive,
       StatusTone.info => LG.navy,
-      StatusTone.warn => LG.navy,
+      StatusTone.warn => LG.warning,
       StatusTone.neutral => LG.muted,
     };
     return Container(

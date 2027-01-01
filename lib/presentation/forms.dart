@@ -1643,7 +1643,7 @@ class SettingsScreen extends StatelessWidget {
       final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
       return SoftCard(child:Column(children:[
         const InfoLabel(label:'App',value:'LonyoGang Heritage'),
-        const InfoLabel(label:'Version',value:'0.5.0'),
+        const InfoLabel(label:'Version',value:'0.5.1'),
         const InfoLabel(label:'Default currency',value:'UGX'),
         InfoLabel(label:'Cloud synchronization',value:hasOnline?'Configured (E2E encrypted)':'Local-only mode'),
         const InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM 256)'),

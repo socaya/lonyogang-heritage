@@ -197,21 +197,14 @@ class LiabilityDetailScreen extends StatelessWidget {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    const Text('OUTSTANDING BALANCE',
-                        style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 11,
-                            letterSpacing: 1.3,
-                            fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 10),
+                    Text('OUTSTANDING BALANCE',
+                        style: LG.eyebrow(color: LG.onDarkMuted)),
+                    const SizedBox(height: 8),
                     Text(LG.money(current.outstandingUgx),
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800)),
+                        style: LG.financialHero(size: 28)),
                     const SizedBox(height: 6),
                     Text('As of ${LG.date(current.asOf)}',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        style: const TextStyle(color: LG.onDarkMuted, fontSize: 12.5)),
                   ])),
               const SizedBox(height: 18),
               SoftCard(

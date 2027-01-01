@@ -69,8 +69,9 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       Row(mainAxisAlignment:MainAxisAlignment.center,children:[
         Icon(encryptionOn?Icons.lock_outline:Icons.key_outlined,size:14,color:LG.muted),
         const SizedBox(width:6),
-        Text(encryptionOn?'Vault-encrypted attachments':'Encrypted with per-file key',
-          style:const TextStyle(color:LG.muted,fontSize:12)),
+        Flexible(child:Text(encryptionOn?'Vault-encrypted attachments':'Encrypted with per-file key',
+          overflow:TextOverflow.ellipsis,
+          style:const TextStyle(color:LG.muted,fontSize:12))),
       ]),
     ]);
   });
@@ -132,6 +133,7 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                   title: 'Category',
                   child: DropdownButtonFormField<String>(
                       initialValue: category,
+                      isExpanded: true,
                       items: ['Property', 'Investment', 'Insurance', 'Identity', 'Other']
                           .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                           .toList(),
@@ -140,6 +142,7 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                   title: 'Related asset (optional)',
                   child: DropdownButtonFormField<String?>(
                       initialValue: linkedAssetId,
+                      isExpanded: true,
                       items: [
                         const DropdownMenuItem(value: null, child: Text('No linked asset')),
                         ...assets.map((a) => DropdownMenuItem(
@@ -1008,7 +1011,7 @@ class AboutScreen extends StatelessWidget {
     SizedBox(height:18),SectionTitle('Product purpose'),
     SoftCard(child:Column(children:[
       InfoLabel(label:'Product',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Version',value:'0.5.0'),
+      InfoLabel(label:'Version',value:'0.5.1'),
       InfoLabel(label:'Financial reporting',value:'UGX'),
       InfoLabel(label:'Data protection officer',value:'privacy@lonyogang.com'),
       InfoLabel(label:'Main use',value:'Personal wealth records'),
