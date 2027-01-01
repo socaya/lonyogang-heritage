@@ -125,14 +125,14 @@ class _TransparencyScreenState extends State<TransparencyScreen> {
               ]),
             ),
             const SizedBox(height: 22),
-            Row(children: [
-              const Expanded(child: SectionTitle('Transparency anchors')),
-              TextButton.icon(
+            SectionTitle(
+              'Transparency anchors',
+              action: TextButton.icon(
                 onPressed: _anchoring ? null : _runAnchor,
                 icon: const Icon(Icons.push_pin_outlined, size: 18),
                 label: Text(_anchoring ? 'Anchoring…' : 'Anchor now'),
               ),
-            ]),
+            ),
             if (_anchors.isEmpty)
               const SoftCard(
                 child: Text(

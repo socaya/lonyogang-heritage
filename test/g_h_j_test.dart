@@ -61,7 +61,9 @@ void main() {
           tester, DocumentDetailScreen(store: store, document: doc));
       expect(find.text('Rental lease'), findsAtLeast(1));
       expect(find.text('Original kept in safe'), findsOneWidget);
-      expect(find.text('Attach encrypted file'), findsOneWidget);
+      expect(find.text('Scan OCR'), findsOneWidget);
+      expect(find.text('Gallery'), findsOneWidget);
+      expect(find.text('File'), findsOneWidget);
       expect(find.text('Edit metadata'), findsOneWidget);
     });
   });

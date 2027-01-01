@@ -100,7 +100,11 @@ class PortfolioStore extends ChangeNotifier {
 
   PortfolioState _state = const PortfolioState();
   PortfolioState get state => _state;
-  WealthTotals get totals => computeTotals(_state.assets, _state.liabilities);
+  WealthTotals get totals => computeTotals(
+        _state.assets,
+        _state.liabilities,
+        fxRates: _state.fxRates,
+      );
   String? loadError;
   bool isDemo = false;
   bool _loaded = false;
@@ -168,13 +172,23 @@ class PortfolioStore extends ChangeNotifier {
     }
   }
 
+  /// Primary encryption key for attachments: prefers the cross-device sync
+  /// content key so synced attachments remain decryptable on every device.
+  SecretKey? get attachmentKey => vault.contentKey ?? vault.activeKey;
+
   Future<void> _reencryptAllAttachments({
     required SecretKey? fromKey,
+    SecretKey? fromFallbackKey,
     required SecretKey? toKey,
   }) async {
     for (final ref in _allAttachments()) {
       try {
-        await attachments.reencrypt(ref, fromKey: fromKey, toKey: toKey);
+        await attachments.reencrypt(
+          ref,
+          fromKey: fromKey,
+          fromFallbackKey: fromFallbackKey,
+          toKey: toKey,
+        );
       } catch (_) {
         // File may not exist locally (e.g. not yet downloaded from peer).
       }
@@ -182,30 +196,45 @@ class PortfolioStore extends ChangeNotifier {
   }
 
   Future<void> enablePassphrase(String passphrase) async {
-    final oldKey = vault.activeKey;
+    final oldKey = attachmentKey;
+    final oldFallback = vault.activeKey;
     final newKey = await vault.enablePassphrase(
       passphrase,
       currentCleartext: _state.encode(),
     );
-    await _reencryptAllAttachments(fromKey: oldKey, toKey: newKey);
+    await _reencryptAllAttachments(
+      fromKey: oldKey,
+      fromFallbackKey: oldFallback,
+      toKey: vault.contentKey ?? newKey,
+    );
   }
 
   Future<void> changePassphrase({
     required String currentPassphrase,
     required String newPassphrase,
   }) async {
-    final oldKey = vault.activeKey;
+    final oldKey = attachmentKey;
+    final oldFallback = vault.activeKey;
     final newKey = await vault.changePassphrase(
       currentPassphrase: currentPassphrase,
       newPassphrase: newPassphrase,
       currentCleartext: _state.encode(),
     );
-    await _reencryptAllAttachments(fromKey: oldKey, toKey: newKey);
+    await _reencryptAllAttachments(
+      fromKey: oldKey,
+      fromFallbackKey: oldFallback,
+      toKey: vault.contentKey ?? newKey,
+    );
   }
 
   Future<void> disablePassphrase() async {
-    final oldKey = vault.activeKey;
-    await _reencryptAllAttachments(fromKey: oldKey, toKey: null);
+    final oldKey = attachmentKey;
+    final oldFallback = vault.activeKey;
+    await _reencryptAllAttachments(
+      fromKey: oldKey,
+      fromFallbackKey: oldFallback,
+      toKey: null,
+    );
     await vault.disablePassphrase(currentCleartext: _state.encode());
   }
 
@@ -356,7 +385,7 @@ class PortfolioStore extends ChangeNotifier {
       bytes: bytes,
       filename: filename,
       mimeType: mimeType,
-      key: vault.activeKey,
+      key: attachmentKey,
     );
     final effective = await _uploadAttachmentBestEffort(ref);
     await upsertAsset(
@@ -406,7 +435,7 @@ class PortfolioStore extends ChangeNotifier {
       bytes: bytes,
       filename: filename,
       mimeType: mimeType,
-      key: vault.activeKey,
+      key: attachmentKey,
     );
     final effective = await _uploadAttachmentBestEffort(ref);
     final event = _state.events[idx];
@@ -457,7 +486,7 @@ class PortfolioStore extends ChangeNotifier {
       bytes: bytes,
       filename: filename,
       mimeType: mimeType,
-      key: vault.activeKey,
+      key: attachmentKey,
     );
     return _uploadAttachmentBestEffort(ref);
   }
@@ -683,6 +712,13 @@ class PortfolioStore extends ChangeNotifier {
     _state = _replace(expenses: list);
     await _save();
 
+    // Clean up any replaced or removed receipt file on disk & remote relay.
+    if (!_suppressOutbox &&
+        existing?.receipt != null &&
+        existing!.receipt!.relativePath != expense.receipt?.relativePath) {
+      await deleteAttachmentRef(existing.receipt!);
+    }
+
     if (!_suppressOutbox) {
       final oldAssetId = existing?.archived == true ? null : existing?.assetId;
       final oldAmount = existing?.archived == true
@@ -774,7 +810,7 @@ class PortfolioStore extends ChangeNotifier {
   Future<DocumentRecord> attachFile(DocumentRecord document, List<int> bytes,
       {required String filename, required String mimeType}) async {
     _validateAttachment(bytes, mimeType);
-    final key = vault.activeKey;
+    final key = attachmentKey;
     final ref = await attachments.write(
         documentId: document.id,
         bytes: bytes,
@@ -1140,8 +1176,31 @@ class PortfolioStore extends ChangeNotifier {
     if (hasDupes(parsed.assets.map((e) => e.id)) ||
         hasDupes(parsed.liabilities.map((e) => e.id)) ||
         hasDupes(parsed.events.map((e) => e.id)) ||
-        hasDupes(parsed.documents.map((e) => e.id))) {
+        hasDupes(parsed.documents.map((e) => e.id)) ||
+        hasDupes(parsed.expenses.map((e) => e.id)) ||
+        hasDupes(parsed.goals.map((e) => e.id)) ||
+        hasDupes(parsed.reminders.map((e) => e.id)) ||
+        hasDupes(parsed.contacts.map((e) => e.id)) ||
+        hasDupes(parsed.beneficiaries.map((e) => e.id)) ||
+        hasDupes(parsed.valuations.map((e) => e.id)) ||
+        hasDupes(parsed.scheduled.map((e) => e.id))) {
       throw const FormatException('Duplicate record IDs in import payload');
+    }
+    // Remove superseded local attachment files not referenced by the import.
+    final keptPaths = <String>{
+      for (final d in parsed.documents)
+        if (d.attachment != null) d.attachment!.relativePath,
+      for (final a in parsed.assets) ...a.attachments.map((x) => x.relativePath),
+      for (final e in parsed.events) ...e.attachments.map((x) => x.relativePath),
+      for (final x in parsed.expenses)
+        if (x.receipt != null) x.receipt!.relativePath,
+    };
+    for (final old in _allAttachments()) {
+      if (!keptPaths.contains(old.relativePath)) {
+        try {
+          await attachments.delete(old);
+        } catch (_) {}
+      }
     }
     _state = parsed;
     await _save();

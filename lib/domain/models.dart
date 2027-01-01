@@ -572,18 +572,71 @@ class AttachmentRef {
     addedAt:addedAt,serverId:id);
 }
 
+/// A single itemized line on an [ExpenseRecord] (e.g. "2.5 kg Beef @ UGX 18,000").
+class ExpenseLineItem {
+  final String name;
+  final double quantity;
+  final String unit;
+  final int unitCostUgx;
+
+  const ExpenseLineItem({
+    required this.name,
+    this.quantity = 1,
+    this.unit = 'pcs',
+    required this.unitCostUgx,
+  });
+
+  int get lineTotalUgx => (quantity * unitCostUgx).round();
+
+  Json toJson() => {
+        'name': name,
+        'quantity': quantity,
+        'unit': unit,
+        'unitCostUgx': unitCostUgx,
+      };
+
+  factory ExpenseLineItem.fromJson(Json j) => ExpenseLineItem(
+        name: asString(j['name']),
+        quantity: (j['quantity'] is num)
+            ? (j['quantity'] as num).toDouble()
+            : double.tryParse(j['quantity']?.toString() ?? '') ?? 1,
+        unit: asString(j['unit'], 'pcs'),
+        unitCostUgx: asInt(j['unitCostUgx']),
+      );
+
+  ExpenseLineItem copyWith({
+    String? name,
+    double? quantity,
+    String? unit,
+    int? unitCostUgx,
+  }) =>
+      ExpenseLineItem(
+        name: name ?? this.name,
+        quantity: quantity ?? this.quantity,
+        unit: unit ?? this.unit,
+        unitCostUgx: unitCostUgx ?? this.unitCostUgx,
+      );
+}
+
 /// Daily purchase / expense record. Separate from LedgerEvent because an
 /// expense is consumer-facing (receipt, merchant, category, payment
-/// method) and users think of it as "what did I spend today", not an
-/// entry on the portfolio ledger. When `assetId` is set the matching
-/// asset's current value is reduced by `amountUgx` on write — mirrors
-/// the Record-deposit button on AssetDetails.
+/// method, unit cost, quantities, line items) and users think of it as
+/// "what did I spend today", not an entry on the portfolio ledger. When
+/// `assetId` is set the matching asset's current value is reduced by
+/// `amountUgx` on write — mirrors the Record-deposit button on AssetDetails.
 class ExpenseRecord {
   final String id;
   final String description;
   final String category; // Food, Transport, Housing, …
   final String merchant;
   final int amountUgx;
+  final double? quantity;
+  final String unit; // pcs, kg, L, hrs, days, pack, box, trip, month…
+  final int? unitCostUgx;
+  final int taxUgx;
+  final String receiptNumber;
+  final String currency;
+  final List<ExpenseLineItem> items;
   final DateTime occurredAt;
   final String paymentMethod; // Cash, MoMo, Bank card, Cheque, Other
   final String? assetId; // Optional: account the money came from.
@@ -596,6 +649,13 @@ class ExpenseRecord {
     this.category = '',
     this.merchant = '',
     required this.amountUgx,
+    this.quantity,
+    this.unit = '',
+    this.unitCostUgx,
+    this.taxUgx = 0,
+    this.receiptNumber = '',
+    this.currency = 'UGX',
+    this.items = const [],
     required this.occurredAt,
     this.paymentMethod = '',
     this.assetId,
@@ -603,12 +663,48 @@ class ExpenseRecord {
     this.receipt,
     this.archived = false,
   });
+
+  bool get hasItemizedDetails =>
+      items.isNotEmpty || (quantity != null && unitCostUgx != null);
+
+  int get subtotalUgx {
+    if (items.isNotEmpty) {
+      return items.fold<int>(0, (s, item) => s + item.lineTotalUgx);
+    }
+    if (quantity != null && unitCostUgx != null) {
+      return (quantity! * unitCostUgx!).round();
+    }
+    return (amountUgx - taxUgx).clamp(0, amountUgx);
+  }
+
+  /// Auto-generates a clean, deterministic receipt reference when the user
+  /// has not entered a merchant/EFRIS receipt number.
+  String get effectiveReceiptNumber {
+    if (receiptNumber.trim().isNotEmpty) return receiptNumber.trim();
+    final d = occurredAt;
+    final stamp =
+        '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
+    final tail = id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    final suffix = tail.length >= 4 ? tail.substring(tail.length - 4) : tail.padLeft(4, '0');
+    return 'LG-$stamp-$suffix';
+  }
+
+  static String formatQty(double q) =>
+      q == q.roundToDouble() ? q.round().toString() : q.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+
   Json toJson() => {
         'id': id,
         'description': description,
         'category': category,
         'merchant': merchant,
         'amountUgx': amountUgx,
+        if (quantity != null) 'quantity': quantity,
+        if (unit.isNotEmpty) 'unit': unit,
+        if (unitCostUgx != null) 'unitCostUgx': unitCostUgx,
+        if (taxUgx > 0) 'taxUgx': taxUgx,
+        if (receiptNumber.isNotEmpty) 'receiptNumber': receiptNumber,
+        if (currency != 'UGX') 'currency': currency,
+        if (items.isNotEmpty) 'items': items.map((e) => e.toJson()).toList(),
         'occurredAt': occurredAt.toIso8601String(),
         'paymentMethod': paymentMethod,
         if (assetId != null) 'assetId': assetId,
@@ -622,6 +718,18 @@ class ExpenseRecord {
         category: asString(j['category']),
         merchant: asString(j['merchant']),
         amountUgx: asInt(j['amountUgx']),
+        quantity: j['quantity'] is num
+            ? (j['quantity'] as num).toDouble()
+            : double.tryParse(j['quantity']?.toString() ?? ''),
+        unit: asString(j['unit']),
+        unitCostUgx: j['unitCostUgx'] == null ? null : asInt(j['unitCostUgx']),
+        taxUgx: asInt(j['taxUgx']),
+        receiptNumber: asString(j['receiptNumber']),
+        currency: asString(j['currency'], 'UGX'),
+        items: (j['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((x) => ExpenseLineItem.fromJson(Map<String, dynamic>.from(x)))
+            .toList(),
         occurredAt: readDate(j['occurredAt']),
         paymentMethod: asString(j['paymentMethod']),
         assetId: j['assetId'] as String?,
@@ -631,13 +739,31 @@ class ExpenseRecord {
             : null,
         archived: j['archived'] == true,
       );
-  ExpenseRecord copyWith({bool? archived, AttachmentRef? receipt, bool clearReceipt = false}) =>
+  ExpenseRecord copyWith({
+    bool? archived,
+    AttachmentRef? receipt,
+    bool clearReceipt = false,
+    double? quantity,
+    String? unit,
+    int? unitCostUgx,
+    int? taxUgx,
+    String? receiptNumber,
+    String? currency,
+    List<ExpenseLineItem>? items,
+  }) =>
       ExpenseRecord(
         id: id,
         description: description,
         category: category,
         merchant: merchant,
         amountUgx: amountUgx,
+        quantity: quantity ?? this.quantity,
+        unit: unit ?? this.unit,
+        unitCostUgx: unitCostUgx ?? this.unitCostUgx,
+        taxUgx: taxUgx ?? this.taxUgx,
+        receiptNumber: receiptNumber ?? this.receiptNumber,
+        currency: currency ?? this.currency,
+        items: items ?? this.items,
         occurredAt: occurredAt,
         paymentMethod: paymentMethod,
         assetId: assetId,

@@ -12,6 +12,8 @@ enum ReportKind {
   financialPosition,
   cashFlow,
   propertyIncome,
+  expenses,
+  legacyPacket,
 }
 
 extension ReportKindMeta on ReportKind {
@@ -20,6 +22,8 @@ extension ReportKindMeta on ReportKind {
         ReportKind.financialPosition => 'Statement of Financial Position',
         ReportKind.cashFlow => 'Cash Flow & Income Statement',
         ReportKind.propertyIncome => 'Property & Rental Income Statement',
+        ReportKind.expenses => 'Daily Expenses Statement',
+        ReportKind.legacyPacket => 'Legacy Continuity Packet',
       };
 
   String get fileSlug => switch (this) {
@@ -27,6 +31,8 @@ extension ReportKindMeta on ReportKind {
         ReportKind.financialPosition => 'financial-position',
         ReportKind.cashFlow => 'cash-flow',
         ReportKind.propertyIncome => 'property-income',
+        ReportKind.expenses => 'expenses-report',
+        ReportKind.legacyPacket => 'legacy-continuity-packet',
       };
 }
 
@@ -76,7 +82,8 @@ class ReportGenerator {
     final fonts = await _loadFonts();
     final owner =
         state.ownerName.trim().isEmpty ? 'Private Portfolio' : state.ownerName.trim();
-    final totals = computeTotals(state.assets, state.liabilities);
+    final totals = computeTotals(state.assets, state.liabilities,
+        fxRates: state.fxRates, asOf: now);
     final activeAssets = state.assets.where((a) => !a.archived).toList()
       ..sort((a, b) => b.attributableUgx.compareTo(a.attributableUgx));
     final activeDebts = state.liabilities.where((l) => !l.archived).toList()
@@ -149,13 +156,121 @@ class ReportGenerator {
             if (periodEvents.isNotEmpty) ...[
               pw.SizedBox(height: 12),
               _eventsTable(periodEvents.take(40).toList(), fonts),
+              if (periodEvents.length > 40)
+                _emptyNote(
+                    'Showing latest 40 of ${periodEvents.length} recorded ledger entries. Export CSV for the full history.',
+                    fonts),
             ],
             if (periodExpenses.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _sectionHeading(
                   'Daily Expenses (${periodExpenses.length})', fonts),
               _expensesTable(periodExpenses.take(30).toList(), fonts),
+              if (periodExpenses.length > 30)
+                _emptyNote(
+                    'Showing latest 30 of ${periodExpenses.length} expenses. Export CSV for the full list.',
+                    fonts),
             ],
+            pw.SizedBox(height: 18),
+          ],
+          if (kind == ReportKind.expenses) ...[
+            _sectionHeading(
+                'Daily Expenses Summary (${_periodLabel(periodDays)})', fonts),
+            if (periodExpenses.isEmpty)
+              _emptyNote('No daily expenses recorded for this period.', fonts)
+            else ...[
+              _expensesTable(periodExpenses.take(100).toList(), fonts),
+              if (periodExpenses.length > 100)
+                _emptyNote(
+                    'Showing latest 100 of ${periodExpenses.length} expenses. Export CSV for the full ledger.',
+                    fonts),
+            ],
+            pw.SizedBox(height: 18),
+          ],
+          if (kind == ReportKind.legacyPacket) ...[
+            _executiveSummaryBand(totals, fonts),
+            pw.SizedBox(height: 16),
+            _sectionHeading(
+                'Beneficiaries (${state.beneficiaries.length})', fonts),
+            if (state.beneficiaries.isEmpty)
+              _emptyNote('No beneficiaries recorded yet.', fonts)
+            else
+              _dataTable(
+                headers: const ['Name', 'Relationship', 'Intended Share', 'Notes'],
+                alignments: const [
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerRight,
+                  pw.Alignment.centerLeft,
+                ],
+                rows: [
+                  for (final b in state.beneficiaries)
+                    [
+                      b.name,
+                      b.relationship,
+                      '${(b.intendedShareBps / 100).toStringAsFixed(1)}%',
+                      b.notes.isEmpty ? '—' : b.notes,
+                    ],
+                ],
+                fonts: fonts,
+              ),
+            pw.SizedBox(height: 16),
+            _sectionHeading(
+                'Trusted & Emergency Contacts (${state.contacts.length})',
+                fonts),
+            if (state.contacts.isEmpty)
+              _emptyNote('No trusted contacts recorded yet.', fonts)
+            else
+              _dataTable(
+                headers: const ['Name', 'Role', 'Phone / Email'],
+                alignments: const [
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                ],
+                rows: [
+                  for (final c in state.contacts)
+                    [
+                      c.name,
+                      c.relationship,
+                      [c.phone, c.email].where((x) => x.isNotEmpty).join(' · '),
+                    ],
+                ],
+                fonts: fonts,
+              ),
+            pw.SizedBox(height: 16),
+            _sectionHeading(
+                'Key Documents & Custodians (${state.documents.where((d) => !d.archived).length})',
+                fonts),
+            if (state.documents.where((d) => !d.archived).isEmpty)
+              _emptyNote('No active documents indexed.', fonts)
+            else
+              _dataTable(
+                headers: const ['Document', 'Category', 'Expires / Renews', 'Notes'],
+                alignments: const [
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                  pw.Alignment.centerLeft,
+                ],
+                rows: [
+                  for (final d in state.documents.where((d) => !d.archived))
+                    [
+                      d.title,
+                      d.category,
+                      d.expiresAt == null ? '—' : _date(d.expiresAt!),
+                      d.notes.isEmpty ? '—' : d.notes,
+                    ],
+                ],
+                fonts: fonts,
+              ),
+            pw.SizedBox(height: 16),
+            _sectionHeading(
+                'Assets & Institutions (${activeAssets.length})', fonts),
+            if (activeAssets.isEmpty)
+              _emptyNote('No active assets recorded.', fonts)
+            else
+              _assetsTable(activeAssets, fonts),
             pw.SizedBox(height: 18),
           ],
           if (kind == ReportKind.fullWealth ||
@@ -190,7 +305,8 @@ class ReportGenerator {
     final now = generatedAt ?? DateTime.now();
     final owner =
         state.ownerName.trim().isEmpty ? 'Private Portfolio' : state.ownerName.trim();
-    final totals = computeTotals(state.assets, state.liabilities);
+    final totals = computeTotals(state.assets, state.liabilities,
+        fxRates: state.fxRates, asOf: now);
     final rows = <List<String>>[
       ['Report', kind.title],
       ['Portfolio', owner],
@@ -309,6 +425,81 @@ class ReportGenerator {
       rows.add([]);
     }
 
+    if (kind == ReportKind.expenses) {
+      final since = now.subtract(Duration(days: periodDays));
+      final expenses = state.expenses
+          .where((e) =>
+              !e.archived && (periodDays == 0 || !e.occurredAt.isBefore(since)))
+          .toList()
+        ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+      rows.addAll([
+        ['SECTION', 'Daily Expenses (${_periodLabel(periodDays)})'],
+        [
+          'Date',
+          'Receipt No.',
+          'Category',
+          'Description',
+          'Merchant',
+          'Qty',
+          'Unit',
+          'Unit Cost (UGX)',
+          'Tax (UGX)',
+          'Method',
+          'Total (UGX)',
+          'Notes',
+        ],
+      ]);
+      for (final ex in expenses) {
+        rows.add([
+          _isoDay(ex.occurredAt),
+          ex.effectiveReceiptNumber,
+          ex.category,
+          ex.description,
+          ex.merchant,
+          ex.quantity == null ? '' : ExpenseRecord.formatQty(ex.quantity!),
+          ex.unit,
+          ex.unitCostUgx?.toString() ?? '',
+          ex.taxUgx > 0 ? ex.taxUgx.toString() : '',
+          ex.paymentMethod,
+          ex.amountUgx.toString(),
+          ex.notes,
+        ]);
+      }
+      rows.add([]);
+    }
+
+    if (kind == ReportKind.legacyPacket) {
+      rows.addAll([
+        ['SECTION', 'Beneficiaries'],
+        ['Name', 'Relationship', 'Intended Share (%)', 'Notes'],
+        ...state.beneficiaries.map((b) => [
+              b.name,
+              b.relationship,
+              (b.intendedShareBps / 100).toStringAsFixed(2),
+              b.notes,
+            ]),
+        [],
+        ['SECTION', 'Trusted Contacts'],
+        ['Name', 'Role', 'Phone', 'Email', 'Instructions'],
+        ...state.contacts.map((c) => [
+              c.name,
+              c.relationship,
+              c.phone,
+              c.email,
+              c.instructions,
+            ]),
+        [],
+        ['SECTION', 'Document Index'],
+        ['Title', 'Category', 'Expires', 'Notes'],
+        ...state.documents.where((d) => !d.archived).map((d) => [
+              d.title,
+              d.category,
+              d.expiresAt == null ? '' : _isoDay(d.expiresAt!),
+              d.notes,
+            ]),
+      ]);
+    }
+
     if (kind == ReportKind.fullWealth || kind == ReportKind.propertyIncome) {
       final since = now.subtract(Duration(days: periodDays));
       final props = state.assets
@@ -354,7 +545,8 @@ class ReportGenerator {
     final now = generatedAt ?? DateTime.now();
     final owner =
         state.ownerName.trim().isEmpty ? 'Private Portfolio' : state.ownerName.trim();
-    final totals = computeTotals(state.assets, state.liabilities);
+    final totals = computeTotals(state.assets, state.liabilities,
+        fxRates: state.fxRates, asOf: now);
     final buf = StringBuffer()
       ..writeln('LONYOGANG HERITAGE — ${kind.title.toUpperCase()}')
       ..writeln('Portfolio: $owner')
@@ -401,6 +593,47 @@ class ReportGenerator {
         ..writeln('  • Ledger costs/fees/tax:  ${_money(costs)}')
         ..writeln('  • Daily expenses:         ${_money(expenses)}')
         ..writeln('  • Net external inflow:    ${_money(externalContributions(shown))}');
+    }
+
+    if (kind == ReportKind.expenses) {
+      final since = now.subtract(Duration(days: periodDays));
+      final expenses = state.expenses
+          .where((e) =>
+              !e.archived && (periodDays == 0 || !e.occurredAt.isBefore(since)))
+          .toList();
+      final total = expenses.fold<int>(0, (s, e) => s + e.amountUgx);
+      buf
+        ..writeln('Daily Expenses (${_periodLabel(periodDays)}):')
+        ..writeln('  • Total spend:      ${_money(total)}')
+        ..writeln('  • Entries logged:   ${expenses.length}');
+      final byCat = <String, int>{};
+      for (final ex in expenses) {
+        byCat[ex.category] = (byCat[ex.category] ?? 0) + ex.amountUgx;
+      }
+      final top = byCat.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      for (final entry in top.take(6)) {
+        buf.writeln('  • ${entry.key}: ${_money(entry.value)}');
+      }
+    }
+
+    if (kind == ReportKind.legacyPacket) {
+      buf
+        ..writeln('Net Worth:          ${_money(totals.netWorth)}')
+        ..writeln('Beneficiaries:      ${state.beneficiaries.length}')
+        ..writeln('Trusted contacts:   ${state.contacts.length}')
+        ..writeln(
+            'Indexed documents:  ${state.documents.where((d) => !d.archived).length}')
+        ..writeln(
+            'Active assets:      ${state.assets.where((a) => !a.archived).length}');
+      if (state.beneficiaries.isNotEmpty) {
+        buf.writeln('');
+        buf.writeln('Beneficiary allocations:');
+        for (final b in state.beneficiaries) {
+          buf.writeln(
+              '  • ${b.name} (${b.relationship}): ${(b.intendedShareBps / 100).toStringAsFixed(1)}%');
+        }
+      }
     }
 
     if (kind == ReportKind.propertyIncome) {
@@ -1098,6 +1331,356 @@ class ReportGenerator {
           ),
         ),
       );
+
+  static String expenseReceiptFilename(ExpenseRecord expense) {
+    final slug = expense.effectiveReceiptNumber
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\-]+'), '-');
+    return 'lonyogang-receipt-$slug.pdf';
+  }
+
+  /// Generates a clean plain-text expense receipt for WhatsApp, email, or clipboard.
+  static String buildExpenseReceiptText(
+    ExpenseRecord expense, {
+    String ownerName = '',
+  }) {
+    final buf = StringBuffer()
+      ..writeln('LONYOGANG HERITAGE — EXPENSE RECEIPT')
+      ..writeln('Receipt No.: ${expense.effectiveReceiptNumber}')
+      ..writeln('Date:        ${_date(expense.occurredAt)}');
+    if (ownerName.trim().isNotEmpty) {
+      buf.writeln('Recorded by: ${ownerName.trim()}');
+    }
+    if (expense.merchant.trim().isNotEmpty) {
+      buf.writeln('Merchant:    ${expense.merchant.trim()}');
+    }
+    if (expense.category.trim().isNotEmpty) {
+      buf.writeln('Category:    ${expense.category.trim()}');
+    }
+    if (expense.paymentMethod.trim().isNotEmpty) {
+      buf.writeln('Payment:     ${expense.paymentMethod.trim()}');
+    }
+    buf.writeln('────────────────────────────────────────');
+    if (expense.items.isNotEmpty) {
+      for (final item in expense.items) {
+        final qty = ExpenseRecord.formatQty(item.quantity);
+        final unitPart = item.unit.isNotEmpty ? ' ${item.unit}' : '';
+        buf.writeln(
+            '• ${item.name}: $qty$unitPart × ${_money(item.unitCostUgx)} = ${_money(item.lineTotalUgx)}');
+      }
+    } else if (expense.quantity != null && expense.unitCostUgx != null) {
+      final qty = ExpenseRecord.formatQty(expense.quantity!);
+      final unitPart = expense.unit.isNotEmpty ? ' ${expense.unit}' : '';
+      buf.writeln(
+          '• ${expense.description}: $qty$unitPart × ${_money(expense.unitCostUgx!)} = ${_money(expense.subtotalUgx)}');
+    } else {
+      buf.writeln('• ${expense.description}: ${_money(expense.amountUgx)}');
+    }
+    buf.writeln('────────────────────────────────────────');
+    if (expense.taxUgx > 0) {
+      buf
+        ..writeln('Subtotal:    ${_money(expense.subtotalUgx)}')
+        ..writeln('Tax / VAT:   ${_money(expense.taxUgx)}');
+    }
+    buf.writeln('TOTAL PAID:  ${_money(expense.amountUgx)}');
+    if (expense.notes.trim().isNotEmpty) {
+      buf
+        ..writeln('')
+        ..writeln('Notes: ${expense.notes.trim()}');
+    }
+    return buf.toString().trimRight();
+  }
+
+  /// Generates a styled, branded A5 PDF expense receipt with itemized line
+  /// items (or quantity × unit cost), subtotal, tax/VAT, and payment metadata.
+  static Future<Uint8List> buildExpenseReceiptPdf(
+    ExpenseRecord expense, {
+    String ownerName = '',
+    DateTime? generatedAt,
+  }) async {
+    final now = generatedAt ?? DateTime.now();
+    final fonts = await _loadFonts();
+    final owner =
+        ownerName.trim().isEmpty ? 'Private Portfolio' : ownerName.trim();
+    final receiptNo = expense.effectiveReceiptNumber;
+
+    final itemRows = <List<String>>[];
+    if (expense.items.isNotEmpty) {
+      for (final item in expense.items) {
+        itemRows.add([
+          item.name,
+          ExpenseRecord.formatQty(item.quantity),
+          item.unit.isEmpty ? '—' : item.unit,
+          _money(item.unitCostUgx),
+          _money(item.lineTotalUgx),
+        ]);
+      }
+    } else {
+      itemRows.add([
+        expense.description,
+        expense.quantity == null
+            ? '1'
+            : ExpenseRecord.formatQty(expense.quantity!),
+        expense.unit.isEmpty ? '—' : expense.unit,
+        _money(expense.unitCostUgx ?? expense.subtotalUgx),
+        _money(expense.subtotalUgx),
+      ]);
+    }
+
+    final doc = pw.Document(
+      title: 'Expense Receipt $receiptNo',
+      author: owner,
+      creator: 'LonyoGang Heritage',
+      theme: fonts.theme,
+    );
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a5,
+        margin: const pw.EdgeInsets.fromLTRB(26, 26, 26, 32),
+        footer: (ctx) => pw.Container(
+          padding: const pw.EdgeInsets.only(top: 8),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(top: pw.BorderSide(color: _line, width: 0.6)),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                'LonyoGang Heritage · $receiptNo',
+                style: pw.TextStyle(
+                    font: fonts.uiRegular, fontSize: 7.5, color: _muted),
+              ),
+              pw.Text(
+                'Issued ${_date(now)} · Page ${ctx.pageNumber}/${ctx.pagesCount}',
+                style: pw.TextStyle(
+                    font: fonts.uiRegular, fontSize: 7.5, color: _muted),
+              ),
+            ],
+          ),
+        ),
+        build: (ctx) => [
+          // Branded receipt masthead
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              _vectorEmblem(28),
+              pw.SizedBox(width: 10),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.RichText(
+                      text: pw.TextSpan(children: [
+                        pw.TextSpan(
+                          text: 'LONYO',
+                          style: pw.TextStyle(
+                            font: fonts.displayBold,
+                            fontSize: 13,
+                            color: _navy,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                        pw.TextSpan(
+                          text: 'GANG',
+                          style: pw.TextStyle(
+                            font: fonts.displayBold,
+                            fontSize: 13,
+                            color: _gold,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ]),
+                    ),
+                    pw.Text(
+                      'HERITAGE · EXPENSE RECEIPT',
+                      style: pw.TextStyle(
+                        font: fonts.uiSemi,
+                        fontSize: 7,
+                        color: _muted,
+                        letterSpacing: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text(
+                    receiptNo,
+                    style: pw.TextStyle(
+                      font: fonts.uiSemi,
+                      fontSize: 9,
+                      color: _navy,
+                    ),
+                  ),
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    _date(expense.occurredAt),
+                    style: pw.TextStyle(
+                      font: fonts.uiRegular,
+                      fontSize: 8,
+                      color: _muted,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 12),
+          pw.Divider(color: _line, thickness: 0.8),
+          pw.SizedBox(height: 10),
+
+          // Dark-navy total paid banner
+          pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: const pw.BoxDecoration(
+              color: _navy,
+              borderRadius: pw.BorderRadius.all(pw.Radius.circular(6)),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      'TOTAL PAID',
+                      style: pw.TextStyle(
+                        font: fonts.uiSemi,
+                        fontSize: 7.5,
+                        color: _onDarkMuted,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
+                    pw.SizedBox(height: 3),
+                    pw.Text(
+                      _money(expense.amountUgx),
+                      style: pw.TextStyle(
+                        font: fonts.displayBold,
+                        fontSize: 17,
+                        color: _white,
+                      ),
+                    ),
+                  ],
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text(
+                      expense.paymentMethod.isEmpty
+                          ? 'Recorded'
+                          : expense.paymentMethod,
+                      style: pw.TextStyle(
+                        font: fonts.uiSemi,
+                        fontSize: 9,
+                        color: _white,
+                      ),
+                    ),
+                    if (expense.category.isNotEmpty) ...[
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        expense.category,
+                        style: pw.TextStyle(
+                          font: fonts.uiRegular,
+                          fontSize: 8,
+                          color: _onDarkMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 14),
+
+          // Metadata block
+          _kvTable(
+            [
+              ('Description', expense.description, false, _navy),
+              if (expense.merchant.trim().isNotEmpty)
+                ('Merchant / Payee', expense.merchant.trim(), false, _navy),
+              ('Recorded By', owner, false, _navy),
+              ('Transaction Date', _date(expense.occurredAt), false, _navy),
+              if (expense.paymentMethod.trim().isNotEmpty)
+                ('Payment Method', expense.paymentMethod.trim(), false, _navy),
+            ],
+            fonts,
+          ),
+          pw.SizedBox(height: 14),
+
+          // Itemized breakdown table
+          _sectionHeading('Itemized Breakdown', fonts),
+          _dataTable(
+            headers: const ['Item', 'Qty', 'Unit', 'Unit Cost', 'Total'],
+            alignments: const [
+              pw.Alignment.centerLeft,
+              pw.Alignment.centerRight,
+              pw.Alignment.centerLeft,
+              pw.Alignment.centerRight,
+              pw.Alignment.centerRight,
+            ],
+            rows: itemRows,
+            fonts: fonts,
+          ),
+          pw.SizedBox(height: 10),
+
+          // Totals summary
+          _kvTable(
+            [
+              ('Subtotal', _money(expense.subtotalUgx), false, _navy),
+              if (expense.taxUgx > 0)
+                ('Tax / VAT', _money(expense.taxUgx), false, _navy),
+              ('Total Paid', _money(expense.amountUgx), true, _navy),
+            ],
+            fonts,
+          ),
+
+          if (expense.notes.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Container(
+              width: double.infinity,
+              padding: const pw.EdgeInsets.all(10),
+              decoration: pw.BoxDecoration(
+                color: _surface,
+                border: pw.Border.all(color: _line, width: 0.6),
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5)),
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'NOTES',
+                    style: pw.TextStyle(
+                      font: fonts.uiSemi,
+                      fontSize: 7.5,
+                      color: _muted,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    expense.notes.trim(),
+                    style: pw.TextStyle(
+                      font: fonts.uiRegular,
+                      fontSize: 8.5,
+                      color: _navy,
+                      lineSpacing: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    return doc.save();
+  }
 
   static Future<_PdfFonts> _loadFonts() async {
     try {

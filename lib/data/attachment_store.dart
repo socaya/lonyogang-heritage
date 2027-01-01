@@ -59,12 +59,29 @@ class AttachmentStore {
 
   /// Reads and decrypts a stored attachment. Throws if the SHA-256 of the
   /// decrypted bytes disagrees with the recorded fingerprint.
-  Future<Uint8List> read(AttachmentRef ref, {SecretKey? key}) async {
+  /// If [fallbackKey] is supplied and decryption with [key] fails (for example
+  /// on legacy local files encrypted with a device-local key prior to syncing
+  /// a shared content key), retries transparently with [fallbackKey].
+  Future<Uint8List> read(
+    AttachmentRef ref, {
+    SecretKey? key,
+    SecretKey? fallbackKey,
+  }) async {
     final dir = await _dir();
     final file = File('${dir.path}/${ref.relativePath}');
     final blob = await file.readAsBytes();
-    final effectiveKey = key ?? await _fallbackKey(_documentIdFromPath(ref.relativePath));
-    final plain = await VaultCrypto.decryptBytes(blob, effectiveKey);
+    final effectiveKey =
+        key ?? await _fallbackKey(_documentIdFromPath(ref.relativePath));
+    Uint8List plain;
+    try {
+      plain = await VaultCrypto.decryptBytes(blob, effectiveKey);
+    } catch (_) {
+      if (fallbackKey != null && fallbackKey != effectiveKey) {
+        plain = await VaultCrypto.decryptBytes(blob, fallbackKey);
+      } else {
+        rethrow;
+      }
+    }
     final hash = await Sha256().hash(plain);
     if (_hex(hash.bytes) != ref.sha256Hex) {
       throw const FormatException('Attachment integrity check failed');
@@ -134,9 +151,10 @@ class AttachmentStore {
   Future<AttachmentRef> reencrypt(
     AttachmentRef ref, {
     SecretKey? fromKey,
+    SecretKey? fromFallbackKey,
     SecretKey? toKey,
   }) async {
-    final plain = await read(ref, key: fromKey);
+    final plain = await read(ref, key: fromKey, fallbackKey: fromFallbackKey);
     final dir = await _dir();
     final docId = _documentIdFromPath(ref.relativePath);
     final nextKey = toKey ?? await _fallbackKey(docId);
@@ -167,8 +185,12 @@ class AttachmentStore {
   /// [OpenFilex] (or similar) can hand them to the OS viewer. Call
   /// [cleanupTempPreviews] on startup and vault lock so plaintext copies do
   /// not linger in the system temp directory.
-  Future<File> materialize(AttachmentRef ref, {SecretKey? key}) async {
-    final bytes = await read(ref, key: key);
+  Future<File> materialize(
+    AttachmentRef ref, {
+    SecretKey? key,
+    SecretKey? fallbackKey,
+  }) async {
+    final bytes = await read(ref, key: key, fallbackKey: fallbackKey);
     final tmp = Directory.systemTemp.createTempSync('lonyogang-attachment-');
     final safeName = sanitizeFilename(ref.originalFilename);
     final file = File('${tmp.path}/$safeName');
@@ -177,26 +199,39 @@ class AttachmentStore {
   }
 
   /// Best-effort deletion of every temporary preview directory created by
-  /// [materialize]. Safe to invoke on app startup, backgrounding, or vault
-  /// lock.
+  /// [materialize] and temporary exported PDF/CSV report files. Safe to invoke
+  /// on app startup, backgrounding, or vault lock.
   static Future<int> cleanupTempPreviews() async {
     var removed = 0;
-    try {
-      final root = Directory.systemTemp;
-      if (!root.existsSync()) return 0;
+    void sweepDir(Directory root) {
+      if (!root.existsSync()) return;
       for (final entity in root.listSync(followLinks: false)) {
         final name = entity.uri.pathSegments
                 .where((s) => s.isNotEmpty)
                 .lastOrNull ??
             '';
-        if (name.startsWith('lonyogang-attachment')) {
+        if (name.startsWith('lonyogang-attachment') ||
+            name == 'lonyogang-reports') {
           try {
             entity.deleteSync(recursive: true);
             removed += 1;
           } catch (_) {}
         }
       }
+    }
+
+    try {
+      sweepDir(Directory.systemTemp);
     } catch (_) {}
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      try {
+        final tempDir = await getTemporaryDirectory()
+            .timeout(const Duration(milliseconds: 500));
+        if (tempDir.path != Directory.systemTemp.path) {
+          sweepDir(tempDir);
+        }
+      } catch (_) {}
+    }
     return removed;
   }
 

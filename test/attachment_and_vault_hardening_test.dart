@@ -113,22 +113,22 @@ void main() {
       receipt: receipt,
     ));
 
-    // 1. Enable passphrase: all 4 attachments must still decrypt under activeKey.
+    // 1. Enable passphrase: all 4 attachments must still decrypt under attachmentKey.
     await store.enablePassphrase('passphrase-one');
-    expect(await att.read(docWithFile.attachment!, key: vault.activeKey), [10, 20, 30]);
-    expect(await att.read(assetAtt, key: vault.activeKey), [40, 50, 60]);
-    expect(await att.read(eventAtt, key: vault.activeKey), [70, 80, 90]);
-    expect(await att.read(receipt, key: vault.activeKey), [99, 98, 97]);
+    expect(await att.read(docWithFile.attachment!, key: store.attachmentKey), [10, 20, 30]);
+    expect(await att.read(assetAtt, key: store.attachmentKey), [40, 50, 60]);
+    expect(await att.read(eventAtt, key: store.attachmentKey), [70, 80, 90]);
+    expect(await att.read(receipt, key: store.attachmentKey), [99, 98, 97]);
 
     // 2. Rotate passphrase in place: all 4 attachments must still decrypt.
     await store.changePassphrase(
       currentPassphrase: 'passphrase-one',
       newPassphrase: 'passphrase-two',
     );
-    expect(await att.read(docWithFile.attachment!, key: vault.activeKey), [10, 20, 30]);
-    expect(await att.read(assetAtt, key: vault.activeKey), [40, 50, 60]);
-    expect(await att.read(eventAtt, key: vault.activeKey), [70, 80, 90]);
-    expect(await att.read(receipt, key: vault.activeKey), [99, 98, 97]);
+    expect(await att.read(docWithFile.attachment!, key: store.attachmentKey), [10, 20, 30]);
+    expect(await att.read(assetAtt, key: store.attachmentKey), [40, 50, 60]);
+    expect(await att.read(eventAtt, key: store.attachmentKey), [70, 80, 90]);
+    expect(await att.read(receipt, key: store.attachmentKey), [99, 98, 97]);
 
     // 3. Disable passphrase: all 4 attachments must decrypt with null key.
     await store.disablePassphrase();

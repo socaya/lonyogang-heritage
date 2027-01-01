@@ -310,8 +310,15 @@ class _RentalIncomeScreenState extends State<RentalIncomeScreen> {
           crossAxisAlignment:CrossAxisAlignment.start,children:[
           Row(children:[
             Expanded(child:Text(a.name,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
-            TextButton(onPressed:()=>openWealthPage(context,AssetDetails(store:widget.store,asset:a)),
-              child:const Text('Open property')),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed:()=>openWealthPage(context,AssetDetails(store:widget.store,asset:a)),
+              child:const Text('Open'),
+            ),
           ]),
           const SizedBox(height:10),InfoLabel(label:'Recorded rent received',value:LG.money(rent)),
           InfoLabel(label:'Recorded property costs',value:LG.money(costs),valueColor:LG.negative),
@@ -328,8 +335,11 @@ class _RentalIncomeScreenState extends State<RentalIncomeScreen> {
               ),
           ],
           const SizedBox(height:8),
-          TextButton(onPressed:()=>openWealthPage(context,EventForm(store:widget.store)),
-            child:const Text('Record income or expense')),
+          OutlinedButton.icon(
+            onPressed:()=>openWealthPage(context,EventForm(store:widget.store,initialAssetId:a.id,initialKind:EventKind.rent)),
+            icon:const Icon(Icons.add,size:18),
+            label:const Text('Record income or expense'),
+          ),
         ])));
       }),
       const SizedBox(height:8),const Text(

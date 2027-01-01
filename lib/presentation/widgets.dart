@@ -357,24 +357,32 @@ class SectionTitle extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 10, top: 8),
         child: Row(
           children: [
-            Flexible(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontFamily: LG.displayFont,
-                  color: LG.navy,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.15,
-                ),
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontFamily: LG.displayFont,
+                        color: LG.navy,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.15,
+                      ),
+                    ),
+                  ),
+                  if (hint != null && hint!.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    InfoHint(title: title, message: hint!, size: 15),
+                  ],
+                ],
               ),
             ),
-            if (hint != null && hint!.isNotEmpty) ...[
-              const SizedBox(width: 4),
-              InfoHint(title: title, message: hint!, size: 15),
+            if (action != null) ...[
+              const SizedBox(width: 8),
+              action!,
             ],
-            const Spacer(),
-            if (action != null) action!,
           ],
         ),
       );
@@ -453,19 +461,28 @@ class LGFilterChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: selected ? LG.navy : LG.white,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
                   color: selected ? LG.navy : LG.line, width: 1),
             ),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: selected ? LG.white : LG.navy,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: selected ? LG.white : LG.navy,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ),

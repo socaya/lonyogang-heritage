@@ -13,15 +13,76 @@ import 'wealth_screens.dart';
 
 /// Target allocations, actual weights, and the resulting drift. Expressed as
 /// basis points to match the rest of the domain model.
-class AllocationScreen extends StatelessWidget {
+class AllocationScreen extends StatefulWidget {
   final PortfolioStore store;
   const AllocationScreen({super.key, required this.store});
   @override
+  State<AllocationScreen> createState() => _AllocationScreenState();
+}
+
+class _AllocationScreenState extends State<AllocationScreen> {
+  final Map<String, TextEditingController> _controllers = {};
+  bool _saving = false;
+
+  TextEditingController _controllerFor(WealthAsset a) {
+    return _controllers.putIfAbsent(
+      a.id,
+      () => TextEditingController(
+        text: ((widget.store.state.targetWeightsBps[a.id] ?? 0) / 100)
+            .toStringAsFixed(1),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  double _draftTotalPct(List<WealthAsset> activeAssets) {
+    var sum = 0.0;
+    for (final a in activeAssets) {
+      final raw = _controllers[a.id]?.text ??
+          ((widget.store.state.targetWeightsBps[a.id] ?? 0) / 100)
+              .toStringAsFixed(1);
+      final parsed = double.tryParse(raw.trim());
+      if (parsed != null && parsed > 0) sum += parsed;
+    }
+    return sum;
+  }
+
+  Future<void> _saveAll(List<WealthAsset> activeAssets) async {
+    setState(() => _saving = true);
+    try {
+      for (final a in activeAssets) {
+        final ctrl = _controllers[a.id];
+        if (ctrl == null) continue;
+        final value = double.tryParse(ctrl.text.trim()) ?? 0;
+        final bps = (value * 100).round().clamp(0, 10000);
+        await widget.store.setTargetWeight(a.id, bps);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Target weights saved')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => AnimatedBuilder(
-      animation: store,
+      animation: widget.store,
       builder: (context, _) {
-        final drifts = allocationDrift(store.state.assets, store.state.targetWeightsBps);
-        final activeAssets = store.state.assets.where((a) => !a.archived).toList();
+        final drifts = allocationDrift(
+            widget.store.state.assets, widget.store.state.targetWeightsBps);
+        final activeAssets =
+            widget.store.state.assets.where((a) => !a.archived).toList();
+        final draftTotal = _draftTotalPct(activeAssets);
+        final over = draftTotal > 100.05;
         return WealthPage(
             title: 'Target allocation',
             subtitle:
@@ -70,35 +131,69 @@ class AllocationScreen extends StatelessWidget {
                     )));
               }),
               const SizedBox(height: 16),
-              const SectionTitle('Set targets'),
-              ...activeAssets.map((a) => SoftCard(
-                      child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+              SectionTitle(
+                'Set targets',
+                action: Text(
+                  'Total: ${draftTotal.toStringAsFixed(1)}%',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: over ? LG.negative : LG.muted,
+                  ),
+                ),
+              ),
+              ...activeAssets.map((a) {
+                final ctrl = _controllerFor(a);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SoftCard(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
                     child: Row(children: [
                       Expanded(
                           child: Text(a.name,
-                              style: const TextStyle(fontWeight: FontWeight.w700))),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700))),
+                      const SizedBox(width: 10),
                       SizedBox(
-                          width: 90,
-                          child: TextFormField(
-                              initialValue:
-                                  ((store.state.targetWeightsBps[a.id] ?? 0) / 100)
-                                      .toStringAsFixed(1),
-                              keyboardType: const TextInputType.numberWithOptions(
-                                  decimal: true),
+                          width: 96,
+                          child: TextField(
+                              controller: ctrl,
+                              onChanged: (_) => setState(() {}),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                    RegExp(r'[\d.]')),
+                              ],
                               decoration: const InputDecoration(
                                   isDense: true, suffixText: '%'),
-                              onFieldSubmitted: (v) {
-                                final value = double.tryParse(v);
-                                if (value == null) return;
-                                final bps = (value * 100).round().clamp(0, 10000);
-                                store.setTargetWeight(a.id, bps);
-                              }))
+                              onSubmitted: (_) => _saveAll(activeAssets)))
                     ]),
-                  ))),
+                  ),
+                );
+              }),
+              if (over)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 8),
+                  child: Text(
+                    'Combined target weights exceed 100%. Adjust before saving.',
+                    style: TextStyle(color: LG.negative, fontSize: 12),
+                  ),
+                ),
+              if (activeAssets.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                PrimaryCTA(
+                  label: _saving ? 'Saving…' : 'Save target weights',
+                  loading: _saving,
+                  showArrow: false,
+                  onPressed: over ? null : () => _saveAll(activeAssets),
+                ),
+              ],
               const SizedBox(height: 12),
               const Text(
-                  'Submit each row with your keyboard\'s Done action. Targets do not change recorded values; they just show how far your portfolio has drifted from your plan.',
+                  'Targets do not change recorded values; they show how far your portfolio has drifted from your plan.',
                   style: TextStyle(color: LG.muted, fontSize: 12, height: 1.5)),
             ]);
       });
@@ -151,14 +246,21 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
 
   Future<void> _submit() async {
     final c = currency.text.trim().toUpperCase();
-    final a = int.tryParse(amount.text.replaceAll(',', ''));
-    if (c.length != 3 || a == null || a <= 0) {
+    final parsed = double.tryParse(amount.text.replaceAll(',', '').trim());
+    if (c.length != 3 || parsed == null || parsed <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Enter a 3-letter code and positive quote')));
       return;
     }
+    final micros = (parsed * 1000000).round();
+    final whole = parsed.round().clamp(1, 1 << 62);
     await widget.store.upsertFxRate(FxRate(
-        currency: c, ugxPerUnit: a, asOf: asOf, source: source.text.trim()));
+      currency: c,
+      ugxPerUnit: whole,
+      ugxPerUnitMicros: micros,
+      asOf: asOf,
+      source: source.text.trim(),
+    ));
     currency.clear();
     amount.clear();
     source.clear();
@@ -205,9 +307,12 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
                   title: 'UGX per unit',
                   child: TextField(
                       controller: amount,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(hintText: '3,900'))),
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                      ],
+                      decoration: const InputDecoration(hintText: '3,750.50'))),
               FormFieldBlock(
                   title: 'As of',
                   child: SoftCard(
@@ -589,16 +694,20 @@ class AssetPerformanceScreen extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
       animation: store,
       builder: (context, _) {
+        final current = store.state.assets.firstWhere(
+          (a) => a.id == asset.id,
+          orElse: () => asset,
+        );
         final now = DateTime.now();
         final metrics = assetReturns(
-            asset, store.state.valuations, store.state.events, now);
+            current, store.state.valuations, store.state.events, now);
         final history = store.state.valuations
-            .where((v) => v.assetId == asset.id)
+            .where((v) => v.assetId == current.id)
             .toList()
           ..sort((a, b) => a.asOf.compareTo(b.asOf));
         final related = store.state.events
             .where((e) =>
-                e.assetId == asset.id &&
+                e.assetId == current.id &&
                 e.kind != EventKind.reversal &&
                 !eventIsReversed(e, store.state.events))
             .toList()
@@ -609,7 +718,7 @@ class AssetPerformanceScreen extends StatelessWidget {
 
         return WealthPage(
             title: 'Performance',
-            subtitle: asset.name,
+            subtitle: current.name,
             showSubtitleInline: true,
             children: [
               SoftCard(

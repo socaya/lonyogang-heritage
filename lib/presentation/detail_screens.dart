@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:open_filex/open_filex.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/design.dart';
+import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
@@ -209,8 +212,22 @@ class LiabilityDetailScreen extends StatelessWidget {
               const SizedBox(height: 18),
               SoftCard(
                   child: Column(children: [
+                if (current.category.isNotEmpty)
+                  InfoLabel(label: 'Category', value: current.category),
                 if (current.lender.isNotEmpty)
                   InfoLabel(label: 'Lender', value: current.lender),
+                if (current.accountNumber.isNotEmpty)
+                  InfoLabel(label: 'Account ref', value: current.accountNumber),
+                if (current.currency != 'UGX')
+                  InfoLabel(label: 'Currency', value: current.currency),
+                if (current.ownershipBps != 10000) ...[
+                  InfoLabel(
+                      label: 'Your share',
+                      value: '${(current.ownershipBps / 100).toStringAsFixed(1)}%'),
+                  InfoLabel(
+                      label: 'Attributable debt',
+                      value: LG.money(current.attributableUgx)),
+                ],
                 if (current.principalUgx > 0)
                   InfoLabel(
                       label: 'Original principal',
@@ -289,29 +306,83 @@ class DocumentDetailScreen extends StatefulWidget {
 
 class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
   bool _busy = false;
+  OcrScanResult? _ocr;
 
   DocumentRecord get _current =>
       widget.store.state.documents.firstWhere((d) => d.id == widget.document.id,
           orElse: () => widget.document);
 
-  Future<void> _pickAttachment(DocumentRecord current) async {
-    final result = await FilePicker.platform.pickFiles(withData: true);
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    final bytes = file.bytes;
-    if (bytes == null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('The file could not be read from the picker.')));
-      return;
-    }
+  Future<void> _scanWithCamera(DocumentRecord current) async {
     setState(() => _busy = true);
     try {
-      await widget.store.attachFile(current, bytes,
+      final shot = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 90,
+      );
+      if (shot == null) return;
+      final mime = guessMimeType(shot.name) == 'application/octet-stream'
+          ? 'image/jpeg'
+          : guessMimeType(shot.name);
+      await _attachLocalPath(current, shot.path, shot.name, mime, runOcr: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pickFromGallery(DocumentRecord current) async {
+    setState(() => _busy = true);
+    try {
+      final shot = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 90,
+      );
+      if (shot == null) return;
+      final mime = guessMimeType(shot.name) == 'application/octet-stream'
+          ? 'image/jpeg'
+          : guessMimeType(shot.name);
+      await _attachLocalPath(current, shot.path, shot.name, mime, runOcr: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Gallery pick failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pickAttachment(DocumentRecord current) async {
+    final result = await FilePicker.platform.pickFiles(withData: false);
+    if (result == null || result.files.isEmpty) return;
+    final file = result.files.first;
+    final mime = guessMimeType(file.name);
+    setState(() => _busy = true);
+    try {
+      if (file.path != null) {
+        await _attachLocalPath(
+          current,
+          file.path!,
+          file.name,
+          mime,
+          runOcr: mime.startsWith('image/'),
+        );
+      } else if (file.bytes != null) {
+        await widget.store.attachFile(
+          current,
+          file.bytes!,
           filename: file.name,
-          mimeType: file.extension == null
-              ? 'application/octet-stream'
-              : _mimeFor(file.extension!));
+          mimeType: mime,
+        );
+      } else {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('The file could not be read from the picker.')));
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -321,12 +392,57 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
     }
   }
 
+  Future<void> _attachLocalPath(
+    DocumentRecord current,
+    String path,
+    String filename,
+    String mime, {
+    bool runOcr = false,
+  }) async {
+    final bytes = await File(path).readAsBytes();
+    var updated = await widget.store.attachFile(
+      current,
+      bytes,
+      filename: filename,
+      mimeType: mime,
+    );
+    if (runOcr) {
+      final ocr = await OcrService.scanDocument(path);
+      if (mounted && ocr.hasText) {
+        setState(() => _ocr = ocr);
+        if (updated.expiresAt == null && ocr.expiryDate != null) {
+          updated = DocumentRecord(
+            id: updated.id,
+            title: updated.title,
+            category: updated.category,
+            issuedAt: updated.issuedAt ?? ocr.date,
+            expiresAt: ocr.expiryDate,
+            linkedAssetId: updated.linkedAssetId,
+            notes: updated.notes.isEmpty && ocr.referenceNumber != null
+                ? 'Ref: ${ocr.referenceNumber}'
+                : updated.notes,
+            archived: updated.archived,
+            attachment: updated.attachment,
+          );
+          await widget.store.upsertDocument(updated);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('OCR extracted: ${ocr.summary()}')),
+            );
+          }
+        }
+      }
+    }
+  }
+
   Future<void> _viewAttachment(AttachmentRef ref) async {
     setState(() => _busy = true);
     try {
-      final tmp = await widget.store.attachments
-          .materialize(ref, key: widget.store.vault.activeKey);
-      await OpenFilex.open(tmp.path);
+      await previewEncryptedAttachment(
+        context,
+        store: widget.store,
+        ref: ref,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -439,39 +555,32 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
                   InfoLabel(label: 'Notes', value: current.notes),
               ])),
               const SizedBox(height: 18),
-              const SectionTitle('Encrypted attachment'),
+              const SectionTitle('Encrypted attachment',
+                  hint:
+                      'Scan with on-device OCR, pick from gallery, or attach any document. Encrypted locally under your vault key.'),
               if (attachment == null)
-                SoftCard(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(
-                          widget.store.vault.hasPassphrase
-                              ? 'No file attached yet. Attachments picked here are AES-GCM encrypted under your vault key before writing to disk.'
-                              : 'No file attached yet. Attachments are encrypted on disk with a per-file key. Enable a passphrase from More → Encryption to bind them to your vault.',
-                          style: const TextStyle(
-                              color: LG.muted, fontSize: 12, height: 1.5)),
-                      const SizedBox(height: 14),
-                      PrimaryCTA(
-                        label: _busy ? 'Encrypting…' : 'Attach encrypted file',
-                        loading: _busy,
-                        showArrow: false,
-                        onPressed: () async => _pickAttachment(current),
-                      ),
-                    ]))
+                AttachActionBar(
+                  busy: _busy,
+                  scanLabel: 'Scan OCR',
+                  onScan: () => _scanWithCamera(current),
+                  onGallery: () => _pickFromGallery(current),
+                  onFile: () => _pickAttachment(current),
+                )
               else
                 SoftCard(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                       Row(children: [
-                        const Icon(Icons.lock, color: LG.sage),
+                        const Icon(Icons.lock_outline, color: LG.navy),
                         const SizedBox(width: 10),
                         Expanded(
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                               Text(attachment.originalFilename,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700)),
                               Text(
@@ -482,6 +591,17 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
                               _AttachmentSyncBadge(
                                   uploaded: attachment.serverId != null),
                             ])),
+                        IconButton(
+                            tooltip: 'Share file',
+                            onPressed: _busy
+                                ? null
+                                : () => shareEncryptedAttachment(
+                                      context,
+                                      store: widget.store,
+                                      ref: attachment,
+                                    ),
+                            icon: const Icon(Icons.ios_share_rounded,
+                                color: LG.navy, size: 19)),
                         IconButton(
                             tooltip: 'Remove file',
                             onPressed:
@@ -495,6 +615,19 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
                           loading: _busy,
                           showArrow: false,
                           onPressed: () async => _viewAttachment(attachment)),
+                      if (_ocr != null && _ocr!.hasText) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () => showOcrTextSheet(
+                            context,
+                            title: 'Document text (OCR)',
+                            result: _ocr!,
+                          ),
+                          icon: const Icon(Icons.document_scanner_outlined,
+                              size: 18),
+                          label: const Text('View scanned text (OCR)'),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Text(
                           'SHA-256 ${attachment.sha256Hex.substring(0, 12)}… · attached ${LG.date(attachment.addedAt)}',
@@ -541,16 +674,6 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
                         style: TextStyle(color: LG.sage))),
             ]);
       });
-
-  static String _mimeFor(String ext) => switch (ext.toLowerCase()) {
-        'pdf' => 'application/pdf',
-        'png' => 'image/png',
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'gif' => 'image/gif',
-        'txt' => 'text/plain',
-        'csv' => 'text/csv',
-        _ => 'application/octet-stream',
-      };
 
   static String _sizeHuman(int bytes) {
     if (bytes < 1024) return '$bytes B';

@@ -1,15 +1,26 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/design.dart';
+import '../data/notifications.dart';
+import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../data/remote_sync.dart';
+import '../data/report_generator.dart';
+import '../domain/finance.dart';
 import '../domain/models.dart';
+import 'analysis_screens.dart';
+import 'attachments_block.dart';
 import 'components.dart';
 import 'detail_screens.dart';
 import 'forms.dart';
 import 'online_privacy_screen.dart';
 import 'online_scope.dart';
+import 'report_actions.dart';
 import 'security_screens.dart';
 import 'transparency_screen.dart';
 import 'widgets.dart';
@@ -21,60 +32,230 @@ class DocumentsScreen extends StatefulWidget {
   @override State<DocumentsScreen> createState()=>_DocumentsScreenState();
 }
 class _DocumentsScreenState extends State<DocumentsScreen> {
-  final query=TextEditingController();
-  String category='All';
-  @override void dispose(){query.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:widget.store,builder:(context,_){
-    final docs=widget.store.state.documents.where((d)=>!d.archived &&
-        (category=='All'||d.category==category)&&
-        (d.title.toLowerCase().contains(query.text.toLowerCase())||
-         d.category.toLowerCase().contains(query.text.toLowerCase()))).toList()
-       ..sort((a,b)=>a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-    final encryptionOn=widget.store.vault.hasPassphrase;
-    return WealthPage(
-      title:'Documents & records',
-      subtitle:encryptionOn
-        ?'Attachments are AES-GCM encrypted under your vault key on this device.'
-        :'Attachments are encrypted on disk with a per-file key. Enable a vault passphrase in More → Encryption to bind them to your master key.',
-      children:[
-      TextField(controller:query,onChanged:(_)=>setState((){}),
-        decoration:const InputDecoration(prefixIcon:Icon(Icons.search,color:LG.muted),hintText:'Find a document record')),
-      const SizedBox(height:12),SizedBox(height:38,child:ListView(scrollDirection:Axis.horizontal,children:[
-        for(final item in ['All','Property','Investment','Insurance','Identity','Other'])
-          Padding(padding:const EdgeInsets.only(right:8),child:LGFilterChip(label:item,selected:category==item,
-            onTap:()=>setState(()=>category=item))),
-      ])),
-      const SizedBox(height:16),
-      if(docs.isEmpty)const AppEmptyState(title:'No document records',
-        detail:'Create a record for a deed, policy, contract or statement.',
-        icon:Icons.folder_outlined)
-      else ...docs.map((d){
-        final overdue=d.expiresAt!=null&&d.expiresAt!.isBefore(DateTime.now());
-        final hasFile=d.attachment!=null;
-        return Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
-          onTap:()=>openWealthPage(context,DocumentDetailScreen(store:widget.store,document:d)),
-          child:Row(children:[
-            Icon(hasFile?Icons.lock_outline:Icons.description_outlined,color:LG.navy,size:20),
-            const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text(d.title,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14.5)),
-              const SizedBox(height:3),Text(d.expiresAt==null?d.category:'${d.category} · Expires ${LG.date(d.expiresAt!)}',
-                style:TextStyle(color:overdue?LG.negative:LG.muted,fontSize:12)),
-            ])),const Icon(Icons.chevron_right,color:LG.muted,size:18),
-          ])));
-      }),
-      const SizedBox(height:14),
-      ElevatedButton.icon(onPressed:()=>openWealthPage(context,DocumentFormScreen(store:widget.store)),
-        icon:const Icon(Icons.add),label:const Text('Add document record')),
-      const SizedBox(height:12),
-      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-        Icon(encryptionOn?Icons.lock_outline:Icons.key_outlined,size:14,color:LG.muted),
-        const SizedBox(width:6),
-        Flexible(child:Text(encryptionOn?'Vault-encrypted attachments':'Encrypted with per-file key',
-          overflow:TextOverflow.ellipsis,
-          style:const TextStyle(color:LG.muted,fontSize:12))),
-      ]),
-    ]);
-  });
+  final query = TextEditingController();
+  String category = 'All';
+  String statusFilter = 'All';
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final allActive =
+            widget.store.state.documents.where((d) => !d.archived).toList();
+        final withFiles =
+            allActive.where((d) => d.attachment != null).length;
+        final expiringSoon = allActive
+            .where((d) =>
+                d.expiresAt != null &&
+                d.expiresAt!.difference(now).inDays <= 60)
+            .length;
+        final docs = allActive.where((d) {
+          if (category != 'All' && d.category != category) return false;
+          if (statusFilter == 'Expiring' &&
+              (d.expiresAt == null ||
+                  d.expiresAt!.difference(now).inDays > 60)) {
+            return false;
+          }
+          if (statusFilter == 'With file' && d.attachment == null) return false;
+          if (statusFilter == 'No file' && d.attachment != null) return false;
+          final q = query.text.trim().toLowerCase();
+          if (q.isEmpty) return true;
+          return d.title.toLowerCase().contains(q) ||
+              d.notes.toLowerCase().contains(q) ||
+              (d.attachment?.originalFilename.toLowerCase().contains(q) ??
+                  false) ||
+              d.category.toLowerCase().contains(q);
+        }).toList()
+          ..sort((a, b) =>
+              a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        final encryptionOn = widget.store.vault.hasPassphrase;
+        return WealthPage(
+          title: 'Documents & records',
+          subtitle: encryptionOn
+              ? 'Attachments are AES-GCM encrypted under your vault key on this device.'
+              : 'Attachments are encrypted on disk with a per-file key. Enable a vault passphrase in More → Encryption to bind them to your master key.',
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: LG.navy,
+                borderRadius: BorderRadius.circular(LG.r),
+              ),
+              child: Row(children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('INDEXED', style: LG.eyebrow(color: LG.onDarkMuted)),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${allActive.length}',
+                        style: const TextStyle(
+                          color: LG.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: LG.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('ENCRYPTED',
+                          style: LG.eyebrow(color: LG.onDarkMuted)),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$withFiles',
+                        style: const TextStyle(
+                          color: LG.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: LG.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('RENEW SOON',
+                          style: LG.eyebrow(color: LG.onDarkMuted)),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$expiringSoon',
+                        style: TextStyle(
+                          color: expiringSoon > 0 ? LG.goldSoft : LG.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: LG.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+                controller: query,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search, color: LG.muted),
+                    hintText: 'Find a document, file name or note')),
+            const SizedBox(height: 10),
+            SizedBox(
+                height: 38,
+                child: ListView(scrollDirection: Axis.horizontal, children: [
+                  for (final s in ['All', 'Expiring', 'With file', 'No file'])
+                    Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: LGFilterChip(
+                            label: s,
+                            selected: statusFilter == s,
+                            onTap: () => setState(() => statusFilter = s))),
+                ])),
+            const SizedBox(height: 8),
+            SizedBox(
+                height: 38,
+                child: ListView(scrollDirection: Axis.horizontal, children: [
+                  for (final item in [
+                    'All',
+                    'Property',
+                    'Investment',
+                    'Insurance',
+                    'Identity',
+                    'Tax',
+                    'Legal',
+                    'Banking',
+                    'Other'
+                  ])
+                    Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: LGFilterChip(
+                            label: item,
+                            selected: category == item,
+                            onTap: () => setState(() => category = item))),
+                ])),
+            const SizedBox(height: 16),
+            if (docs.isEmpty)
+              const AppEmptyState(
+                  title: 'No document records',
+                  detail:
+                      'Create a record for a deed, policy, contract or statement, or scan one with OCR.',
+                  icon: Icons.folder_outlined)
+            else
+              ...docs.map((d) {
+                final overdue =
+                    d.expiresAt != null && d.expiresAt!.isBefore(now);
+                final hasFile = d.attachment != null;
+                return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: SoftCard(
+                        onTap: () => openWealthPage(context,
+                            DocumentDetailScreen(store: widget.store, document: d)),
+                        child: Row(children: [
+                          Icon(
+                              hasFile
+                                  ? Icons.lock_outline
+                                  : Icons.description_outlined,
+                              color: LG.navy,
+                              size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                Text(d.title,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14.5)),
+                                const SizedBox(height: 3),
+                                Text(
+                                    d.expiresAt == null
+                                        ? d.category
+                                        : '${d.category} · Expires ${LG.date(d.expiresAt!)}',
+                                    style: TextStyle(
+                                        color:
+                                            overdue ? LG.negative : LG.muted,
+                                        fontSize: 12)),
+                              ])),
+                          const Icon(Icons.chevron_right,
+                              color: LG.muted, size: 18),
+                        ])));
+              }),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+                onPressed: () => openWealthPage(
+                    context, DocumentFormScreen(store: widget.store)),
+                icon: const Icon(Icons.document_scanner_outlined, size: 19),
+                label: const Text('Add or scan document')),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(encryptionOn ? Icons.lock_outline : Icons.key_outlined,
+                  size: 14, color: LG.muted),
+              const SizedBox(width: 6),
+              Flexible(
+                  child: Text(
+                      encryptionOn
+                          ? 'Vault-encrypted attachments'
+                          : 'Encrypted with per-file key',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: LG.muted, fontSize: 12))),
+            ]),
+          ],
+        );
+      });
 }
 
 class DocumentFormScreen extends StatefulWidget {
@@ -86,21 +267,122 @@ class DocumentFormScreen extends StatefulWidget {
 }
 
 class _DocumentFormScreenState extends State<DocumentFormScreen> {
+  static const _kCategories = [
+    'Property',
+    'Investment',
+    'Insurance',
+    'Identity',
+    'Tax',
+    'Legal',
+    'Banking',
+    'Other',
+  ];
+
   final key = GlobalKey<FormState>();
   late final title =
       TextEditingController(text: widget.existing?.title ?? '');
   late final notes =
       TextEditingController(text: widget.existing?.notes ?? '');
-  late String category = widget.existing?.category ?? 'Property';
+  late String category = _kCategories.contains(widget.existing?.category)
+      ? widget.existing!.category
+      : 'Property';
   late String? linkedAssetId = widget.existing?.linkedAssetId;
   late DateTime? issued = widget.existing?.issuedAt;
   late DateTime? expires = widget.existing?.expiresAt;
+  (List<int>, String, String)? _pendingFile;
+  OcrScanResult? _ocr;
+  bool _scanning = false;
   bool saving = false;
+
   @override
   void dispose() {
     title.dispose();
     notes.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDocImage(ImageSource source) async {
+    setState(() => _scanning = true);
+    try {
+      final shot = await ImagePicker().pickImage(source: source, imageQuality: 90);
+      if (shot == null) return;
+      final bytes = await File(shot.path).readAsBytes();
+      final mime = guessMimeType(shot.name) == 'application/octet-stream'
+          ? 'image/jpeg'
+          : guessMimeType(shot.name);
+      final ocr = await OcrService.scanDocument(shot.path);
+      if (!mounted) return;
+      setState(() {
+        _pendingFile = (bytes, shot.name, mime);
+        _ocr = ocr;
+        if (ocr.documentTitle != null && title.text.trim().isEmpty) {
+          title.text = ocr.documentTitle!;
+        }
+        if (ocr.documentCategory != null &&
+            _kCategories.contains(ocr.documentCategory)) {
+          category = ocr.documentCategory!;
+        }
+        if (ocr.date != null &&
+            issued == null &&
+            !ocr.date!.isAfter(DateTime.now())) {
+          issued = ocr.date;
+        }
+        if (ocr.expiryDate != null && expires == null) {
+          expires = ocr.expiryDate;
+        }
+        if (ocr.referenceNumber != null && notes.text.trim().isEmpty) {
+          notes.text = 'Ref: ${ocr.referenceNumber}';
+        }
+      });
+      if (ocr.hasExtractedFields) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('OCR extracted: ${ocr.summary()}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _pickDocFile() async {
+    setState(() => _scanning = true);
+    try {
+      final pick = await FilePicker.platform.pickFiles(withData: false);
+      final file = pick?.files.single;
+      if (file == null) return;
+      final bytes = file.path != null
+          ? await File(file.path!).readAsBytes()
+          : file.bytes;
+      if (bytes == null) return;
+      final mime = guessMimeType(file.name);
+      OcrScanResult? ocr;
+      if (file.path != null && mime.startsWith('image/')) {
+        ocr = await OcrService.scanDocument(file.path!);
+      }
+      if (!mounted) return;
+      setState(() {
+        _pendingFile = (bytes, file.name, mime);
+        _ocr = ocr;
+        if (ocr != null && ocr.documentTitle != null && title.text.trim().isEmpty) {
+          title.text = ocr.documentTitle!;
+        }
+        if (ocr != null && ocr.expiryDate != null && expires == null) {
+          expires = ocr.expiryDate;
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('File pick failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
   }
 
   @override
@@ -116,8 +398,84 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
             widget.existing == null
                 ? 'New document record'
                 : 'Edit document record',
-            subtitle:
-                'Capture references and renewal dates. Attachments are managed from the detail page after saving.'),
+            hint:
+                'Scan a document with on-device OCR to auto-fill title and renewal dates, or enter details manually.'),
+        if (widget.existing == null) ...[
+          FormFieldBlock(
+            title: 'Scan or attach document (optional)',
+            help:
+                'Scanning with camera or gallery extracts title, category, and expiry dates locally on-device.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_pendingFile != null)
+                  SoftCard(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    child: Row(children: [
+                      const Icon(Icons.attachment_rounded,
+                          color: LG.navy, size: 19),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(_pendingFile!.$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13.5)),
+                      ),
+                      IconButton(
+                        tooltip: 'Remove',
+                        onPressed: () => setState(() {
+                          _pendingFile = null;
+                          _ocr = null;
+                        }),
+                        icon: const Icon(Icons.close,
+                            color: LG.muted, size: 18),
+                      ),
+                    ]),
+                  )
+                else
+                  AttachActionBar(
+                    busy: _scanning,
+                    scanLabel: 'Scan OCR',
+                    onScan: () => _pickDocImage(ImageSource.camera),
+                    onGallery: () => _pickDocImage(ImageSource.gallery),
+                    onFile: _pickDocFile,
+                  ),
+                if (_ocr != null && _ocr!.hasText) ...[
+                  const SizedBox(height: 8),
+                  SoftCard(
+                    onTap: () => showOcrTextSheet(
+                      context,
+                      title: 'Document text (OCR)',
+                      result: _ocr!,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    child: Row(children: [
+                      const Icon(Icons.document_scanner_outlined,
+                          color: LG.navy, size: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _ocr!.hasExtractedFields
+                              ? 'OCR: ${_ocr!.summary()}'
+                              : 'Text recognized — tap to view',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: LG.navy),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
         Form(
             key: key,
             child: Column(children: [
@@ -134,7 +492,7 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                   child: DropdownButtonFormField<String>(
                       initialValue: category,
                       isExpanded: true,
-                      items: ['Property', 'Investment', 'Insurance', 'Identity', 'Other']
+                      items: ['Property', 'Investment', 'Insurance', 'Identity', 'Tax', 'Legal', 'Banking', 'Other']
                           .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                           .toList(),
                       onChanged: (v) => setState(() => category = v ?? category))),
@@ -242,8 +600,18 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
                   issuedAt: issued,
                   expiresAt: expires,
                   notes: notes.text.trim(),
+                  archived: widget.existing?.archived ?? false,
                   attachment: widget.existing?.attachment);
               await widget.store.upsertDocument(record);
+              if (_pendingFile != null) {
+                final (bytes, filename, mime) = _pendingFile!;
+                await widget.store.attachFile(
+                  record,
+                  bytes,
+                  filename: filename,
+                  mimeType: mime,
+                );
+              }
               if (!context.mounted) return;
               Navigator.of(context).pop();
             } catch (e) {
@@ -307,6 +675,10 @@ class BeneficiariesScreen extends StatelessWidget {
       const SizedBox(height:14),
       ElevatedButton.icon(onPressed:()=>openWealthPage(context,BeneficiaryFormScreen(store:store)),
         icon:const Icon(Icons.add),label:const Text('Add planning entry')),
+      const SizedBox(height:20),
+      const SectionTitle('Legacy continuity packet',
+        hint:'Export or share a structured PDF/CSV packet of beneficiaries, trusted contacts, documents, and asset institutions.'),
+      ReportContextBar(store:store,kind:ReportKind.legacyPacket,periodDays:0),
       const SizedBox(height:20),const SectionTitle('Other continuity records'),
       SoftCard(onTap:()=>openWealthPage(context,LegacyScreen(store:store)),child:const Row(children:[
         Icon(Icons.people_outline,color:LG.sage),SizedBox(width:12),
@@ -334,6 +706,7 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
   late final relation=TextEditingController(text:widget.existing?.relationship??'');
   late final share=TextEditingController(text:((widget.existing?.intendedShareBps??0)/100).toStringAsFixed(0));
   late final notes=TextEditingController(text:widget.existing?.notes??'');
+  bool saving=false;
   @override void dispose(){for(final c in [name,relation,share,notes]){c.dispose();}super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const BrandMark(height:28)),
     body:SafeArea(child:Form(key:key,child:ListView(padding:const EdgeInsets.all(24),children:[
@@ -346,26 +719,31 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
           validator:(v){final n=double.tryParse(v??'');return n==null||n<0||n>100?'Enter 0–100%':null;})),
       FormFieldBlock(title:'Planning notes',child:TextFormField(controller:notes,maxLines:3)),
       const SizedBox(height:10),
-      ElevatedButton(onPressed:()async{
+      ElevatedButton(onPressed:saving?null:()async{
         if(!key.currentState!.validate())return;
+        setState(()=>saving=true);
         try{
           await widget.store.upsertBeneficiary(BeneficiaryRecord(id:widget.existing?.id??makeId(),
             name:name.text.trim(),relationship:relation.text.trim(),
             intendedShareBps:(double.parse(share.text)*100).round(),notes:notes.text.trim()));
           if(context.mounted)Navigator.pop(context);
         }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
-      },child:const Text('Save planning note')),
+        finally{if(mounted)setState(()=>saving=false);}
+      },child:Text(saving?'Saving…':'Save planning note')),
       if(widget.existing!=null)...[const SizedBox(height:12),
-        TextButton(onPressed:()async{
+        Center(child:TextButton(onPressed:saving?null:()async{
+          final ok=await confirmActionSheet(context,title:'Remove planning note?',
+            consequence:'Removes this beneficiary note from your legacy plan.',confirmLabel:'Remove');
+          if(!ok||!context.mounted)return;
           await widget.store.deleteBeneficiary(widget.existing!.id);
           if(context.mounted)Navigator.pop(context);
-        },child:const Text('Remove planning note',style:TextStyle(color:LG.negative)))],
+        },child:const Text('Remove planning note',style:TextStyle(color:LG.negative))))],
       const SizedBox(height:14),const Text('Consult a qualified adviser for enforceable nominations or succession documents.',
         style:TextStyle(color:LG.muted,fontSize:12,height:1.5)),
     ]))));
 }
 
-enum LocalAlertSource { reminder, documentExpiry, staleValuation }
+enum LocalAlertSource { reminder, documentExpiry, scheduledContribution, staleValuation }
 
 class LocalAlert {
   final LocalAlertSource source;
@@ -386,16 +764,23 @@ class LocalAlert {
   });
 }
 
-/// Composes a dismissal key the way `buildLocalAlerts` does — exported so
-/// the UI can dismiss the exact same alert it's currently showing.
-String localAlertKey(LocalAlertSource source, String sourceId, DateTime occurrence) {
-  return '${source.name}:$sourceId:${occurrence.toIso8601String()}';
-}
+String _canonicalAlertSource(LocalAlertSource source) => switch (source) {
+      LocalAlertSource.reminder => 'reminder',
+      LocalAlertSource.documentExpiry => 'document',
+      LocalAlertSource.scheduledContribution => 'schedule',
+      LocalAlertSource.staleValuation => 'stale',
+    };
+
+/// Composes the canonical UTC dismissal key shared with
+/// `computeScheduledAlerts` so dismissing an alert suppresses both in-app and
+/// OS notifications.
+String localAlertKey(LocalAlertSource source, String sourceId, DateTime occurrence) =>
+    alertDismissalKey(_canonicalAlertSource(source), sourceId, occurrence);
 
 List<LocalAlert> buildLocalAlerts(PortfolioState state, DateTime now) {
   final out = <LocalAlert>[];
   bool isDismissed(LocalAlertSource s, String id, DateTime occ) =>
-      state.dismissedAlertKeys.contains(localAlertKey(s, id, occ));
+      isAlertDismissed(state.dismissedAlertKeys, _canonicalAlertSource(s), id, occ);
   if (state.notificationOptions.upcomingReminders) {
     for (final r in state.reminders.where((x) => !x.completed)) {
       final delta = r.dueAt.difference(now).inDays;
@@ -429,6 +814,21 @@ List<LocalAlert> buildLocalAlerts(PortfolioState state, DateTime now) {
         ));
       }
     }
+  }
+  for (final s in dueSchedules(state.scheduled, now.add(const Duration(days: 14)))) {
+    if (isDismissed(LocalAlertSource.scheduledContribution, s.id, s.nextFire)) continue;
+    final overdue = !s.nextFire.isAfter(now);
+    out.add(LocalAlert(
+      source: LocalAlertSource.scheduledContribution,
+      sourceId: s.id,
+      title: s.name,
+      detail: overdue
+          ? 'Due to post · ${LG.money(s.amountUgx, compact: true)}'
+          : 'Scheduled ${LG.date(s.nextFire)} · ${LG.money(s.amountUgx, compact: true)}',
+      icon: Icons.event_repeat_outlined,
+      urgent: overdue,
+      occurrence: s.nextFire,
+    ));
   }
   if (state.notificationOptions.staleValuations) {
     for (final a in state.assets.where((x) => !x.archived)) {
@@ -603,6 +1003,8 @@ class NotificationDetailScreen extends StatelessWidget {
                 category: 'Other',
                 archived: true));
         openWealthPage(context, DocumentDetailScreen(store: store, document: doc));
+      case LocalAlertSource.scheduledContribution:
+        openWealthPage(context, ScheduledContributionsScreen(store: store));
       case LocalAlertSource.staleValuation:
         final asset = store.state.assets.firstWhere(
             (a) => a.id == alert.sourceId,
@@ -619,6 +1021,7 @@ class NotificationDetailScreen extends StatelessWidget {
   static String _sourceLabel(LocalAlertSource s) => switch (s) {
         LocalAlertSource.reminder => 'Reminder',
         LocalAlertSource.documentExpiry => 'Document renewal',
+        LocalAlertSource.scheduledContribution => 'Scheduled contribution',
         LocalAlertSource.staleValuation => 'Stale valuation',
       };
 }
@@ -655,7 +1058,7 @@ class NotificationPreferencesScreen extends StatelessWidget {
             }
           },
           icon:const Icon(Icons.restore_outlined),
-          label:Text('Restore ${store.state.dismissedAlertKeys.length} dismissed alert(s)'),
+          label:Text('Restore ${store.state.dismissedAlertKeys.length} dismissed ${store.state.dismissedAlertKeys.length == 1 ? 'alert' : 'alerts'}'),
         ),
         const SizedBox(height:14),
       ],
@@ -686,11 +1089,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       },child:const Text('Save profile')),
     ])),const SizedBox(height:24),
     const SectionTitle('Account status'),
-    const SoftCard(child:Column(children:[
-      InfoLabel(label:'Account mode',value:'On-device preview'),
-      InfoLabel(label:'Email verification',value:'Not connected'),
-      InfoLabel(label:'Cloud sync',value:'Not available'),
-    ])),
+    Builder(builder:(context){
+      final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
+      final encOn=widget.store.vault.hasPassphrase;
+      return SoftCard(child:Column(children:[
+        InfoLabel(label:'Account mode',value:hasOnline?'Online E2E sync enabled':'On-device vault'),
+        InfoLabel(label:'Local encryption',value:encOn?'AES-GCM 256 active':'Unencrypted'),
+        InfoLabel(label:'Cloud sync',value:hasOnline?'Configured':'Local-only'),
+      ]));
+    }),
   ]);
 }
 
@@ -1011,7 +1418,7 @@ class AboutScreen extends StatelessWidget {
     SizedBox(height:18),SectionTitle('Product purpose'),
     SoftCard(child:Column(children:[
       InfoLabel(label:'Product',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Version',value:'0.5.1'),
+      InfoLabel(label:'Version',value:'0.5.2'),
       InfoLabel(label:'Financial reporting',value:'UGX'),
       InfoLabel(label:'Data protection officer',value:'privacy@lonyogang.com'),
       InfoLabel(label:'Main use',value:'Personal wealth records'),

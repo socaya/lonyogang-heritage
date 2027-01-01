@@ -1,16 +1,33 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../core/design.dart';
+import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../domain/models.dart';
 import 'account_screens.dart';
+import 'attachments_block.dart';
 import 'bank_providers_screen.dart';
 import 'components.dart';
 import 'online_scope.dart';
 import 'widgets.dart';
 import 'screens.dart';
+
+const List<String> _kSupportedCurrencies = [
+  'UGX',
+  'USD',
+  'EUR',
+  'GBP',
+  'KES',
+  'TZS',
+  'RWF',
+];
 
 int? parseAmount(String s)=>int.tryParse(s.replaceAll(RegExp(r'[ ,]'),''));
 String? requireAmount(String? v){final n=parseAmount(v??'');return n==null||n<0?'Enter a valid non-negative UGX amount':null;}
@@ -154,6 +171,7 @@ class _AssetFormState extends State<AssetForm> {
       text: widget.existing == null || widget.existing!.interestRateBps == 0
           ? ''
           : (widget.existing!.interestRateBps / 100).toStringAsFixed(2));
+  late String currency = widget.existing?.currency ?? 'UGX';
   bool saving = false;
 
   bool _isCustomCategory(String? value) {
@@ -279,10 +297,23 @@ class _AssetFormState extends State<AssetForm> {
                   ),
                 ),
               FormFieldBlock(
-                title: 'Current value (UGX)',
+                title: 'Currency',
+                child: DropdownButtonFormField<String>(
+                  initialValue: _kSupportedCurrencies.contains(currency)
+                      ? currency
+                      : 'UGX',
+                  isExpanded: true,
+                  items: _kSupportedCurrencies
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) => setState(() => currency = v ?? 'UGX'),
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Current value ($currency)',
                 required: true,
                 help:
-                    'Full market or account value before your ownership share. Decimals are rounded to the nearest shilling.',
+                    'Full market or account value before your ownership share. Decimals are rounded to the nearest unit.',
                 child: TextFormField(
                   controller: amount,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -512,6 +543,7 @@ class _AssetFormState extends State<AssetForm> {
           kind: widget.kind,
           category: resolvedCategory,
           valueUgx: _parseDecimalToInt(amount.text),
+          currency: currency,
           ownershipBps: (double.parse(owned.text) * 100).round(),
           costUgx: cost.text.trim().isEmpty
               ? 0
@@ -573,8 +605,10 @@ class _LiabilityFormState extends State<LiabilityForm> {
       TextEditingController(text: widget.existing?.notes ?? '');
   late String category = _initialCategoryChoice();
   late String lender = _initialLenderChoice();
+  late String _liabilityCurrency = widget.existing?.currency ?? 'UGX';
   late String? propertyId = widget.existing?.propertyId;
   late DateTime? dueAt = widget.existing?.dueAt;
+  bool _savingLiability = false;
 
   bool _isCustomLender(String? v) {
     if (v == null || v.isEmpty) return false;
@@ -824,42 +858,69 @@ class _LiabilityFormState extends State<LiabilityForm> {
                 ),
               ),
               FormFieldBlock(
+                title: 'Currency',
+                child: DropdownButtonFormField<String>(
+                  initialValue:
+                      _kSupportedCurrencies.contains(_liabilityCurrency)
+                          ? _liabilityCurrency
+                          : 'UGX',
+                  isExpanded: true,
+                  items: _kSupportedCurrencies
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) =>
+                      setState(() => _liabilityCurrency = v ?? 'UGX'),
+                ),
+              ),
+              FormFieldBlock(
                 title: 'Notes',
                 child: TextFormField(controller: note, maxLines: 3),
               ),
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: () async {
-                  if (!key.currentState!.validate()) return;
-                  final resolvedCategory = category == kOtherSentinel
-                      ? customCategory.text.trim()
-                      : category;
-                  final resolvedLender = lender == kOtherSentinel
-                      ? customLender.text.trim()
-                      : lender;
-                  final ownerBps =
-                      ((double.tryParse(owned.text.trim()) ?? 100) * 100)
-                          .round()
-                          .clamp(0, 10000);
-                  await widget.store.upsertLiability(Liability(
-                      id: widget.existing?.id ?? makeId(),
-                      name: name.text.trim(),
-                      category: resolvedCategory,
-                      lender: resolvedLender,
-                      accountNumber: accountNumber.text.trim(),
-                      outstandingUgx: parseDecimalAmount(amount.text) ?? 0,
-                      principalUgx: principal.text.trim().isEmpty
-                          ? 0
-                          : (parseDecimalAmount(principal.text) ?? 0),
-                      ownershipBps: ownerBps,
-                      propertyId: propertyId,
-                      asOf: DateTime.now(),
-                      dueAt: dueAt,
-                      notes: note.text.trim(),
-                      archived: widget.existing?.archived ?? false));
-                  if (context.mounted) Navigator.pop(context);
-                },
-                child: const Text('Save liability'),
+                onPressed: _savingLiability
+                    ? null
+                    : () async {
+                        if (!key.currentState!.validate()) return;
+                        setState(() => _savingLiability = true);
+                        try {
+                          final resolvedCategory = category == kOtherSentinel
+                              ? customCategory.text.trim()
+                              : category;
+                          final resolvedLender = lender == kOtherSentinel
+                              ? customLender.text.trim()
+                              : lender;
+                          final ownerBps =
+                              ((double.tryParse(owned.text.trim()) ?? 100) *
+                                      100)
+                                  .round()
+                                  .clamp(0, 10000);
+                          await widget.store.upsertLiability(Liability(
+                              id: widget.existing?.id ?? makeId(),
+                              name: name.text.trim(),
+                              category: resolvedCategory,
+                              lender: resolvedLender,
+                              accountNumber: accountNumber.text.trim(),
+                              outstandingUgx:
+                                  parseDecimalAmount(amount.text) ?? 0,
+                              currency: _liabilityCurrency,
+                              principalUgx: principal.text.trim().isEmpty
+                                  ? 0
+                                  : (parseDecimalAmount(principal.text) ?? 0),
+                              ownershipBps: ownerBps,
+                              propertyId: propertyId,
+                              asOf: DateTime.now(),
+                              dueAt: dueAt,
+                              notes: note.text.trim(),
+                              archived: widget.existing?.archived ?? false));
+                          if (context.mounted) Navigator.pop(context);
+                        } finally {
+                          if (mounted) {
+                            setState(() => _savingLiability = false);
+                          }
+                        }
+                      },
+                child: Text(_savingLiability ? 'Saving…' : 'Save liability'),
               ),
               if (widget.existing != null)
                 TextButton(
@@ -878,19 +939,156 @@ class _LiabilityFormState extends State<LiabilityForm> {
 
 class EventForm extends StatefulWidget {
   final PortfolioStore store;
-  const EventForm({super.key,required this.store});
+  final String? initialAssetId;
+  final EventKind? initialKind;
+  const EventForm({
+    super.key,
+    required this.store,
+    this.initialAssetId,
+    this.initialKind,
+  });
   @override State<EventForm> createState()=>_EventFormState();
 }
 class _EventFormState extends State<EventForm>{
   final form=GlobalKey<FormState>();
   final desc=TextEditingController();final amt=TextEditingController();final notes=TextEditingController();
-  EventKind kind=EventKind.contribution;String? assetId;DateTime day=DateTime.now();
+  late EventKind kind=widget.initialKind??EventKind.contribution;
+  late String? assetId=widget.initialAssetId;
+  DateTime day=DateTime.now();
+  bool _saving=false;
+  bool _scanning=false;
+  (List<int>, String, String)? _pendingReceipt;
+  OcrScanResult? _ocr;
+
   @override void dispose(){desc.dispose();amt.dispose();notes.dispose();super.dispose();}
+
+  Future<void> _scanImage(ImageSource source) async {
+    setState(() => _scanning = true);
+    try {
+      final shot = await ImagePicker().pickImage(source: source, imageQuality: 88);
+      if (shot == null) return;
+      final bytes = await File(shot.path).readAsBytes();
+      final mime = guessMimeType(shot.name) == 'application/octet-stream'
+          ? 'image/jpeg'
+          : guessMimeType(shot.name);
+      final ocr = await OcrService.scanReceipt(shot.path);
+      if (!mounted) return;
+      setState(() {
+        _pendingReceipt = (bytes, shot.name, mime);
+        _ocr = ocr;
+        if (ocr.amountUgx != null && amt.text.trim().isEmpty) {
+          amt.text = ocr.amountUgx.toString();
+        }
+        if (ocr.description != null && desc.text.trim().isEmpty) {
+          desc.text = ocr.description!;
+        }
+        if (ocr.date != null && !ocr.date!.isAfter(DateTime.now())) {
+          day = ocr.date!;
+        }
+      });
+      if (ocr.hasExtractedFields) {
+        snack(context, 'OCR extracted: ${ocr.summary()}');
+      }
+    } catch (e) {
+      if (mounted) snack(context, 'Scan failed: $e');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _pickFile() async {
+    setState(() => _scanning = true);
+    try {
+      final pick = await FilePicker.platform.pickFiles(withData: false);
+      final file = pick?.files.single;
+      if (file == null) return;
+      final bytes = file.path != null
+          ? await File(file.path!).readAsBytes()
+          : file.bytes;
+      if (bytes == null) return;
+      final mime = guessMimeType(file.name);
+      if (!mounted) return;
+      setState(() => _pendingReceipt = (bytes, file.name, mime));
+    } catch (e) {
+      if (mounted) snack(context, 'File pick failed: $e');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Record transaction')),
     body:SafeArea(child:Form(key:form,child:ListView(padding:const EdgeInsets.all(22),children:[
       const PageHeading('New transaction',
-          subtitle:
-              'Post an immutable entry to your portfolio activity log.'),
+          hint:
+              'Post an immutable entry to your portfolio activity log. Optionally scan a receipt with on-device OCR to pre-fill details.'),
+      FormFieldBlock(
+        title: 'Receipt or confirmation (optional)',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_pendingReceipt != null)
+              SoftCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(children: [
+                  const Icon(Icons.attachment_rounded, color: LG.navy, size: 19),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(_pendingReceipt!.$2,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13.5)),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove',
+                    onPressed: () => setState(() {
+                      _pendingReceipt = null;
+                      _ocr = null;
+                    }),
+                    icon: const Icon(Icons.close, color: LG.muted, size: 18),
+                  ),
+                ]),
+              )
+            else
+              AttachActionBar(
+                busy: _scanning,
+                scanLabel: 'Scan OCR',
+                onScan: () => _scanImage(ImageSource.camera),
+                onGallery: () => _scanImage(ImageSource.gallery),
+                onFile: _pickFile,
+              ),
+            if (_ocr != null && _ocr!.hasText) ...[
+              const SizedBox(height: 8),
+              SoftCard(
+                onTap: () => showOcrTextSheet(
+                  context,
+                  title: 'Scanned text (OCR)',
+                  result: _ocr!,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(children: [
+                  const Icon(Icons.document_scanner_outlined,
+                      color: LG.navy, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _ocr!.hasExtractedFields
+                          ? 'OCR: ${_ocr!.summary()}'
+                          : 'Text recognized — tap to view',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: LG.navy),
+                    ),
+                  ),
+                ]),
+              ),
+            ],
+          ],
+        ),
+      ),
       FormFieldBlock(
           title: 'Description',
           required: true,
@@ -928,7 +1126,10 @@ class _EventFormState extends State<EventForm>{
       FormFieldBlock(
           title: 'Related asset (optional)',
           child: DropdownButtonFormField<String?>(
-              initialValue: assetId,
+              initialValue: widget.store.state.assets
+                      .any((a) => !a.archived && a.id == assetId)
+                  ? assetId
+                  : null,
               isExpanded: true,
               items: [
                 const DropdownMenuItem(
@@ -953,7 +1154,7 @@ class _EventFormState extends State<EventForm>{
                 if (picked != null) setState(() => day = picked);
               },
               child: Row(children: [
-                const Icon(Icons.calendar_today_outlined, color: LG.sage),
+                const Icon(Icons.calendar_today_outlined, color: LG.navy, size: 18),
                 const SizedBox(width: 12),
                 Text(LG.date(day))
               ]))),
@@ -964,19 +1165,36 @@ class _EventFormState extends State<EventForm>{
           child: TextFormField(controller: notes, maxLines: 3)),
       const SizedBox(height: 16),
       ElevatedButton(
-          onPressed: () async {
-            if (!form.currentState!.validate()) return;
-            await widget.store.postEvent(LedgerEvent(
-                id: makeId(),
-                description: desc.text.trim(),
-                kind: kind,
-                amountUgx: parseDecimalAmount(amt.text) ?? 0,
-                occurredAt: day,
-                assetId: assetId,
-                notes: notes.text));
-            if (context.mounted) Navigator.pop(context);
-          },
-          child: const Text('Post transaction')),
+          onPressed: _saving
+              ? null
+              : () async {
+                  if (!form.currentState!.validate()) return;
+                  setState(() => _saving = true);
+                  try {
+                    final id = makeId();
+                    await widget.store.postEvent(LedgerEvent(
+                        id: id,
+                        description: desc.text.trim(),
+                        kind: kind,
+                        amountUgx: parseDecimalAmount(amt.text) ?? 0,
+                        occurredAt: day,
+                        assetId: assetId,
+                        notes: notes.text));
+                    if (_pendingReceipt != null) {
+                      final (bytes, filename, mime) = _pendingReceipt!;
+                      await widget.store.addEventAttachment(
+                        eventId: id,
+                        bytes: bytes,
+                        filename: filename,
+                        mimeType: mime,
+                      );
+                    }
+                    if (context.mounted) Navigator.pop(context);
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
+                },
+          child: Text(_saving ? 'Posting…' : 'Post transaction')),
     ]))));
 }
 
@@ -1336,6 +1554,14 @@ class _ContactFormState extends State<ContactForm> {
   Future<void> _delete() async {
     final existing = widget.existing;
     if (existing == null) return;
+    final ok = await confirmActionSheet(
+      context,
+      title: 'Remove trusted contact?',
+      consequence:
+          'Removes ${existing.name} from your trusted continuity contacts.',
+      confirmLabel: 'Remove contact',
+    );
+    if (!ok || !mounted) return;
     await widget.store.removeContact(existing.id);
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -1512,7 +1738,16 @@ class _RemindersScreenState extends State<RemindersScreen> {
                           ),
                         IconButton(
                           tooltip: 'Delete reminder',
-                          onPressed: () => widget.store.removeReminder(r.id),
+                          onPressed: () async {
+                            final ok = await confirmActionSheet(
+                              context,
+                              title: 'Delete reminder?',
+                              consequence:
+                                  'Removes "${r.title}" from your reminders list.',
+                              confirmLabel: 'Delete',
+                            );
+                            if (ok) await widget.store.removeReminder(r.id);
+                          },
                           icon: const Icon(Icons.delete_outline,
                               color: LG.muted, size: 20),
                         ),
@@ -1587,13 +1822,20 @@ Future<void> _reminderDialog(BuildContext context, PortfolioStore store,
 class SettingsScreen extends StatelessWidget {
   final PortfolioStore store;
   const SettingsScreen({super.key,required this.store});
-  @override Widget build(BuildContext context)=>ScreenPage(title:'Settings & data',subtitle:'Your data stays on this device in preview mode.',children:[
+  @override Widget build(BuildContext context){
+    final hasOnline = OnlineScope.maybeOf(context)?.sync != null;
+    return ScreenPage(
+      title:'Settings & data',
+      subtitle: hasOnline
+          ? 'Encrypted on this device with optional end-to-end cloud sync.'
+          : 'Your data stays encrypted on this device with portable JSON backups.',
+      children:[
     const PrivacyBanner(),const SizedBox(height:20),const SectionTitle('Local data management'),
-    SoftCard(child:Column(children:[ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.upload_file_outlined,color:LG.sage),
-      title:const Text('Export portfolio JSON'),subtitle:const Text('Copies unencrypted JSON to clipboard'),
+    SoftCard(child:Column(children:[ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.upload_file_outlined,color:LG.navy),
+      title:const Text('Export portfolio JSON'),subtitle:const Text('Save, share file, or copy unencrypted JSON'),
       trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:()=>_export(context,store)),
-      const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.download_outlined,color:LG.sage),
-      title:const Text('Import portfolio JSON'),subtitle:const Text('Replaces current local portfolio after confirmation'),
+      const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.download_outlined,color:LG.navy),
+      title:const Text('Import portfolio JSON'),subtitle:const Text('Pick a .json backup file or paste JSON'),
       trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:()=>_import(context,store)),
       const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.science_outlined,color:LG.sage),
       title:const Text('Load demo portfolio'),subtitle:const Text('Replaces local records with sample SRS data'),
@@ -1643,34 +1885,97 @@ class SettingsScreen extends StatelessWidget {
       final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
       return SoftCard(child:Column(children:[
         const InfoLabel(label:'App',value:'LonyoGang Heritage'),
-        const InfoLabel(label:'Version',value:'0.5.1'),
+        const InfoLabel(label:'Version',value:'0.5.2'),
         const InfoLabel(label:'Default currency',value:'UGX'),
         InfoLabel(label:'Cloud synchronization',value:hasOnline?'Configured (E2E encrypted)':'Local-only mode'),
         const InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM 256)'),
       ]));
     }),
   ]);
+  }
 }
 Future<void> _export(BuildContext context,PortfolioStore store)async{
-  final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Unencrypted export'),
-    content:const Text('Copying the portfolio to the system clipboard makes its information readable by other apps. Store the export safely.'),
-    actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),
-      TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Copy JSON'))]));
-  if(yes!=true)return;
-  await Clipboard.setData(ClipboardData(text:store.exportJson()));
-  if(context.mounted)snack(context,'Portfolio JSON copied to clipboard');
+  final mode=await showModalBottomSheet<String>(
+    context:context,
+    showDragHandle:true,
+    backgroundColor:LG.white,
+    builder:(c)=>SafeArea(child:Padding(
+      padding:const EdgeInsets.fromLTRB(20,4,20,20),
+      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Export unencrypted JSON backup',style:Theme.of(c).textTheme.titleMedium),
+        const SizedBox(height:6),
+        const Text('JSON exports are unencrypted. Store the file in a secure location.',style:TextStyle(fontSize:12.5,color:LG.muted)),
+        const SizedBox(height:12),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.ios_share_rounded,color:LG.navy,size:20),
+          title:const Text('Share / save .json file'),onTap:()=>Navigator.pop(c,'file')),
+        const Divider(),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.copy_outlined,color:LG.navy,size:20),
+          title:const Text('Copy JSON to clipboard'),onTap:()=>Navigator.pop(c,'clipboard')),
+      ]),
+    )),
+  );
+  if(mode==null||!context.mounted)return;
+  final jsonStr=store.exportJson();
+  if(mode=='clipboard'){
+    await Clipboard.setData(ClipboardData(text:jsonStr));
+    if(context.mounted)snack(context,'Portfolio JSON copied to clipboard');
+    return;
+  }
+  try {
+    final now=DateTime.now();
+    final stamp='${now.year}-${now.month.toString().padLeft(2,'0')}-${now.day.toString().padLeft(2,'0')}';
+    final name='lonyogang-backup-$stamp.json';
+    final dir=await getTemporaryDirectory();
+    final reportsDir=Directory('${dir.path}/lonyogang-reports');
+    if(!reportsDir.existsSync())reportsDir.createSync(recursive:true);
+    final file=File('${reportsDir.path}/$name');
+    await file.writeAsString(jsonStr,flush:true);
+    await Share.shareXFiles([XFile(file.path,mimeType:'application/json',name:name)],subject:'LonyoGang Heritage backup');
+  } catch (e) {
+    if(context.mounted)snack(context,'Export failed: $e');
+  }
 }
 Future<void> _import(BuildContext context,PortfolioStore store)async{
+  final mode=await showModalBottomSheet<String>(
+    context:context,
+    showDragHandle:true,
+    backgroundColor:LG.white,
+    builder:(c)=>SafeArea(child:Padding(
+      padding:const EdgeInsets.fromLTRB(20,4,20,20),
+      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Import portfolio JSON',style:Theme.of(c).textTheme.titleMedium),
+        const SizedBox(height:12),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.folder_open_outlined,color:LG.navy,size:20),
+          title:const Text('Pick .json backup file'),onTap:()=>Navigator.pop(c,'file')),
+        const Divider(),
+        ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.paste_outlined,color:LG.navy,size:20),
+          title:const Text('Paste JSON text'),onTap:()=>Navigator.pop(c,'paste')),
+      ]),
+    )),
+  );
+  if(mode==null||!context.mounted)return;
   final controller=TextEditingController();
   try {
-    final pasted=await showDialog<String?>(context:context,builder:(c)=>AlertDialog(title:const Text('Import portfolio JSON'),
-      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Text('Paste an exported portfolio JSON to preview its contents before replacing local data.',style:TextStyle(fontSize:12,color:LG.muted)),
-        const SizedBox(height:12),TextField(controller:controller,maxLines:6,decoration:const InputDecoration(hintText:'Paste exported JSON here')),
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,null),child:const Text('Cancel')),
-        TextButton(onPressed:()=>Navigator.pop(c,controller.text),child:const Text('Preview'))]));
-    if(pasted==null || pasted.trim().isEmpty || !context.mounted)return;
-    final parsed=PortfolioState.fromJson(jsonDecode(pasted) as Json);
+    String? rawJson;
+    if(mode=='file'){
+      final pick=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:const ['json'],withData:false);
+      final file=pick?.files.single;
+      if(file==null)return;
+      if(file.path!=null){
+        rawJson=await File(file.path!).readAsString();
+      }else if(file.bytes!=null){
+        rawJson=utf8.decode(file.bytes!);
+      }
+    }else{
+      rawJson=await showDialog<String?>(context:context,builder:(c)=>AlertDialog(title:const Text('Import portfolio JSON'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('Paste an exported portfolio JSON to preview its contents before replacing local data.',style:TextStyle(fontSize:12,color:LG.muted)),
+          const SizedBox(height:12),TextField(controller:controller,maxLines:6,decoration:const InputDecoration(hintText:'Paste exported JSON here')),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,null),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(c,controller.text),child:const Text('Preview'))]));
+    }
+    if(rawJson==null || rawJson.trim().isEmpty || !context.mounted)return;
+    final parsed=PortfolioState.fromJson(jsonDecode(rawJson) as Json);
     final confirm=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
       title:const Text('Confirm import'),
       content:Text(
@@ -1687,7 +1992,7 @@ Future<void> _import(BuildContext context,PortfolioStore store)async{
         FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Replace data')),
       ]));
     if(confirm==true){
-      await store.importJson(pasted);
+      await store.importJson(rawJson);
       if(context.mounted)snack(context,'Portfolio imported');
     }
   } catch (e) {

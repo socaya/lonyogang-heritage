@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 /// Standardized LonyoGang Heritage brand palette, semantic tokens, typography,
@@ -234,12 +235,57 @@ class LG {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+          systemNavigationBarColor: white,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
         titleTextStyle: TextStyle(
           fontFamily: displayFont,
           fontSize: 17.5,
           fontWeight: FontWeight.w700,
           color: ink,
           letterSpacing: -0.2,
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 66,
+        indicatorColor: const Color(0x14102D3F),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: selected ? navy : muted,
+            size: 22,
+          );
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontFamily: uiFont,
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? navy : muted,
+          );
+        }),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: navy,
+        foregroundColor: white,
+        elevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        highlightElevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
         ),
       ),
       cardTheme: const CardThemeData(
@@ -295,6 +341,7 @@ class LG {
           disabledBackgroundColor: line,
           disabledForegroundColor: subtle,
           elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           minimumSize: const Size.fromHeight(50),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(rControl),
@@ -312,6 +359,7 @@ class LG {
           backgroundColor: navy,
           foregroundColor: white,
           elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(rControl),
           ),
@@ -326,6 +374,7 @@ class LG {
         style: OutlinedButton.styleFrom(
           foregroundColor: ink,
           backgroundColor: white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           minimumSize: const Size.fromHeight(48),
           side: const BorderSide(color: lineStrong, width: 1),
           shape: RoundedRectangleBorder(
@@ -386,28 +435,6 @@ class LG {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(rControl),
           side: const BorderSide(color: line, width: 1),
-        ),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: white,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: surfaceSubtle,
-        height: 66,
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            color: states.contains(WidgetState.selected) ? navy : muted,
-            size: 22,
-          ),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            fontFamily: uiFont,
-            fontSize: 12,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w600
-                : FontWeight.w500,
-            color: states.contains(WidgetState.selected) ? navy : muted,
-          ),
         ),
       ),
       dividerTheme: const DividerThemeData(color: line, space: 1, thickness: 1),

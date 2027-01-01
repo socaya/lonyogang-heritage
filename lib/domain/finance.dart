@@ -14,20 +14,42 @@ class WealthTotals {
   int get netWorth => grossAssets - liabilities;
 }
 
-WealthTotals computeTotals(Iterable<WealthAsset> allAssets, Iterable<Liability> allDebts) {
-  var investments=0,property=0,savings=0,other=0;
+WealthTotals computeTotals(
+  Iterable<WealthAsset> allAssets,
+  Iterable<Liability> allDebts, {
+  Iterable<FxRate> fxRates = const [],
+  DateTime? asOf,
+}) {
+  final effectiveAt = asOf ?? DateTime.now();
+  int inUgx(int amount, String currency) {
+    if (currency.toUpperCase() == 'UGX' || fxRates.isEmpty) return amount;
+    return convertToUgx(amount, currency, effectiveAt, fxRates) ?? amount;
+  }
+
+  var investments = 0, property = 0, savings = 0, other = 0;
   for (final asset in allAssets) {
     if (asset.archived) continue;
-    final v=asset.attributableUgx;
+    final v = inUgx(asset.attributableUgx, asset.currency);
     switch (asset.kind) {
-      case AssetKind.investment: investments+=v;
-      case AssetKind.property: property+=v;
-      case AssetKind.savings: savings+=v;
-      case AssetKind.other: other+=v;
+      case AssetKind.investment:
+        investments += v;
+      case AssetKind.property:
+        property += v;
+      case AssetKind.savings:
+        savings += v;
+      case AssetKind.other:
+        other += v;
     }
   }
-  final debts=allDebts.where((x)=>!x.archived).fold<int>(0,(a,x)=>a+x.attributableUgx);
-  return WealthTotals(investments:investments,property:property,savings:savings,other:other,liabilities:debts);
+  final debts = allDebts
+      .where((x) => !x.archived)
+      .fold<int>(0, (a, x) => a + inUgx(x.attributableUgx, x.currency));
+  return WealthTotals(
+      investments: investments,
+      property: property,
+      savings: savings,
+      other: other,
+      liabilities: debts);
 }
 
 /// Property equity is a *display subtotal* only. Never pass this subtotal into
@@ -278,15 +300,16 @@ ReturnMetrics assetReturns(WealthAsset asset, Iterable<ValuationRecord> valuatio
     Iterable<LedgerEvent> events, DateTime now) {
   final history = valuations.where((v) => v.assetId == asset.id).toList()
     ..sort((a, b) => a.asOf.compareTo(b.asOf));
-  if (history.length < 2) {
-    return const ReturnMetrics();
-  }
 
   final related = events
       .where((e) => e.assetId == asset.id && e.kind != EventKind.reversal
           && !eventIsReversed(e, events))
       .toList()
     ..sort((a, b) => a.occurredAt.compareTo(b.occurredAt));
+
+  if (history.length < 2 && related.isEmpty) {
+    return const ReturnMetrics();
+  }
 
   int flowBetween(DateTime start, DateTime end) {
     return related.where((e) => e.occurredAt.isAfter(start) && !e.occurredAt.isAfter(end))
@@ -297,15 +320,18 @@ ReturnMetrics assetReturns(WealthAsset asset, Iterable<ValuationRecord> valuatio
             });
   }
 
-  final series = <ValuedCashflow>[];
-  for (var i = 0; i < history.length; i++) {
-    final flow = i == 0 ? 0 : flowBetween(history[i - 1].asOf, history[i].asOf);
-    final ownerVal = (history[i].fullValueUgx * asset.ownershipBps) ~/ 10000;
-    series.add(ValuedCashflow(
-        at: history[i].asOf, valueUgx: ownerVal,
-        externalFlowUgx: flow));
+  double? twr;
+  if (history.length >= 2) {
+    final series = <ValuedCashflow>[];
+    for (var i = 0; i < history.length; i++) {
+      final flow = i == 0 ? 0 : flowBetween(history[i - 1].asOf, history[i].asOf);
+      final ownerVal = (history[i].fullValueUgx * asset.ownershipBps) ~/ 10000;
+      series.add(ValuedCashflow(
+          at: history[i].asOf, valueUgx: ownerVal,
+          externalFlowUgx: flow));
+    }
+    twr = timeWeightedReturn(series);
   }
-  final twr = timeWeightedReturn(series);
 
   final cashflows = <XirrCashflow>[];
   for (final e in related) {

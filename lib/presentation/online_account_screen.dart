@@ -194,30 +194,35 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
           ),
           const SizedBox(height: 18),
           if (_stage == _Stage.form) ...[
-            Row(children: [
-              Expanded(
-                child: LGFilterChip(
-                  label: 'Sign in',
-                  selected: _isSignInMode,
-                  onTap: () => setState(() {
-                    _isSignInMode = true;
-                    _error = null;
-                  }),
-                ),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: LGFilterChip(
+                      label: 'Sign in',
+                      selected: _isSignInMode,
+                      onTap: () => setState(() {
+                        _isSignInMode = true;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LGFilterChip(
+                      label: 'Create account',
+                      selected: !_isSignInMode,
+                      onTap: () => setState(() {
+                        _isSignInMode = false;
+                        _needsTotp = false;
+                        _error = null;
+                      }),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: LGFilterChip(
-                  label: 'Create account',
-                  selected: !_isSignInMode,
-                  onTap: () => setState(() {
-                    _isSignInMode = false;
-                    _needsTotp = false;
-                    _error = null;
-                  }),
-                ),
-              ),
-            ]),
+            ),
             const SizedBox(height: 20),
             ..._formStage(context),
           ],
@@ -375,9 +380,11 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
           loading: _busy,
           onPressed: _verify,
         ),
-        TextButton(
-          onPressed: _busy ? null : () => setState(() => _stage = _Stage.form),
-          child: const Text('Back', style: TextStyle(color: LG.muted)),
+        Center(
+          child: TextButton(
+            onPressed: _busy ? null : () => setState(() => _stage = _Stage.form),
+            child: const Text('Back', style: TextStyle(color: LG.muted)),
+          ),
         ),
       ];
 

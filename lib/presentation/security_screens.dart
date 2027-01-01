@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/design.dart';
 import '../data/biometric.dart';
 import '../data/portfolio_store.dart';
+import 'components.dart';
+import 'online_scope.dart';
 import 'widgets.dart';
 import 'wealth_screens.dart';
 
@@ -119,13 +121,135 @@ class _UnlockScreenState extends State<UnlockScreen> {
                 ],
                 const SizedBox(height: 24),
                 const Text(
-                    'Lost your passphrase? The encrypted data on this device cannot be recovered without it. Restore from an unencrypted JSON export if you kept one.',
+                    'Lost your passphrase? Encrypted local data cannot be decrypted without it. You can redeem a Shamir recovery share if online recovery was set up, or reset this device to restore from a backup.',
                     style: TextStyle(fontSize: 12, color: LG.muted, height: 1.5)),
+                const SizedBox(height: 12),
+                if (OnlineScope.maybeOf(context)?.sync != null)
+                  OutlinedButton.icon(
+                    onPressed: working ? null : _redeemShamirShare,
+                    icon: const Icon(Icons.key_outlined, size: 18),
+                    label: const Text('Recover with Shamir share'),
+                  ),
+                const SizedBox(height: 6),
+                Center(
+                  child: TextButton(
+                    onPressed: working ? null : _resetDevice,
+                    child: const Text('Reset local portfolio',
+                        style: TextStyle(color: LG.negative)),
+                  ),
+                ),
               ]),
             ),
           ),
         ),
       );
+
+  Future<void> _redeemShamirShare() async {
+    final remote = OnlineScope.maybeOf(context)?.sync;
+    if (remote == null) return;
+    final shareCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final input = await showDialog<(String, String)>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Redeem recovery share'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your printed Shamir recovery share and your online account password to reconstruct your recovery wrap key.',
+                style: TextStyle(fontSize: 12.5, color: LG.muted),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: shareCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Printable recovery share',
+                  hintText: '1:...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Account password',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              c,
+              (shareCtrl.text.trim(), passCtrl.text),
+            ),
+            child: const Text('Redeem'),
+          ),
+        ],
+      ),
+    );
+    shareCtrl.dispose();
+    passCtrl.dispose();
+    if (input == null || input.$1.isEmpty || input.$2.isEmpty || !mounted) {
+      return;
+    }
+    setState(() {
+      working = true;
+      error = null;
+    });
+    try {
+      final wrapKey = await remote.redeemRecovery(
+        printableShare: input.$1,
+        password: input.$2,
+      );
+      if (!mounted) return;
+      if (wrapKey.isEmpty) {
+        setState(() => error = 'Could not reconstruct recovery key.');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Recovery share verified and wrap key reconstructed. Reset this device and sign in to re-hydrate your portfolio.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = 'Recovery failed: $e');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _resetDevice() async {
+    final confirmed = await confirmActionSheet(
+      context,
+      title: 'Reset this device?',
+      consequence:
+          'Permanently erases the encrypted local portfolio, passphrase, and cached attachments on this device so you can start fresh or import a JSON backup.',
+      confirmLabel: 'Reset local portfolio',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      working = true;
+      error = null;
+    });
+    try {
+      await widget.store.resetLocal();
+    } catch (e) {
+      if (mounted) setState(() => error = 'Reset failed: $e');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
 }
 
 class EncryptionSetupScreen extends StatefulWidget {
@@ -137,6 +261,7 @@ class EncryptionSetupScreen extends StatefulWidget {
 
 class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   final passphrase = TextEditingController();
+  final biometricPassphrase = TextEditingController();
   final confirm = TextEditingController();
   final newPassphrase = TextEditingController();
   final confirmNewPassphrase = TextEditingController();
@@ -145,6 +270,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   bool working = false;
   bool biometricAvailable = false;
   String? message;
+  bool messageIsError = false;
 
   @override
   void initState() {
@@ -157,6 +283,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   @override
   void dispose() {
     passphrase.dispose();
+    biometricPassphrase.dispose();
     confirm.dispose();
     newPassphrase.dispose();
     confirmNewPassphrase.dispose();
@@ -165,16 +292,23 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
 
   Future<void> _changePassphrase() async {
     if (passphrase.text.length < 8 || newPassphrase.text.length < 8) {
-      setState(() => message = 'Both passphrases must be at least 8 characters');
+      setState(() {
+        message = 'Both passphrases must be at least 8 characters';
+        messageIsError = true;
+      });
       return;
     }
     if (newPassphrase.text != confirmNewPassphrase.text) {
-      setState(() => message = 'New passphrases do not match');
+      setState(() {
+        message = 'New passphrases do not match';
+        messageIsError = true;
+      });
       return;
     }
     setState(() {
       working = true;
       message = null;
+      messageIsError = false;
     });
     try {
       await widget.store.changePassphrase(
@@ -184,9 +318,19 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
       passphrase.clear();
       newPassphrase.clear();
       confirmNewPassphrase.clear();
-      if (mounted) setState(() => message = 'Passphrase updated and attachments re-encrypted');
+      if (mounted) {
+        setState(() {
+          message = 'Passphrase updated and attachments re-encrypted';
+          messageIsError = false;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => message = 'Could not change passphrase: $e');
+      if (mounted) {
+        setState(() {
+          message = 'Could not change passphrase: $e';
+          messageIsError = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -195,18 +339,34 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   Future<void> _enable() async {
     if (!form.currentState!.validate()) return;
     if (passphrase.text != confirm.text) {
-      setState(() => message = 'Passphrases do not match');
+      setState(() {
+        message = 'Passphrases do not match';
+        messageIsError = true;
+      });
       return;
     }
     setState(() {
       working = true;
       message = null;
+      messageIsError = false;
     });
     try {
       await widget.store.enablePassphrase(passphrase.text);
-      if (mounted) setState(() => message = 'Encryption enabled');
+      passphrase.clear();
+      confirm.clear();
+      if (mounted) {
+        setState(() {
+          message = 'Encryption enabled';
+          messageIsError = false;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => message = 'Could not enable: $e');
+      if (mounted) {
+        setState(() {
+          message = 'Could not enable: $e';
+          messageIsError = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -223,24 +383,72 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),
                       child: const Text('Cancel')),
-                  TextButton(
+                  FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: LG.negative),
                       onPressed: () => Navigator.pop(c, true),
                       child: const Text('Remove'))
                 ]));
-    if (ok != true) return;
-    await widget.store.disablePassphrase();
-    if (mounted) setState(() => message = 'Encryption removed');
+    if (ok != true || !mounted) return;
+    setState(() {
+      working = true;
+      message = null;
+      messageIsError = false;
+    });
+    try {
+      await widget.store.disablePassphrase();
+      if (mounted) {
+        setState(() {
+          message = 'Encryption removed';
+          messageIsError = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          message = 'Could not remove encryption: $e';
+          messageIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
   }
 
   Future<void> _linkBiometric() async {
+    if (biometricPassphrase.text.length < 8) {
+      setState(() {
+        message = 'Enter your current passphrase above first';
+        messageIsError = true;
+      });
+      return;
+    }
     final gated = await biometric.authenticate(
         'Link this device\'s biometrics to your passphrase');
     if (!gated) return;
+    setState(() {
+      working = true;
+      message = null;
+      messageIsError = false;
+    });
     try {
-      await widget.store.vault.enableBiometricStash(passphrase.text);
-      if (mounted) setState(() => message = 'Biometrics linked');
+      await widget.store.vault.enableBiometricStash(biometricPassphrase.text);
+      biometricPassphrase.clear();
+      if (mounted) {
+        setState(() {
+          message = 'Biometrics linked';
+          messageIsError = false;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => message = 'Could not link biometrics: $e');
+      if (mounted) {
+        setState(() {
+          message = 'Could not link biometrics: $e';
+          messageIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => working = false);
     }
   }
 
@@ -308,21 +516,25 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                       help:
                           'Verify your passphrase once more to allow biometrics to unlock the vault on this device.',
                       child: TextFormField(
-                          controller: passphrase,
+                          controller: biometricPassphrase,
                           obscureText: true,
                           decoration:
                               const InputDecoration(hintText: 'Current passphrase'))),
                   OutlinedButton.icon(
-                      onPressed: _linkBiometric,
+                      onPressed: working ? null : _linkBiometric,
                       icon: const Icon(Icons.fingerprint),
                       label: Text(widget.store.vault.hasBiometricStash
                           ? 'Re-link biometrics'
                           : 'Link biometrics')),
                   if (widget.store.vault.hasBiometricStash)
-                    TextButton(
-                        onPressed: () => widget.store.vault.clearBiometricStash(),
-                        child: const Text('Remove biometric link',
-                            style: TextStyle(color: LG.negative))),
+                    Center(
+                      child: TextButton(
+                          onPressed: working
+                              ? null
+                              : () => widget.store.vault.clearBiometricStash(),
+                          child: const Text('Remove biometric link',
+                              style: TextStyle(color: LG.negative))),
+                    ),
                 ],
                 const SizedBox(height: 14),
                 ElevatedButton.icon(
@@ -330,7 +542,6 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                       ? null
                       : () async {
                           await widget.store.lockVault();
-                          if (context.mounted) Navigator.of(context).pop();
                         },
                   icon: const Icon(Icons.lock_outline),
                   label: const Text('Lock vault now'),
@@ -366,14 +577,23 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                   child: Text(working ? 'Updating…' : 'Update passphrase'),
                 ),
                 const SizedBox(height: 10),
-                TextButton(
-                    onPressed: _disable,
-                    child: const Text('Remove passphrase',
-                        style: TextStyle(color: LG.negative))),
+                Center(
+                  child: TextButton(
+                      onPressed: working ? null : _disable,
+                      child: const Text('Remove passphrase',
+                          style: TextStyle(color: LG.negative))),
+                ),
               ],
               if (message != null) ...[
                 const SizedBox(height: 14),
-                Text(message!, style: const TextStyle(color: LG.sage, fontSize: 12))
+                Text(
+                  message!,
+                  style: TextStyle(
+                    color: messageIsError ? LG.negative : LG.sage,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ],
               const SizedBox(height: 20),
               const Text(

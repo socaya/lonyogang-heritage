@@ -18,6 +18,7 @@ import 'data/sync_reducer.dart';
 import 'presentation/app.dart';
 import 'presentation/onboarding_screens.dart';
 import 'presentation/online_scope.dart';
+import 'presentation/security_screens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -275,6 +276,15 @@ class _LonyoGangAppState extends State<LonyoGangApp>
         debugShowCheckedModeBanner: false,
         theme: LG.theme,
         onGenerateRoute: _onGenerateRoute,
+        builder: (context, child) => AnimatedBuilder(
+          animation: widget.store.vault,
+          builder: (context, _) {
+            if (widget.store.isLoaded && !widget.store.isUnlocked) {
+              return UnlockScreen(store: widget.store);
+            }
+            return child ?? const SizedBox.shrink();
+          },
+        ),
         home: widget.store.isLoaded
             ? AppRoot(store: widget.store)
             : SplashScreen(

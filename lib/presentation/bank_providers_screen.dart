@@ -264,12 +264,18 @@ class _BankProvidersScreenState extends State<BankProvidersScreen> {
                         Row(children: [
                           if (status == 'linked')
                             OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 40),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 8),
+                              ),
                               onPressed:
                                   _busy ? null : () => _syncConnection(id),
                               icon: const Icon(Icons.sync, size: 16),
                               label: const Text('Pull'),
                             ),
-                          const SizedBox(width: 8),
+                          if (status == 'linked' && status != 'revoked')
+                            const SizedBox(width: 8),
                           if (status != 'revoked')
                             TextButton(
                               onPressed:
@@ -310,12 +316,20 @@ class _BankProvidersScreenState extends State<BankProvidersScreen> {
                           ],
                         ),
                       ),
-                      if (widget.store != null)
+                      if (widget.store != null) ...[
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _pendingImports.remove(item)),
+                          child: const Text('Dismiss',
+                              style: TextStyle(color: LG.muted)),
+                        ),
                         TextButton(
                           onPressed:
                               _busy ? null : () => _approveImport(item),
                           child: const Text('Approve'),
                         ),
+                      ],
                     ]),
                   ),
                 );

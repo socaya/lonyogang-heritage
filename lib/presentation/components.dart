@@ -181,9 +181,9 @@ class PrimaryCTA extends StatelessWidget {
         button: true,
         enabled: onPressed != null && !loading,
         label: label,
-        child: SizedBox(
-          width: double.infinity,
-          height: 50,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+              minWidth: double.infinity, minHeight: 50),
           child: ElevatedButton(
             onPressed:
                 (onPressed == null || loading) ? null : () => onPressed!(),
@@ -199,10 +199,16 @@ class PrimaryCTA extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Flexible(
-                        child: Text(label,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.w600)),
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                       if (showArrow) ...[
                         const SizedBox(width: 8),
@@ -489,10 +495,12 @@ Future<bool> confirmActionSheet(BuildContext context, {
               onPressed: () async => Navigator.pop(ctx, true),
             ),
             const SizedBox(height: 8),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(cancelLabel,
-                    style: const TextStyle(color: LG.muted))),
+            Center(
+              child: TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(cancelLabel,
+                      style: const TextStyle(color: LG.muted))),
+            ),
           ],
         ),
       ),

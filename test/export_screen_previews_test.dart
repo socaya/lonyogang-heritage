@@ -11,9 +11,11 @@ import 'package:lonyogang_heritage/domain/models.dart';
 import 'package:lonyogang_heritage/presentation/account_screens.dart';
 import 'package:lonyogang_heritage/presentation/analysis_screens.dart';
 import 'package:lonyogang_heritage/presentation/detail_screens.dart';
+import 'package:lonyogang_heritage/presentation/expenses_screen.dart';
 import 'package:lonyogang_heritage/presentation/forms.dart';
 import 'package:lonyogang_heritage/presentation/legacy_screens.dart';
 import 'package:lonyogang_heritage/presentation/onboarding_screens.dart';
+import 'package:lonyogang_heritage/presentation/screens.dart';
 import 'package:lonyogang_heritage/presentation/security_screens.dart';
 import 'package:lonyogang_heritage/presentation/wealth_screens.dart';
 
@@ -63,6 +65,35 @@ void main(){
       title:'Review sample valuation',dueAt:DateTime.now().add(const Duration(days:10))));
     await store.postEvent(LedgerEvent(id:'demo-rent',description:'Sample rental receipt',
       kind:EventKind.rent,amountUgx:2500000,assetId:'property-rental',occurredAt:DateTime.now()));
+    final sampleExpense=ExpenseRecord(
+      id:'demo-expense',
+      description:'Weekly household groceries',
+      category:'Food & groceries',
+      merchant:'Carrefour Oasis Mall',
+      amountUgx:164500,
+      taxUgx:14500,
+      receiptNumber:'EFRIS-2027-0194',
+      paymentMethod:'Mobile money',
+      occurredAt:DateTime.now(),
+      items:const [
+        ExpenseLineItem(name:'Basmati rice',quantity:5,unit:'kg',unitCostUgx:12000),
+        ExpenseLineItem(name:'Cooking oil',quantity:2,unit:'L',unitCostUgx:25000),
+        ExpenseLineItem(name:'Fresh produce basket',quantity:1,unit:'pack',unitCostUgx:40000),
+      ],
+    );
+    await store.upsertExpense(sampleExpense);
+    await store.upsertExpense(ExpenseRecord(
+      id:'demo-fuel',
+      description:'Petrol refill',
+      category:'Transport',
+      merchant:'Shell Bugolobi',
+      amountUgx:108000,
+      quantity:20,
+      unit:'L',
+      unitCostUgx:5400,
+      paymentMethod:'Bank card',
+      occurredAt:DateTime.now(),
+    ));
     await store.postEvent(LedgerEvent(id:'demo-cost',description:'Sample property maintenance',
       kind:EventKind.expense,amountUgx:400000,assetId:'property-rental',occurredAt:DateTime.now()));
     final sample=store.state.assets.firstWhere((a)=>a.id=='property-rental');
@@ -114,6 +145,10 @@ void main(){
       ('36-archived-records',ArchivedRecordsScreen(store:store)),
       ('37-help-center',const HelpCenterScreen()),
       ('38-about',const AboutScreen()),
+      ('39-daily-expenses',ExpensesScreen(store:store)),
+      ('40-expense-receipt',ExpenseDetailScreen(store:store,expense:sampleExpense)),
+      ('41-new-expense-form',ExpenseForm(store:store)),
+      ('42-portfolio',Scaffold(body:PortfolioScreen(store:store))),
     ];
     final dir=Directory('build/ui-previews');
     if(!dir.existsSync())dir.createSync(recursive:true);

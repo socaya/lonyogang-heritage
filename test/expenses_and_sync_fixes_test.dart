@@ -332,12 +332,12 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Sync cross-device key envelope'),
+      find.text('Sync key envelope'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Sync now'), findsOneWidget);
-    expect(find.text('Sync cross-device key envelope'), findsOneWidget);
+    expect(find.text('Sync key envelope'), findsOneWidget);
     remote.close();
   });
 

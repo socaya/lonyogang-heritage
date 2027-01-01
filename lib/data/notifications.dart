@@ -38,6 +38,39 @@ class ScheduledAlert {
   }
 }
 
+/// Canonical dismissal key shared between in-app NotificationCenter and
+/// native scheduled notifications so dismissing an alert suppresses both.
+String alertDismissalKey(
+  String source,
+  String sourceId,
+  DateTime occurrence,
+) =>
+    '$source:$sourceId:${occurrence.toUtc().toIso8601String()}';
+
+bool isAlertDismissed(
+  Set<String> dismissed,
+  String source,
+  String sourceId,
+  DateTime occurrence,
+) {
+  if (dismissed.contains(alertDismissalKey(source, sourceId, occurrence))) {
+    return true;
+  }
+  // Backward-compatibility with legacy local-ISO & enum-name keys persisted
+  // before canonical UTC unification.
+  final legacySource = switch (source) {
+    'document' => 'documentExpiry',
+    'stale' => 'staleValuation',
+    'schedule' => 'scheduledContribution',
+    _ => source,
+  };
+  return dismissed.contains('$source:$sourceId:${occurrence.toIso8601String()}') ||
+      dismissed
+          .contains('$legacySource:$sourceId:${occurrence.toIso8601String()}') ||
+      dismissed.contains(
+          '$legacySource:$sourceId:${occurrence.toUtc().toIso8601String()}');
+}
+
 List<ScheduledAlert> computeScheduledAlerts(
     PortfolioState state, DateTime now,
     {Duration reminderLead = const Duration(days: 1),
@@ -47,10 +80,8 @@ List<ScheduledAlert> computeScheduledAlerts(
   final opts = state.notificationOptions;
   final dismissed = state.dismissedAlertKeys;
 
-  bool isDismissed(String source, String sourceId, DateTime occurrence) {
-    final key = '$source:$sourceId:${occurrence.toUtc().toIso8601String()}';
-    return dismissed.contains(key);
-  }
+  bool isDismissed(String source, String sourceId, DateTime occurrence) =>
+      isAlertDismissed(dismissed, source, sourceId, occurrence);
 
   if (opts.upcomingReminders) {
     for (final r in state.reminders.where((x) => !x.completed)) {
@@ -161,10 +192,13 @@ class NoopNotificationScheduler implements NotificationScheduler {
 }
 
 class LocalNotificationScheduler implements NotificationScheduler {
-  LocalNotificationScheduler({FlutterLocalNotificationsPlugin? plugin})
-      : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  LocalNotificationScheduler({
+    FlutterLocalNotificationsPlugin? plugin,
+    this.onNotificationTap,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final void Function(String? payload)? onNotificationTap;
   bool _initialized = false;
 
   /// Resolves a matching IANA timezone from the device's current UTC offset
@@ -199,7 +233,11 @@ class LocalNotificationScheduler implements NotificationScheduler {
         requestBadgePermission: true,
         requestSoundPermission: false);
     await _plugin.initialize(
-        const InitializationSettings(android: android, iOS: darwin));
+      const InitializationSettings(android: android, iOS: darwin),
+      onDidReceiveNotificationResponse: (response) {
+        onNotificationTap?.call(response.payload);
+      },
+    );
     try {
       await _plugin
           .resolvePlatformSpecificImplementation<
@@ -234,10 +272,15 @@ class LocalNotificationScheduler implements NotificationScheduler {
         ),
         iOS: DarwinNotificationDetails());
     final now = DateTime.now();
+    // Next morning 09:00 local time prevents overdue stale-valuation alerts
+    // from spamming 1 minute after every single portfolio edit.
+    final nextMorning = DateTime(now.year, now.month, now.day + 1, 9, 0);
     for (final alert in alerts) {
       final fireAt = alert.fireAt.isAfter(now)
           ? alert.fireAt
-          : now.add(const Duration(minutes: 1));
+          : (alert.kind == AlertKind.staleValuation
+              ? nextMorning
+              : now.add(const Duration(minutes: 1)));
       try {
         await _plugin.zonedSchedule(
           alert.nativeId,
@@ -245,6 +288,7 @@ class LocalNotificationScheduler implements NotificationScheduler {
           alert.body,
           tz.TZDateTime.from(fireAt, tz.local),
           details,
+          payload: alert.id,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,

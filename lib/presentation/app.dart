@@ -4,6 +4,7 @@ import '../data/portfolio_store.dart';
 import '../domain/models.dart';
 import 'components.dart';
 import 'expenses_screen.dart';
+import 'legacy_screens.dart';
 import 'widgets.dart';
 import 'screens.dart';
 import 'security_screens.dart';
@@ -51,19 +52,23 @@ class _AppRootState extends State<AppRoot> {
 
 void openCreateSheet(BuildContext context,PortfolioStore store) {
   showModalBottomSheet<void>(context:context,showDragHandle:true,backgroundColor:LG.canvas,
-    isScrollControlled:true,builder:(sheetContext)=>SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(20,8,20,24),child:
-      Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Add to your wealth',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:16),
+    isScrollControlled:true,builder:(sheetContext)=>SafeArea(child:SingleChildScrollView(
+      padding:const EdgeInsets.fromLTRB(20,8,20,24),
+      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Add to your wealth',style:Theme.of(sheetContext).textTheme.titleLarge),const SizedBox(height:12),
         ...[
+          (Icons.document_scanner_outlined,'Scan receipt (OCR)',()=>ExpenseForm(store:store,autoTriggerScan:true)),
+          (Icons.shopping_bag_outlined,'Daily expense',()=>ExpenseForm(store:store)),
+          (Icons.receipt_long_outlined,'Transaction',()=>EventForm(store:store)),
           (Icons.trending_up_rounded,'Investment',()=>AssetForm(store:store,kind:AssetKind.investment)),
           (Icons.home_outlined,'Property',()=>AssetForm(store:store,kind:AssetKind.property)),
           (Icons.savings_outlined,'Savings',()=>AssetForm(store:store,kind:AssetKind.savings)),
           (Icons.inventory_2_outlined,'Other asset',()=>AssetForm(store:store,kind:AssetKind.other)),
           (Icons.account_balance_outlined,'Liability / loan',()=>LiabilityForm(store:store)),
-          (Icons.receipt_long_outlined,'Transaction',()=>EventForm(store:store)),
-          (Icons.shopping_bag_outlined,'Daily expense',()=>ExpenseForm(store:store)),
-        ].map((item)=>ListTile(leading:Icon(item.$1,color:LG.sage),title:Text(item.$2),
-          trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:(){
+          (Icons.folder_outlined,'Document record',()=>DocumentFormScreen(store:store)),
+          (Icons.track_changes_outlined,'Wealth goal',()=>GoalForm(store:store)),
+        ].map((item)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:Icon(item.$1,color:LG.navy,size:20),title:Text(item.$2,style:const TextStyle(fontSize:14.5,fontWeight:FontWeight.w500)),
+          trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),onTap:(){
             Navigator.pop(sheetContext);
             Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>item.$3()));
           })),

@@ -13,6 +13,7 @@ import 'analysis_screens.dart';
 import 'attachments_block.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
+import 'online_scope.dart';
 import 'report_actions.dart';
 import 'security_screens.dart';
 import '../data/report_generator.dart';
@@ -56,13 +57,20 @@ class _HomeScreenState extends State<HomeScreen> {
     final ownerFirst = store.state.ownerName.split(' ').first.isEmpty
         ? 'there'
         : store.state.ownerName.split(' ').first;
+    final alertCount = buildLocalAlerts(store.state, DateTime.now()).length;
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
       onRefresh: () async {
         HapticFeedback.selectionClick();
-        setState(() {});
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final remote = OnlineScope.maybeOf(context)?.sync;
+        if (remote != null) {
+          try {
+            await store.retryPendingAttachments();
+            await remote.sync(force: true);
+          } catch (_) {}
+        }
+        if (mounted) setState(() {});
       },
       child: paddedBody([
       Row(children: [
@@ -77,7 +85,13 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Notifications',
             onPressed: () => push(
                 context, NotificationsCenterScreen(store: store)),
-            icon: const Icon(Icons.notifications_none_rounded))
+            icon: Badge(
+              isLabelVisible: alertCount > 0,
+              backgroundColor: LG.negative,
+              label: Text(alertCount > 9 ? '9+' : '$alertCount',
+                  style: const TextStyle(fontSize: 10, color: LG.white)),
+              child: const Icon(Icons.notifications_none_rounded),
+            ))
       ]),
       const SizedBox(height: 28),
       Text(_greeting(),
@@ -268,18 +282,20 @@ class _QuickAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SoftCard(
         onTap: onTap,
-        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 19, color: LG.navy),
             const SizedBox(height: 5),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 11.5, fontWeight: FontWeight.w600, color: LG.navy),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: const TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w600, color: LG.navy),
+              ),
             ),
           ],
         ),
@@ -413,23 +429,74 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       case _PortfolioSort.dateDesc:
         assets.sort((a, b) => b.valuedAt.compareTo(a.valuedAt));
     }
+    final filteredTotal =
+        assets.fold<int>(0, (sum, a) => sum + a.attributableUgx);
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
       onRefresh: () async {
         HapticFeedback.selectionClick();
-        // Rebuild via setState; a parent Sync hook isn't wired at this
-        // layer, so the refresh is a UX affordance that lets the user
-        // make sure the list is current.
-        setState(() {});
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final remote = OnlineScope.maybeOf(context)?.sync;
+        if (remote != null) {
+          try {
+            await widget.store.retryPendingAttachments();
+            await remote.sync(force: true);
+          } catch (_) {}
+        }
+        if (mounted) setState(() {});
       },
       child: paddedBody([
         const SizedBox(height: 8),
-        const PageHeading('Your portfolio',
-            subtitle: 'Every asset and account in one view.'),
+        PageHeading(
+          'Your portfolio',
+          hint: 'Every active asset, property, and account in one view.',
+          trailing: IconButton(
+            tooltip: 'Search portfolio',
+            onPressed: () =>
+                push(context, PortfolioSearchScreen(store: widget.store)),
+            icon: const Icon(Icons.search_rounded, color: LG.navy, size: 22),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          decoration: BoxDecoration(
+            color: LG.navy,
+            borderRadius: BorderRadius.circular(LG.r),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Text(
+                  filter == null
+                      ? 'GROSS ATTRIBUTABLE ASSETS'
+                      : '${assetTitle(filter!).toUpperCase()} SUBTOTAL',
+                  style: LG.eyebrow(color: LG.onDarkMuted),
+                ),
+                const Spacer(),
+                Text(
+                  '${assets.length} ${assets.length == 1 ? 'holding' : 'holdings'}',
+                  style: const TextStyle(
+                      color: LG.onDarkMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  LG.money(filteredTotal),
+                  style: LG.financialHero(size: 26),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         SizedBox(
-          height: 42,
+          height: 40,
           child: ListView(scrollDirection: Axis.horizontal, children: [
             LGFilterChip(
                 label: 'All assets',
@@ -445,7 +512,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             ],
           ]),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         Row(children: [
           Expanded(
               child: Text('${assets.length} assets',
@@ -533,13 +600,17 @@ class AssetDetails extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(children: [
-                      const Text('ATTRIBUTABLE VALUE',
-                          style: TextStyle(
-                              color: LG.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.8)),
-                      const Spacer(),
+                      const Expanded(
+                        child: Text('ATTRIBUTABLE VALUE',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: LG.muted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.8)),
+                      ),
+                      const SizedBox(width: 8),
                       Pill(current.status.name),
                     ]),
                     const SizedBox(height: 8),
@@ -692,24 +763,18 @@ class AssetDetails extends StatelessWidget {
             const SectionTitle('Quick actions'),
             Row(children: [
               Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: LG.sage, foregroundColor: LG.white),
-                  onPressed: () =>
-                      _recordInterestSheet(context, store, current),
-                  icon: const Icon(Icons.percent_rounded),
-                  label: const Text('Record interest'),
+                child: _QuickAction(
+                  icon: Icons.percent_rounded,
+                  label: 'Record interest',
+                  onTap: () => _recordInterestSheet(context, store, current),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: LG.gold, foregroundColor: LG.white),
-                  onPressed: () =>
-                      _recordDepositSheet(context, store, current),
-                  icon: const Icon(Icons.north_east_rounded),
-                  label: const Text('Record deposit'),
+                child: _QuickAction(
+                  icon: Icons.north_east_rounded,
+                  label: 'Record deposit',
+                  onTap: () => _recordDepositSheet(context, store, current),
                 ),
               ),
             ]),
@@ -1125,6 +1190,12 @@ class ReportsScreen extends StatelessWidget {
         const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.home_work_outlined,color:LG.navy,size:20),
           title:const Text('Rental income',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,RentalIncomeScreen(store:store))),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.shopping_bag_outlined,color:LG.navy,size:20),
+          title:const Text('Daily expenses & receipts',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
+          onTap:()=>push(context,ExpensesScreen(store:store))),
+        const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.family_restroom_outlined,color:LG.navy,size:20),
+          title:const Text('Legacy continuity packet',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
+          onTap:()=>push(context,BeneficiariesScreen(store:store))),
         const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_outlined,color:LG.navy,size:20),
           title:const Text('Target allocation & drift',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,AllocationScreen(store:store))),
@@ -1265,7 +1336,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                     e.kind == EventKind.reversal
                                         ? Icons.undo
                                         : Icons.receipt_long_outlined,
-                                    color: LG.sage),
+                                    color: LG.navy,
+                                    size: 19),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(
@@ -1316,8 +1388,8 @@ class MoreScreen extends StatelessWidget {
       CircleAvatar(backgroundColor:LG.sageSoft,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
         style:const TextStyle(fontWeight:FontWeight.w800,color:LG.sage))),
       const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(store.state.ownerName,style:const TextStyle(fontWeight:FontWeight.w800)),
-        const SizedBox(height:4),const Text('On-device portfolio',style:TextStyle(color:LG.muted,fontSize:12))])),
+        Text(store.state.ownerName.isEmpty?'Private portfolio':store.state.ownerName,style:const TextStyle(fontWeight:FontWeight.w800)),
+        const SizedBox(height:4),Text(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio',style:const TextStyle(color:LG.muted,fontSize:12))])),
       const Icon(Icons.chevron_right,color:LG.muted),
     ])),
     const SizedBox(height:22),const SectionTitle('Your financial position'),

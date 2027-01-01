@@ -291,7 +291,7 @@ class _OnlineAccountCtaState extends State<_OnlineAccountCta> {
               await _refreshSignedIn();
             },
             icon: const Icon(Icons.policy_outlined),
-            label: const Text('Online privacy & data-subject rights'),
+            label: const Text('Online privacy & data rights'),
           ),
         ],
       ]),
@@ -388,13 +388,18 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
           onPressed: _busy || remote.status.value == SyncStatus.syncing
               ? null
               : () async {
-                  setState(() => _status = 'Sync running…');
+                  setState(() {
+                    _busy = true;
+                    _status = 'Sync running…';
+                  });
                   try {
                     await widget.store.retryPendingAttachments();
                     await remote.sync(force: true);
                     if (mounted) setState(() => _status = 'Sync complete.');
                   } catch (err) {
                     if (mounted) setState(() => _status = 'Sync failed: $err');
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
                   }
                 },
           icon: const Icon(Icons.sync),
@@ -406,7 +411,7 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
               ? null
               : () => _syncEnvelope(remote),
           icon: const Icon(Icons.vpn_key_outlined),
-          label: const Text('Sync cross-device key envelope'),
+          label: const Text('Sync key envelope'),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
