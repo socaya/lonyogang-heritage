@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/design.dart';
@@ -13,134 +15,166 @@ import 'online_scope.dart';
 import 'widgets.dart';
 import 'wealth_screens.dart';
 
-/// Data and sync status (I11). Surfaces what is persisted, when it was last
-/// saved, what protections are in place, and that no remote sync exists —
-/// the spec wants this clearly labelled rather than silently implied.
+/// Data and sync status (I11). Surfaces local persistence, encryption state,
+/// tracked counts, and live online sync controls when [OnlineScope] or [sync]
+/// provides a [SyncService].
 class DataSyncStatusScreen extends StatelessWidget {
   final PortfolioStore store;
   final SyncService? sync;
   const DataSyncStatusScreen({super.key, required this.store, this.sync});
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-      animation: store,
-      builder: (context, _) {
-        final encrypted = store.vault.hasPassphrase;
-        final attachments = store.state.documents
-            .where((d) => !d.archived && d.attachment != null)
-            .length;
-        final lastSaved = store.lastSavedAt;
-        return WealthPage(
-            title: 'Data & sync',
-            subtitle:
-                'How your records are stored on this device. No remote sync is active.',
-            children: [
-              SoftCard(
-                  color: encrypted ? LG.sageSoft : LG.white,
-                  child: Row(children: [
-                    Icon(encrypted ? Icons.lock : Icons.devices_outlined,
-                        color: encrypted ? LG.sage : LG.muted, size: 28),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Text(
-                            encrypted
-                                ? 'Your portfolio is AES-GCM encrypted on this device under a passphrase-derived key.'
-                                : 'Your portfolio is stored in cleartext on this device. Enable a passphrase from More → Encryption to protect it.',
-                            style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                height: 1.45))),
-                  ])),
-              const SizedBox(height: 18),
-              const SectionTitle('Local state'),
-              SoftCard(
-                  child: Column(children: [
-                InfoLabel(
-                    label: 'Owner name',
-                    value: store.state.ownerName.isEmpty
-                        ? 'Not set'
-                        : store.state.ownerName),
-                InfoLabel(
-                    label: 'Onboarding',
-                    value:
-                        store.state.onboardingDone ? 'Complete' : 'Incomplete'),
-                InfoLabel(
-                    label: 'Demo data loaded',
-                    value: store.isDemo ? 'Yes' : 'No'),
-                InfoLabel(
-                    label: 'Last saved',
-                    value: lastSaved == null
-                        ? 'Never'
-                        : '${LG.date(lastSaved)} at ${lastSaved.hour.toString().padLeft(2, '0')}:${lastSaved.minute.toString().padLeft(2, '0')}'),
-                if (store.loadError != null)
+  Widget build(BuildContext context) {
+    final scope = OnlineScope.maybeOf(context);
+    final effectiveSync = sync ?? scope?.sync;
+    final hasOnline = effectiveSync != null;
+    return AnimatedBuilder(
+        animation: store,
+        builder: (context, _) {
+          final encrypted = store.vault.hasPassphrase;
+          final attachments = store.state.documents
+                  .where((d) => !d.archived && d.attachment != null)
+                  .length +
+              store.state.assets
+                  .where((a) => !a.archived)
+                  .fold<int>(0, (sum, a) => sum + a.attachments.length) +
+              store.state.events
+                  .fold<int>(0, (sum, e) => sum + e.attachments.length) +
+              store.state.expenses
+                  .where((e) => !e.archived && e.receipt != null)
+                  .length;
+          final lastSaved = store.lastSavedAt;
+          return WealthPage(
+              title: 'Data & sync',
+              subtitle: hasOnline
+                  ? 'Local encrypted storage and zero-knowledge cloud sync status.'
+                  : 'How your records are stored on this device. No remote sync is active.',
+              children: [
+                SoftCard(
+                    child: Row(children: [
+                      Icon(encrypted ? Icons.lock_outline : Icons.devices_outlined,
+                          color: encrypted ? LG.navy : LG.muted, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Text(
+                              encrypted
+                                  ? 'AES-GCM encrypted on device'
+                                  : 'Stored in cleartext on device',
+                              style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600))),
+                      InfoHint(
+                        title: 'Storage protection',
+                        message: encrypted
+                            ? 'Your portfolio is AES-GCM encrypted on this device under a passphrase-derived key.'
+                            : 'Your portfolio is stored in cleartext on this device. Enable a passphrase from More → Encryption to protect it.',
+                      ),
+                    ])),
+                const SizedBox(height: 18),
+                const SectionTitle('Local state'),
+                SoftCard(
+                    child: Column(children: [
                   InfoLabel(
-                      label: 'Last error',
-                      value: store.loadError!,
-                      valueColor: LG.negative),
-              ])),
-              if (store.loadError != null) ...[
-                const SizedBox(height: 10),
-                ErrorState(
-                  message: store.loadError!,
-                  retryLabel: 'Retry load',
-                  onRetry: () async {
-                    await store.load();
-                  },
+                      label: 'Owner name',
+                      value: store.state.ownerName.isEmpty
+                          ? 'Not set'
+                          : store.state.ownerName),
+                  InfoLabel(
+                      label: 'Onboarding',
+                      value: store.state.onboardingDone
+                          ? 'Complete'
+                          : 'Incomplete'),
+                  InfoLabel(
+                      label: 'Demo data loaded',
+                      value: store.isDemo ? 'Yes' : 'No'),
+                  InfoLabel(
+                      label: 'Last saved',
+                      value: lastSaved == null
+                          ? 'Never'
+                          : '${LG.date(lastSaved)} at ${lastSaved.hour.toString().padLeft(2, '0')}:${lastSaved.minute.toString().padLeft(2, '0')}'),
+                  if (store.outbox != null)
+                    InfoLabel(
+                        label: 'Queued sync changes',
+                        value: store.outbox!.length.toString()),
+                  if (store.loadError != null)
+                    InfoLabel(
+                        label: 'Last error',
+                        value: store.loadError!,
+                        valueColor: LG.negative),
+                ])),
+                if (store.loadError != null) ...[
+                  const SizedBox(height: 10),
+                  ErrorState(
+                    message: store.loadError!,
+                    retryLabel: 'Retry load',
+                    onRetry: () async {
+                      await store.load();
+                    },
+                  ),
+                ],
+                const SizedBox(height: 18),
+                const SectionTitle('Remote state'),
+                _RemoteStatusCard(sync: effectiveSync),
+                _OnlineAccountCta(store: store),
+                _ResourceHydrateCta(store: store),
+                const SizedBox(height: 18),
+                const SectionTitle('What is being tracked'),
+                SoftCard(
+                    child: Column(children: [
+                  InfoLabel(
+                      label: 'Active assets',
+                      value: store.state.assets
+                          .where((a) => !a.archived)
+                          .length
+                          .toString()),
+                  InfoLabel(
+                      label: 'Active liabilities',
+                      value: store.state.liabilities
+                          .where((l) => !l.archived)
+                          .length
+                          .toString()),
+                  InfoLabel(
+                      label: 'Ledger entries',
+                      value: store.state.events.length.toString()),
+                  InfoLabel(
+                      label: 'Daily expenses',
+                      value: store.state.expenses
+                          .where((e) => !e.archived)
+                          .length
+                          .toString()),
+                  InfoLabel(
+                      label: 'Valuation samples',
+                      value: store.state.valuations.length.toString()),
+                  InfoLabel(
+                      label: 'Encrypted attachments',
+                      value: attachments.toString()),
+                  InfoLabel(
+                      label: 'FX rates recorded',
+                      value: store.state.fxRates.length.toString()),
+                  InfoLabel(
+                      label: 'Active schedules',
+                      value: store.state.scheduled
+                          .where((s) => s.active)
+                          .length
+                          .toString()),
+                ])),
+                const SizedBox(height: 18),
+                SecurityNotice(
+                  title: hasOnline
+                      ? 'End-to-end encrypted sync'
+                      : 'No silent cloud backup',
+                  message: hasOnline
+                      ? 'Mutations are AES-GCM encrypted under your vault content key before upload. Enable a passphrase from More → Encryption to start syncing events.'
+                      : 'This local build never uploads your portfolio. Use JSON export under Settings → Data management to make an offline backup.',
+                  icon: hasOnline
+                      ? Icons.enhanced_encryption_outlined
+                      : Icons.cloud_off_outlined,
                 ),
-              ],
-              const SizedBox(height: 18),
-              const SectionTitle('What is being tracked'),
-              SoftCard(
-                  child: Column(children: [
-                InfoLabel(
-                    label: 'Active assets',
-                    value: store.state.assets
-                        .where((a) => !a.archived)
-                        .length
-                        .toString()),
-                InfoLabel(
-                    label: 'Active liabilities',
-                    value: store.state.liabilities
-                        .where((l) => !l.archived)
-                        .length
-                        .toString()),
-                InfoLabel(
-                    label: 'Ledger entries',
-                    value: store.state.events.length.toString()),
-                InfoLabel(
-                    label: 'Valuation samples',
-                    value: store.state.valuations.length.toString()),
-                InfoLabel(
-                    label: 'Documents with files',
-                    value: attachments.toString()),
-                InfoLabel(
-                    label: 'FX rates recorded',
-                    value: store.state.fxRates.length.toString()),
-                InfoLabel(
-                    label: 'Active schedules',
-                    value: store.state.scheduled
-                        .where((s) => s.active)
-                        .length
-                        .toString()),
-              ])),
-              const SizedBox(height: 18),
-              const SectionTitle('Remote state'),
-              _RemoteStatusCard(sync: sync),
-              _OnlineAccountCta(sync: sync, store: store),
-              _ResourceHydrateCta(store: store),
-              const SizedBox(height: 18),
-              const SecurityNotice(
-                title: 'No silent cloud backup',
-                message:
-                    'This preview intentionally never uploads your portfolio. Use JSON export under Settings → Data management to make an offline backup; keep it somewhere safe.',
-                icon: Icons.cloud_off_outlined,
-              ),
-            ]);
-      });
+              ]);
+        });
+  }
 }
 
-/// Compact widget that listens to [SyncService.status] (when supplied) and
-/// renders honest "Not connected" state otherwise. Never claims connectivity
-/// unless the service itself reports [SyncStatus.ready].
 class _RemoteStatusCard extends StatelessWidget {
   final SyncService? sync;
   const _RemoteStatusCard({required this.sync});
@@ -159,7 +193,8 @@ class _RemoteStatusCard extends StatelessWidget {
     return ValueListenableBuilder<SyncStatus>(
       valueListenable: service.status,
       builder: (context, status, _) {
-        final connected = status == SyncStatus.ready || status == SyncStatus.syncing;
+        final connected =
+            status == SyncStatus.ready || status == SyncStatus.syncing;
         return SoftCard(
             child: Column(children: [
           InfoLabel(
@@ -188,63 +223,70 @@ class _RemoteStatusCard extends StatelessWidget {
   }
 }
 
-/// Offers the real online onboarding flow when the app was launched with
-/// a backend URL. Hidden when `sync` is null or already a Noop so the UI
-/// never advertises a service that cannot actually run.
-class _OnlineAccountCta extends StatelessWidget {
-  final SyncService? sync;
+class _OnlineAccountCta extends StatefulWidget {
   final PortfolioStore store;
-  const _OnlineAccountCta({required this.sync, required this.store});
+  const _OnlineAccountCta({required this.store});
+  @override
+  State<_OnlineAccountCta> createState() => _OnlineAccountCtaState();
+}
+
+class _OnlineAccountCtaState extends State<_OnlineAccountCta> {
+  bool _signedIn = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    unawaited(_refreshSignedIn());
+  }
+
+  Future<void> _refreshSignedIn() async {
+    final scope = OnlineScope.maybeOf(context);
+    if (scope == null) return;
+    final creds = await scope.credentials.load();
+    if (mounted) setState(() => _signedIn = creds != null);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = OnlineScope.maybeOf(context);
     final remote = scope?.sync;
-    if (remote == null) return const SizedBox.shrink();
-    return FutureBuilder<bool>(
-      future: scope!.credentials.load().then((c) => c != null),
-      builder: (context, snap) {
-        final signedIn = snap.data ?? false;
-        return Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: Column(children: [
-            PrimaryCTA(
-              label: signedIn ? 'Switch online account' : 'Connect online account',
-              showArrow: false,
-              onPressed: () async {
-                await Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => OnlineAccountScreen(
-                          sync: remote,
-                          credentials: scope.credentials,
-                        )));
-              },
-            ),
-            if (signedIn) ...[
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => OnlinePrivacyScreen(
-                            baseUri: remote.baseUri,
-                            credentials: scope.credentials,
-                            store: store,
-                          )));
-                },
-                icon: const Icon(Icons.policy_outlined),
-                label: const Text('Online privacy & data-subject rights'),
-              ),
-            ],
-          ]),
-        );
-      },
+    if (remote == null || scope == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(children: [
+        PrimaryCTA(
+          label: _signedIn ? 'Switch online account' : 'Connect online account',
+          showArrow: false,
+          onPressed: () async {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => OnlineAccountScreen(
+                      sync: remote,
+                      credentials: scope.credentials,
+                    )));
+            await _refreshSignedIn();
+          },
+        ),
+        if (_signedIn) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => OnlinePrivacyScreen(
+                        baseUri: remote.baseUri,
+                        credentials: scope.credentials,
+                        store: widget.store,
+                      )));
+              await _refreshSignedIn();
+            },
+            icon: const Icon(Icons.policy_outlined),
+            label: const Text('Online privacy & data-subject rights'),
+          ),
+        ],
+      ]),
     );
   }
 }
 
-/// "Rehydrate from server" entry. Pulls every supported resource kind
-/// from /resources/:kind and feeds each row through the SyncReducer so
-/// the local portfolio converges with the server's view. Useful on a
-/// fresh install, or after a conflict the user wants to resolve by
-/// trusting the server's state.
 class _ResourceHydrateCta extends StatefulWidget {
   final PortfolioStore store;
   const _ResourceHydrateCta({required this.store});
@@ -255,6 +297,72 @@ class _ResourceHydrateCta extends StatefulWidget {
 class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
   bool _busy = false;
   String? _status;
+
+  Future<void> _syncEnvelope(RemoteSyncService remote) async {
+    final controller = TextEditingController();
+    String? passphrase;
+    try {
+      passphrase = await showDialog<String?>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Sync encryption key envelope'),
+          content: TextField(
+            controller: controller,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Vault passphrase',
+              helperText:
+                  'Wraps or unwraps your cross-device sync key using /sync/envelope.',
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(null),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(controller.text),
+                child: const Text('Continue')),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+    if (passphrase == null || passphrase.length < 8 || !mounted) return;
+    setState(() {
+      _busy = true;
+      _status = 'Checking server key envelope…';
+    });
+    try {
+      final existing = await remote.getEnvelope();
+      if (existing != null) {
+        await widget.store.vault.importSyncEnvelope(
+          existing.wrappedContentKey,
+          passphrase,
+          version: existing.version,
+        );
+        if (mounted) {
+          setState(() => _status =
+              'Imported shared sync key envelope (v${existing.version}).');
+        }
+      } else {
+        final wrapped =
+            await widget.store.vault.exportSyncEnvelope(passphrase);
+        await remote.putEnvelope(
+          wrappedContentKey: wrapped,
+          version: widget.store.vault.metadata.envelopeVersion,
+        );
+        if (mounted) {
+          setState(() => _status = 'Uploaded encrypted sync key envelope.');
+        }
+      }
+    } catch (err) {
+      if (mounted) setState(() => _status = 'Key envelope sync failed: $err');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -270,14 +378,23 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
               : () async {
                   setState(() => _status = 'Sync running…');
                   try {
-                    await remote.sync();
-                    setState(() => _status = 'Sync complete.');
+                    await widget.store.retryPendingAttachments();
+                    await remote.sync(force: true);
+                    if (mounted) setState(() => _status = 'Sync complete.');
                   } catch (err) {
-                    setState(() => _status = 'Sync failed: $err');
+                    if (mounted) setState(() => _status = 'Sync failed: $err');
                   }
                 },
           icon: const Icon(Icons.sync),
           label: const Text('Sync now'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: _busy || !widget.store.vault.hasPassphrase
+              ? null
+              : () => _syncEnvelope(remote),
+          icon: const Icon(Icons.vpn_key_outlined),
+          label: const Text('Sync cross-device key envelope'),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
@@ -304,7 +421,7 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
           'Pulls every record the server has on file for this account and merges it into the local portfolio under the vault content key. Existing local entries with the same id will be overwritten with the server copy.',
       confirmLabel: 'Rehydrate',
     );
-    if (!confirmed) return;
+    if (!confirmed || !mounted) return;
     setState(() {
       _busy = true;
       _status = 'Starting…';
@@ -316,27 +433,26 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
             attachmentSyncer: widget.store.attachmentSyncer),
       );
       final result = await hydrator.hydrate(onProgress: (tick) {
-        setState(() => _status = '${tick.kind}: +${tick.applied}');
+        if (mounted) setState(() => _status = '${tick.kind}: +${tick.applied}');
       });
-      setState(() => _status =
-          'Done: ${result.applied} applied, ${result.skipped} skipped');
+      if (mounted) {
+        setState(() => _status =
+            'Done: ${result.applied} applied, ${result.skipped} skipped');
+      }
     } catch (err) {
-      setState(() => _status = 'Rehydration failed: $err');
+      if (mounted) setState(() => _status = 'Rehydration failed: $err');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 }
 
-/// Entry-point shown in Settings that triggers the full local data reset
-/// (I10). Separated from SettingsScreen so the confirmActionSheet copy
-/// can be audited in one place.
 Future<void> runLocalReset(BuildContext context, PortfolioStore store) async {
   final confirmed = await confirmActionSheet(
     context,
     title: 'Reset local portfolio?',
     consequence:
-        'Every asset, liability, ledger entry, valuation, schedule, document record and encrypted attachment on this device will be removed. Encryption will be turned off. An unencrypted JSON export can be imported again afterwards. This cannot be undone.',
+        'Every asset, liability, ledger entry, expense, valuation, schedule, document record and encrypted attachment on this device will be removed. Encryption will be turned off. An unencrypted JSON export can be imported again afterwards. This cannot be undone.',
     confirmLabel: 'Reset everything',
   );
   if (!confirmed) return;
@@ -344,5 +460,6 @@ Future<void> runLocalReset(BuildContext context, PortfolioStore store) async {
   if (!context.mounted) return;
   Navigator.of(context).popUntil((r) => r.isFirst);
   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('Local portfolio reset. You can start over or import a JSON export.')));
+      content: Text(
+          'Local portfolio reset. You can start over or import a JSON export.')));
 }

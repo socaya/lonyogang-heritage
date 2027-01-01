@@ -91,14 +91,13 @@ class _TransparencyScreenState extends State<TransparencyScreen> {
             ErrorState(message: _error!, onRetry: _load)
           else ...[
             SoftCard(
-              color: (_chain?.verified ?? false) ? LG.sageSoft : const Color(0xFFF8EAE7),
               child: Row(children: [
                 Icon(
                   (_chain?.verified ?? false)
-                      ? Icons.verified_rounded
+                      ? Icons.verified_outlined
                       : Icons.gpp_bad_outlined,
-                  color: (_chain?.verified ?? false) ? LG.sage : LG.negative,
-                  size: 32,
+                  color: (_chain?.verified ?? false) ? LG.navy : LG.negative,
+                  size: 24,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -110,7 +109,7 @@ class _TransparencyScreenState extends State<TransparencyScreen> {
                             ? 'Chain verifies end-to-end'
                             : 'Chain verification failed',
                         style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 16),
+                            fontWeight: FontWeight.w700, fontSize: 15),
                       ),
                       const SizedBox(height: 4),
                       Text(

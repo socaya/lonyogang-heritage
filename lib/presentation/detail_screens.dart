@@ -49,37 +49,32 @@ class TransactionDetailScreen extends StatelessWidget {
         return WealthPage(
             title: 'Transaction',
             subtitle: current.description,
+            showSubtitleInline: true,
             children: [
               SoftCard(
-                  color: current.kind == EventKind.reversal
-                      ? const Color(0xFFF8EAE7)
-                      : LG.sageSoft,
                   child: Row(children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                          color: LG.white,
-                          borderRadius: BorderRadius.circular(12)),
-                      child: Icon(_iconFor(current.kind),
-                          color:
-                              current.kind == EventKind.reversal ? LG.negative : LG.sage),
-                    ),
-                    const SizedBox(width: 12),
+                    Icon(_iconFor(current.kind),
+                        color: current.kind == EventKind.reversal
+                            ? LG.negative
+                            : LG.navy,
+                        size: 22),
+                    const SizedBox(width: 14),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          Text(current.kind.name,
+                          Text(current.kind.name.toUpperCase(),
                               style: const TextStyle(
                                   color: LG.muted,
-                                  fontSize: 11,
-                                  letterSpacing: 1.2,
-                                  fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 6),
+                                  fontSize: 10.5,
+                                  letterSpacing: 0.9,
+                                  fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 4),
                           Text(LG.money(current.amountUgx),
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w800, fontSize: 20)),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 20,
+                                  fontFeatures: LG.tabular)),
                         ])),
                     if (reversed) const StatusChip(label: 'Reversed', tone: StatusTone.danger)
                   ])),
@@ -401,37 +396,31 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
         return WealthPage(
             title: 'Document record',
             subtitle: current.title,
+            showSubtitleInline: true,
             children: [
               SoftCard(
-                  color: LG.sageSoft,
                   child: Row(children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                          color: LG.white,
-                          borderRadius: BorderRadius.circular(14)),
-                      child: Icon(
-                          attachment == null
-                              ? Icons.description_outlined
-                              : Icons.lock,
-                          color: LG.sage),
-                    ),
-                    const SizedBox(width: 12),
+                    Icon(
+                        attachment == null
+                            ? Icons.description_outlined
+                            : Icons.lock_outline,
+                        color: LG.navy,
+                        size: 22),
+                    const SizedBox(width: 14),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          Text(current.category,
+                          Text(current.category.toUpperCase(),
                               style: const TextStyle(
-                                  color: LG.sage,
-                                  fontSize: 11,
-                                  letterSpacing: 1.2,
-                                  fontWeight: FontWeight.w800)),
+                                  color: LG.muted,
+                                  fontSize: 10.5,
+                                  letterSpacing: 0.9,
+                                  fontWeight: FontWeight.w700)),
                           const SizedBox(height: 4),
                           Text(current.title,
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w800, fontSize: 18)),
+                                  fontWeight: FontWeight.w700, fontSize: 17)),
                         ])),
                     if (overdue)
                       const StatusChip(label: 'Expired', tone: StatusTone.danger)
@@ -586,27 +575,18 @@ class _AttachmentSyncBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color bg = uploaded ? LG.sageSoft : const Color(0xFFF2EFE5);
-    final Color fg = uploaded ? LG.sage : LG.gold;
     final IconData icon =
         uploaded ? Icons.cloud_done_outlined : Icons.phone_iphone_rounded;
     final String label = uploaded ? 'Uploaded to backend' : 'Local only';
     return Semantics(
       label: 'Attachment sync status: $label',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 12, color: fg),
-          const SizedBox(width: 6),
-          Text(label,
-              style: TextStyle(
-                  color: fg, fontSize: 11, fontWeight: FontWeight.w600)),
-        ]),
-      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 12.5, color: LG.muted),
+        const SizedBox(width: 5),
+        Text(label,
+            style: const TextStyle(
+                color: LG.muted, fontSize: 11.5, fontWeight: FontWeight.w500)),
+      ]),
     );
   }
 }

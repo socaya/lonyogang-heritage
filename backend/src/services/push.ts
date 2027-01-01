@@ -1,9 +1,8 @@
 import { createHash, createSign } from 'node:crypto';
-import { request } from 'undici';
+import { Client, request } from 'undici';
 import { SignJWT, importPKCS8 } from 'jose';
 import type { Db } from '../db.js';
 import { queryMany } from '../db.js';
-import type { AppConfig } from '../config.js';
 import type { AuditService } from './audit.js';
 
 export interface PushMessage {
@@ -60,19 +59,32 @@ export class PushService {
     await this.db.query(
       `insert into push_tokens (account_id, device_id, platform, token)
        values ($1, $2, $3, $4)
-       on conflict (device_id, platform) do update
+       on conflict (account_id, device_id, platform) do update
          set token = excluded.token,
-             account_id = excluded.account_id,
              last_seen_at = now()`,
       [input.accountId, input.deviceId, input.platform, input.token],
     );
   }
 
-  async removeToken(deviceId: string, platform: 'fcm' | 'apns'): Promise<void> {
+  async removeToken(
+    accountId: string,
+    deviceId: string,
+    platform: 'fcm' | 'apns',
+  ): Promise<void> {
     await this.db.query(
-      'delete from push_tokens where device_id = $1 and platform = $2',
-      [deviceId, platform],
+      'delete from push_tokens where account_id = $1 and device_id = $2 and platform = $3',
+      [accountId, deviceId, platform],
     );
+  }
+
+  /** Prunes tokens not seen in [inactiveDays] (90d per DPPA retention policy). */
+  async pruneInactiveTokens(inactiveDays = 90): Promise<number> {
+    const res = await this.db.query(
+      `delete from push_tokens
+        where last_seen_at < now() - ($1 || ' days')::interval`,
+      [String(inactiveDays)],
+    );
+    return res.rowCount ?? 0;
   }
 
   async send(message: PushMessage): Promise<{ delivered: number; attempted: number; pruned: number }> {
@@ -139,6 +151,8 @@ export class FcmTransport implements PushTransport {
         'content-type': 'application/json',
       },
       body: JSON.stringify(payload),
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) {
       const text = await body.text();
@@ -177,6 +191,8 @@ export class FcmTransport implements PushTransport {
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion,
       }).toString(),
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) {
       throw new Error(`FCM token exchange HTTP ${statusCode}: ${await body.text()}`);
@@ -195,23 +211,28 @@ export class FcmTransport implements PushTransport {
 export class ApnsTransport implements PushTransport {
   readonly name = 'apns';
   private cachedProviderJwt: { token: string; expiresAt: number } | null = null;
+  private readonly h2Client: Client;
 
   constructor(
     private readonly teamId: string,
     private readonly keyId: string,
     private readonly privateKeyPem: string,
     private readonly bundleId: string,
-    private readonly host = 'https://api.push.apple.com',
-  ) {}
+    host = 'https://api.push.apple.com',
+  ) {
+    // APNs strictly requires HTTP/2.
+    this.h2Client = new Client(host, { allowH2: true });
+  }
 
   async send(deviceToken: string, message: PushMessage): Promise<void> {
     const providerToken = this.providerJwt();
-    const url = `${this.host}/3/device/${deviceToken}`;
+    const path = `/3/device/${encodeURIComponent(deviceToken)}`;
     const body = JSON.stringify({
       aps: { alert: { title: message.title, body: message.body }, sound: 'default' },
       alertId: message.alertId,
     });
-    const { statusCode, body: resp } = await request(url, {
+    const { statusCode, body: resp } = await this.h2Client.request({
+      path,
       method: 'POST',
       headers: {
         authorization: `bearer ${providerToken}`,
@@ -220,6 +241,8 @@ export class ApnsTransport implements PushTransport {
         'content-type': 'application/json',
       },
       body,
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) {
       const text = await resp.text();

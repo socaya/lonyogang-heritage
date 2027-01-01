@@ -14,7 +14,7 @@ export interface VirusScanner {
 /** Noop scanner used by tests and development when ClamAV is not present. */
 export class NoopVirusScanner implements VirusScanner {
   readonly name = 'noop';
-  async scan(): Promise<VirusScanResult> {
+  async scan(_bytes?: Buffer): Promise<VirusScanResult> {
     return { clean: true, scanner: this.name };
   }
 }
@@ -53,19 +53,22 @@ export class ClamAvScanner implements VirusScanner {
       const socket = net.createConnection({ host: this.options.host, port: this.options.port });
       const chunks: Buffer[] = [];
       let settled = false;
+      const timers: { connect?: ReturnType<typeof setTimeout>; reply?: ReturnType<typeof setTimeout> } = {};
       const complete = (res: VirusScanResult | Error) => {
         if (settled) return;
         settled = true;
+        if (timers.connect) clearTimeout(timers.connect);
+        if (timers.reply) clearTimeout(timers.reply);
         socket.destroy();
         if (res instanceof Error) reject(res);
         else resolve(res);
       };
-      const connectTimer = setTimeout(() => complete(new Error('clamav connect timeout')), connectTimeoutMs);
-      const replyTimer = setTimeout(() => complete(new Error('clamav reply timeout')), replyTimeoutMs);
+      timers.connect = setTimeout(() => complete(new Error('clamav connect timeout')), connectTimeoutMs);
+      timers.reply = setTimeout(() => complete(new Error('clamav reply timeout')), replyTimeoutMs);
       socket.once('error', (err) => complete(err));
       socket.once('close', () => {
-        clearTimeout(connectTimer);
-        clearTimeout(replyTimer);
+        if (timers.connect) clearTimeout(timers.connect);
+        if (timers.reply) clearTimeout(timers.reply);
         if (settled) return;
         const response = Buffer.concat(chunks).toString('utf8').replace(/\0$/, '').trim();
         const match = response.match(/^stream:\s*(.*)$/);
@@ -87,7 +90,7 @@ export class ClamAvScanner implements VirusScanner {
       });
       socket.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
       socket.once('ready', () => {
-        clearTimeout(connectTimer);
+        if (timers.connect) clearTimeout(timers.connect);
         socket.write(Buffer.from('zINSTREAM\0'));
         for (let i = 0; i < bytes.length; i += chunkSize) {
           const slice = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));

@@ -47,7 +47,10 @@ class _FakeBackend {
               'created_at': '2026-11-01T09:00:00.000Z',
               'refreshed_at': '2026-11-07T09:00:00.000Z',
               'revoked_at': null,
-              'expires_at': '2026-12-01T09:00:00.000Z',
+              'expires_at': DateTime.now()
+                  .toUtc()
+                  .add(const Duration(days: 30))
+                  .toIso8601String(),
             },
             {
               'id': 's2',
@@ -66,7 +69,10 @@ class _FakeBackend {
         _writeJson(req, {
           'tier': 'heritage',
           'status': 'active',
-          'currentPeriodEnd': '2026-12-20T09:00:00.000Z',
+          'currentPeriodEnd': DateTime.now()
+              .toUtc()
+              .add(const Duration(days: 45))
+              .toIso8601String(),
           'provider': 'stripe',
         });
         return;

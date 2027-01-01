@@ -1,5 +1,7 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { Db } from '../../db.js';
 import type { AuditService } from '../../services/audit.js';
 import type { FxService } from '../../services/fx.js';
 import type { RecoveryService } from '../../services/recovery.js';
@@ -14,6 +16,7 @@ import { requireAuth } from '../auth.js';
 export async function registerMiscRoutes(
   app: FastifyInstance,
   deps: {
+    db?: Db;
     identity: IdentityService;
     audit: AuditService;
     fx: FxService;
@@ -25,7 +28,7 @@ export async function registerMiscRoutes(
     account: AccountService;
   },
 ): Promise<void> {
-  const auth = requireAuth(deps.identity.tokens);
+  const auth = requireAuth(deps.identity.tokens, deps.db);
 
   // ---- /me (data-subject rights) ----
   app.get('/me', { preHandler: auth }, async (req, reply) => {
@@ -115,6 +118,8 @@ export async function registerMiscRoutes(
     if (!anchor) return { anchored: false };
     return {
       anchored: true,
+      id: anchor.id,
+      createdAt: anchor.createdAt.toISOString(),
       tipHash: anchor.tipHash.toString('base64'),
       entryCount: anchor.entryCount,
       verified: anchor.verified,
@@ -127,20 +132,34 @@ export async function registerMiscRoutes(
   app.get('/fx/rates', async (req) => {
     const query = z
       .object({
-        currencies: z.string().optional(),
+        currencies: z.string().regex(/^[A-Za-z]{3}(,[A-Za-z]{3})*$/).optional(),
         asOf: z.string().date().optional(),
       })
       .parse(req.query);
     const currencies = query.currencies ? query.currencies.split(',').map((c) => c.trim()) : undefined;
     const asOf = query.asOf ? new Date(query.asOf) : undefined;
     const rates = await deps.fx.getRates({ currencies, asOf });
-    return { rates };
+    const signature = deps.fx.signRates(rates);
+    return { rates, signature };
   });
 
   // ---- Recovery ----
-  app.post('/recovery/enroll', { preHandler: auth }, async (req) => {
-    return deps.recovery.enroll(req.auth!.accountId);
-  });
+  const enrollRecoveryLimit = { rateLimit: { max: 5, timeWindow: '1 hour' } };
+  app.post(
+    '/recovery/enroll',
+    { preHandler: auth, config: enrollRecoveryLimit },
+    async (req, reply) => {
+      const body = z
+        .object({ password: z.string().min(1).max(1024).optional() })
+        .optional()
+        .parse(req.body);
+      if (body?.password) {
+        const ok = await deps.identity.verifyAccountPassword(req.auth!.accountId, body.password);
+        if (!ok) return reply.code(401).send({ error: 'reauth_failed' });
+      }
+      return deps.recovery.enroll(req.auth!.accountId);
+    },
+  );
 
   // Redemption hands back the vault's recovery secret. The caller must
   // prove they still hold the password *and* a valid share: a stolen
@@ -175,6 +194,11 @@ export async function registerMiscRoutes(
   // ---- Aggregation ----
   app.get('/bank/providers', async () => {
     return { providers: deps.aggregation.listRegistered() };
+  });
+
+  app.get('/bank/connections', { preHandler: auth }, async (req) => {
+    const connections = await deps.aggregation.listConnections(req.auth!.accountId);
+    return { connections };
   });
 
   app.post('/bank/connections', { preHandler: auth }, async (req, reply) => {
@@ -221,6 +245,18 @@ export async function registerMiscRoutes(
     return { imports: rows };
   });
 
+  app.post('/bank/pending-imports/:id/imported', { preHandler: auth }, async (req, reply) => {
+    const params = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z.object({ eventId: z.string().min(1).max(64) }).parse(req.body);
+    const updated = await deps.aggregation.markImported(
+      req.auth!.accountId,
+      params.id,
+      body.eventId,
+    );
+    if (!updated) return reply.code(404).send({ error: 'not_found' });
+    return reply.code(204).send();
+  });
+
   // ---- Payments ----
   app.get('/billing/subscription', { preHandler: auth }, async (req) => {
     return deps.payments.getSubscription(req.auth!.accountId);
@@ -253,11 +289,17 @@ export async function registerMiscRoutes(
 
   // ---- Push ----
   // ---- Ops push send ----
-  app.post('/ops/push/send', async (req, reply) => {
+  const opsLimit = { rateLimit: { max: 30, timeWindow: '1 minute' } };
+  app.post('/ops/push/send', { config: opsLimit }, async (req, reply) => {
     const expected = (req.server as unknown as { opsSecret?: string }).opsSecret;
-    const presented = req.headers['x-ops-token'];
+    const rawPresented = req.headers['x-ops-token'];
+    const presented = Array.isArray(rawPresented) ? rawPresented[0] ?? '' : String(rawPresented ?? '');
     if (!expected) return reply.code(503).send({ error: 'ops_disabled' });
-    if (presented !== expected) return reply.code(401).send({ error: 'unauthorized' });
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const presentedBuf = Buffer.from(presented, 'utf8');
+    if (expectedBuf.length !== presentedBuf.length || !timingSafeEqual(expectedBuf, presentedBuf)) {
+      return reply.code(401).send({ error: 'unauthorized' });
+    }
     const body = z
       .object({
         accountId: z.string().uuid(),
@@ -286,7 +328,7 @@ export async function registerMiscRoutes(
     const params = z
       .object({ deviceId: z.string().uuid(), platform: z.enum(['fcm', 'apns']) })
       .parse(req.params);
-    await deps.push.removeToken(params.deviceId, params.platform);
+    await deps.push.removeToken(req.auth!.accountId, params.deviceId, params.platform);
     return reply.code(204).send();
   });
 }

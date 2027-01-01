@@ -1,6 +1,6 @@
 # LonyoGang Heritage — backend
 
-Node 20 + TypeScript + Fastify service that implements the plan in
+Node 22 + TypeScript + Fastify service that implements the plan in
 `../docs/ONLINE_SERVICE_PLAN.md`. Every backend-gated spec item has a real
 handler here; nothing is a stub.
 
@@ -40,13 +40,15 @@ handler here; nothing is a stub.
 
 ## Running it locally
 
+Requires a local PostgreSQL 15+ installation (no Docker needed).
+
 ```bash
 cd backend
-cp .env.example .env         # fill in JWT keys + KMS master key
-docker compose up -d         # Postgres + MinIO + MailHog
-pnpm install
-pnpm migrate
-pnpm dev
+cp .env.example .env         # fill in DATABASE_URL, JWT keys + KMS master key
+createdb lonyogang           # once, using native PostgreSQL
+npm install
+npm run migrate
+npm run dev
 ```
 
 Generate JWT keys:
@@ -67,12 +69,14 @@ openssl rand -base64 32    # paste into KMS_MASTER_KEY_B64
 ## Testing
 
 ```bash
-pnpm test
+npm test
 ```
 
-The vitest suite boots a disposable Postgres container through
-`testcontainers`, runs real migrations, and exercises the Fastify app via
-`app.inject(...)`. Expect the first run to pull `postgres:16-alpine`.
+The Vitest suite runs directly against native PostgreSQL without Docker:
+`tests/support/global_setup.ts` launches a single ephemeral PostgreSQL cluster
+via `initdb` + `pg_ctl` (or uses `TEST_DATABASE_URL` if provided), creates an
+isolated database per test file, applies all migrations, exercises the Fastify
+app via `app.inject(...)`, and cleans up automatically on exit.
 
 ## Security notes
 
@@ -94,9 +98,9 @@ The vitest suite boots a disposable Postgres container through
 - `GET /openapi.json` serves an OpenAPI 3.1 schema built from the hand-written
   spec in `src/http/openapi.ts`; the vitest suite diffs it against the
   live route list so drift is caught in CI.
-- `GET /healthz` is a deep check: probes Postgres, the KMS adapter and the
-  S3 bucket, reports per-dependency latency, and surfaces the DPO contact
-  so operators can keep the compliance notice up to date.
+- `GET /healthz` performs a lightweight database liveness check; `GET /healthz/ready`
+  (ops-token-gated in production) probes Postgres, the KMS adapter, and the
+  object storage bucket, reporting per-dependency latency and the DPO contact.
 
 ## Compliance
 

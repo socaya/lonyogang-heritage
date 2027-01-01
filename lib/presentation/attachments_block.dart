@@ -50,17 +50,16 @@ class _AttachmentsBlockState extends State<AttachmentsBlock> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(widget.title),
+        SectionTitle(widget.title, hint: widget.helpText),
         if (list.isEmpty)
           const SoftCard(
-            padding: EdgeInsets.all(14),
-            color: LG.sageSoft,
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(children: [
-              Icon(Icons.description_outlined, color: LG.sage),
+              Icon(Icons.description_outlined, color: LG.muted, size: 18),
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                    'No files yet. Scan a receipt, pick from the gallery, or attach a statement PDF.',
+                    'No files attached',
                     style: TextStyle(color: LG.muted, fontSize: 13)),
               ),
             ]),
@@ -72,14 +71,7 @@ class _AttachmentsBlockState extends State<AttachmentsBlock> {
               padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
               onTap: _busy ? null : () => _preview(list[i]),
               child: Row(children: [
-                Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                        color: LG.goldSoft,
-                        borderRadius: BorderRadius.circular(10)),
-                    child: const Icon(Icons.attachment_rounded,
-                        color: LG.gold, size: 18)),
+                const Icon(Icons.attachment_rounded, color: LG.muted, size: 19),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(

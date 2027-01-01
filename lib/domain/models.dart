@@ -49,6 +49,7 @@ class WealthAsset {
   final AssetKind kind;
   final String category;
   final int valueUgx;
+  final String currency;
   final int ownershipBps; // 10,000 means 100 percent.
   final int costUgx;
   final String institution;
@@ -69,6 +70,7 @@ class WealthAsset {
   final List<AttachmentRef> attachments;
 
   const WealthAsset({required this.id, required this.name, required this.kind, this.category = '', required this.valueUgx,
+    this.currency = 'UGX',
     this.ownershipBps = 10000, this.costUgx = 0, this.institution = '', this.accountNumber = '',
     this.location = '',
     this.status = RecordStatus.userEntered, required this.valuedAt, this.notes = '', this.archived = false,
@@ -85,6 +87,7 @@ class WealthAsset {
           ? 0
           : (attributableUgx * interestRateBps) ~/ 10000;
   Json toJson() => {'id':id,'name':name,'kind':kind.name,'category':category,'valueUgx':valueUgx,
+    if(currency!='UGX')'currency':currency,
     'ownershipBps':ownershipBps,'costUgx':costUgx,'institution':institution,
     'accountNumber':accountNumber,'location':location,
     'status':status.name,'valuedAt':valuedAt.toIso8601String(),'notes':notes,'archived':archived,
@@ -95,6 +98,7 @@ class WealthAsset {
     id:asString(j['id']),name:asString(j['name']),
     kind:AssetKind.values.firstWhere((x)=>x.name==j['kind'],orElse:()=>AssetKind.other),
     category:asString(j['category']),valueUgx:asInt(j['valueUgx']),
+    currency:asString(j['currency'],'UGX').toUpperCase(),
     ownershipBps:asInt(j['ownershipBps'],10000).clamp(0,10000).toInt(),costUgx:asInt(j['costUgx']),
     institution:asString(j['institution']),accountNumber:asString(j['accountNumber']),
     location:asString(j['location']),
@@ -105,8 +109,9 @@ class WealthAsset {
     interestRateBps:asInt(j['interestRateBps']),
     attachments:(j['attachments'] as List<dynamic>? ?? const [])
       .map((e)=>AttachmentRef.fromJson(Map<String,dynamic>.from(e as Map))).toList());
-  WealthAsset copyWith({bool? archived,int? valueUgx,DateTime? valuedAt,RecordStatus? status,String? accountNumber,String? institution,String? category,InterestFrequency? interestFrequency,int? interestRateBps,List<AttachmentRef>? attachments}) => WealthAsset(id:id,name:name,kind:kind,
+  WealthAsset copyWith({bool? archived,int? valueUgx,String? currency,DateTime? valuedAt,RecordStatus? status,String? accountNumber,String? institution,String? category,InterestFrequency? interestFrequency,int? interestRateBps,List<AttachmentRef>? attachments}) => WealthAsset(id:id,name:name,kind:kind,
     category:category??this.category,valueUgx:valueUgx??this.valueUgx,
+    currency:currency??this.currency,
     ownershipBps:ownershipBps,costUgx:costUgx,institution:institution??this.institution,
     accountNumber:accountNumber??this.accountNumber,
     location:location,status:status??this.status,
@@ -124,6 +129,8 @@ class Liability {
   final String accountNumber; // Loan reference.
   final int outstandingUgx;
   final int principalUgx;
+  final int ownershipBps; // 10,000 means 100% owner responsibility.
+  final String currency;
   final String? propertyId;
   final DateTime asOf;
   final DateTime? dueAt;
@@ -137,12 +144,15 @@ class Liability {
     this.accountNumber = '',
     required this.outstandingUgx,
     this.principalUgx = 0,
+    this.ownershipBps = 10000,
+    this.currency = 'UGX',
     this.propertyId,
     required this.asOf,
     this.dueAt,
     this.notes = '',
     this.archived = false,
   });
+  int get attributableUgx => (outstandingUgx * ownershipBps) ~/ 10000;
   Json toJson() => {
         'id': id,
         'name': name,
@@ -151,6 +161,8 @@ class Liability {
         'accountNumber': accountNumber,
         'outstandingUgx': outstandingUgx,
         'principalUgx': principalUgx,
+        if (ownershipBps != 10000) 'ownershipBps': ownershipBps,
+        if (currency != 'UGX') 'currency': currency,
         'propertyId': propertyId,
         'asOf': asOf.toIso8601String(),
         'dueAt': dueAt?.toIso8601String(),
@@ -165,23 +177,35 @@ class Liability {
         accountNumber: asString(j['accountNumber']),
         outstandingUgx: asInt(j['outstandingUgx']),
         principalUgx: asInt(j['principalUgx']),
+        ownershipBps: asInt(j['ownershipBps'], 10000).clamp(0, 10000).toInt(),
+        currency: asString(j['currency'], 'UGX').toUpperCase(),
         propertyId: j['propertyId'] as String?,
         asOf: readDate(j['asOf']),
         dueAt: j['dueAt'] == null ? null : readDate(j['dueAt']),
         notes: asString(j['notes']),
         archived: j['archived'] == true,
       );
-  Liability copyWith({bool? archived}) => Liability(
+  Liability copyWith({
+    bool? archived,
+    int? outstandingUgx,
+    int? principalUgx,
+    int? ownershipBps,
+    String? currency,
+    DateTime? dueAt,
+  }) =>
+      Liability(
         id: id,
         name: name,
         category: category,
         lender: lender,
         accountNumber: accountNumber,
-        outstandingUgx: outstandingUgx,
-        principalUgx: principalUgx,
+        outstandingUgx: outstandingUgx ?? this.outstandingUgx,
+        principalUgx: principalUgx ?? this.principalUgx,
+        ownershipBps: ownershipBps ?? this.ownershipBps,
+        currency: currency ?? this.currency,
         propertyId: propertyId,
         asOf: asOf,
-        dueAt: dueAt,
+        dueAt: dueAt ?? this.dueAt,
         notes: notes,
         archived: archived ?? this.archived,
       );
@@ -377,29 +401,56 @@ class PortfolioState {
   String encode()=>jsonEncode(toJson());
 }
 
-/// A manually-recorded foreign-exchange rate expressed as integer UGX
-/// micro-units per unit of foreign currency. Keeping the quote in integers
-/// avoids the floating-point rounding that already bit the 0.3 preview.
+/// A manually-recorded or synced foreign-exchange rate. Keeps the integer
+/// `ugxPerUnit` for backward compatibility while optionally storing higher
+/// precision `ugxPerUnitMicros` (1 UGX = 1,000,000 micros) for low-unit
+/// regional currencies like TZS, RWF, and KES.
 class FxRate {
   final String currency;
   final int ugxPerUnit;
+  final int? ugxPerUnitMicros;
   final DateTime asOf;
   final String source;
-  const FxRate({required this.currency,required this.ugxPerUnit,
-    required this.asOf,this.source=''});
-  Json toJson()=>{'currency':currency,'ugxPerUnit':ugxPerUnit,
-    'asOf':asOf.toIso8601String(),'source':source};
-  factory FxRate.fromJson(Json j)=>FxRate(
-    currency:asString(j['currency']).toUpperCase(),
-    ugxPerUnit:asInt(j['ugxPerUnit']),
-    asOf:readDate(j['asOf']),
-    source:asString(j['source']));
+  const FxRate({
+    required this.currency,
+    required this.ugxPerUnit,
+    this.ugxPerUnitMicros,
+    required this.asOf,
+    this.source = '',
+  });
+  double get effectiveRate =>
+      ugxPerUnitMicros != null ? ugxPerUnitMicros! / 1000000.0 : ugxPerUnit.toDouble();
+  Json toJson() => {
+        'currency': currency,
+        'ugxPerUnit': ugxPerUnit,
+        if (ugxPerUnitMicros != null) 'ugxPerUnitMicros': ugxPerUnitMicros,
+        'asOf': asOf.toIso8601String(),
+        'source': source,
+      };
+  factory FxRate.fromJson(Json j) => FxRate(
+        currency: asString(j['currency']).toUpperCase(),
+        ugxPerUnit: asInt(j['ugxPerUnit']),
+        ugxPerUnitMicros: j['ugxPerUnitMicros'] == null ? null : asInt(j['ugxPerUnitMicros']),
+        asOf: readDate(j['asOf']),
+        source: asString(j['source']),
+      );
 }
 
 enum ContributionFrequency { weekly, monthly, quarterly, annually }
 int frequencyDays(ContributionFrequency f)=>switch(f){
   ContributionFrequency.weekly=>7,ContributionFrequency.monthly=>30,
   ContributionFrequency.quarterly=>91,ContributionFrequency.annually=>365};
+
+DateTime _addCalendarMonths(DateTime base, int months) {
+  final totalMonths = (base.year * 12 + (base.month - 1)) + months;
+  final targetYear = totalMonths ~/ 12;
+  final targetMonth = (totalMonths % 12) + 1;
+  final lastDayOfMonth = DateTime(targetYear, targetMonth + 1, 0).day;
+  final day = base.day > lastDayOfMonth ? lastDayOfMonth : base.day;
+  return base.isUtc
+      ? DateTime.utc(targetYear, targetMonth, day, base.hour, base.minute, base.second)
+      : DateTime(targetYear, targetMonth, day, base.hour, base.minute, base.second);
+}
 
 /// A recurring contribution schedule. The next-fire date is a display and
 /// scheduling anchor; actual posting still produces a regular LedgerEvent.
@@ -426,10 +477,25 @@ class ScheduledContribution {
     nextFire:readDate(j['nextFire']),
     lastFired:j['lastFired']==null?null:readDate(j['lastFired']),
     active:j['active']!=false);
-  ScheduledContribution advance({DateTime? firedAt})=>ScheduledContribution(
-    id:id,name:name,amountUgx:amountUgx,assetId:assetId,frequency:frequency,
-    nextFire:(firedAt??nextFire).add(Duration(days:frequencyDays(frequency))),
-    lastFired:firedAt??nextFire,active:active);
+  ScheduledContribution advance({DateTime? firedAt}) {
+    final anchor = firedAt ?? nextFire;
+    final DateTime next = switch (frequency) {
+      ContributionFrequency.weekly => anchor.add(const Duration(days: 7)),
+      ContributionFrequency.monthly => _addCalendarMonths(anchor, 1),
+      ContributionFrequency.quarterly => _addCalendarMonths(anchor, 3),
+      ContributionFrequency.annually => _addCalendarMonths(anchor, 12),
+    };
+    return ScheduledContribution(
+      id: id,
+      name: name,
+      amountUgx: amountUgx,
+      assetId: assetId,
+      frequency: frequency,
+      nextFire: next,
+      lastFired: anchor,
+      active: active,
+    );
+  }
   ScheduledContribution withActive(bool value)=>ScheduledContribution(
     id:id,name:name,amountUgx:amountUgx,assetId:assetId,frequency:frequency,
     nextFire:nextFire,lastFired:lastFired,active:value);

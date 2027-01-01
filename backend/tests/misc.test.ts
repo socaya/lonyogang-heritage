@@ -10,7 +10,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 async function authedAccount(email: string) {

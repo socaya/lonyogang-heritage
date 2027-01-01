@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   S3Client,
   HeadBucketCommand,
@@ -10,9 +10,16 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AppConfig } from '../config.js';
 import type { Db } from '../db.js';
-import { queryOne } from '../db.js';
+import { queryMany, queryOne } from '../db.js';
 import type { AuditService } from './audit.js';
 import type { VirusScanner } from './virus_scanner.js';
+
+export class AttachmentRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AttachmentRejectedError';
+  }
+}
 
 /**
  * Mediates attachment uploads and downloads through S3-compatible object
@@ -95,14 +102,41 @@ export class AttachmentService {
    *  uploaded on legacy clients without a passphrase are still useful to
    *  guard against. */
   async commit(accountId: string, attachmentId: string): Promise<void> {
-    const row = await queryOne<{ bucket_key: string }>(
+    const row = await queryOne<{ bucket_key: string; size_bytes: string; sha256: Buffer }>(
       this.db,
-      `select bucket_key from attachment_blobs
+      `select bucket_key, size_bytes, sha256 from attachment_blobs
          where id = $1 and account_id = $2 and uploaded_at is null`,
       [attachmentId, accountId],
     );
     if (!row) throw new Error('attachment not found or already committed');
     const bytes = await this.fetchBytes(row.bucket_key);
+
+    // Verify uploaded byte count and SHA-256 against the metadata declared at presign.
+    const declaredSize = Number(row.size_bytes);
+    const actualSha = createHash('sha256').update(bytes).digest();
+    const sizeMatches = bytes.length === declaredSize;
+    const shaMatches =
+      row.sha256.length === actualSha.length && timingSafeEqual(actualSha, row.sha256);
+    if (!sizeMatches || !shaMatches) {
+      await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: row.bucket_key })).catch(() => undefined);
+      await this.db.query(
+        `delete from attachment_blobs where id = $1 and account_id = $2`,
+        [attachmentId, accountId],
+      );
+      await this.audit.record({
+        accountId,
+        actor: { kind: 'service', id: 'attachment-verifier' },
+        action: 'attachment.rejected',
+        resource: `attachment:${attachmentId}`,
+        context: { reason: !sizeMatches ? 'size_mismatch' : 'sha256_mismatch' },
+      });
+      throw new AttachmentRejectedError(
+        !sizeMatches
+          ? `attachment size mismatch: declared ${declaredSize}, uploaded ${bytes.length}`
+          : 'attachment SHA-256 digest mismatch',
+      );
+    }
+
     const scan = await this.scanner.scan(bytes);
     if (!scan.clean) {
       await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: row.bucket_key }));
@@ -117,7 +151,9 @@ export class AttachmentService {
         resource: `attachment:${attachmentId}`,
         context: { scanner: scan.scanner, signature: scan.signature ?? 'unknown' },
       });
-      throw new Error(`attachment rejected by scanner: ${scan.signature ?? 'threat detected'}`);
+      throw new AttachmentRejectedError(
+        `attachment rejected by scanner: ${scan.signature ?? 'threat detected'}`,
+      );
     }
     const result = await this.db.query(
       `update attachment_blobs set uploaded_at = now()
@@ -132,6 +168,21 @@ export class AttachmentService {
       resource: `attachment:${attachmentId}`,
       context: { scanner: scan.scanner },
     });
+  }
+
+  /** Garbage-collects abandoned presigned uploads older than [maxAgeMinutes]. */
+  async purgeExpiredUncommitted(maxAgeMinutes = 30): Promise<number> {
+    const stale = await queryMany<{ id: string; bucket_key: string }>(
+      this.db,
+      `select id, bucket_key from attachment_blobs
+        where uploaded_at is null and created_at < now() - ($1 || ' minutes')::interval`,
+      [String(maxAgeMinutes)],
+    );
+    for (const row of stale) {
+      await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: row.bucket_key })).catch(() => undefined);
+      await this.db.query('delete from attachment_blobs where id = $1 and uploaded_at is null', [row.id]);
+    }
+    return stale.length;
   }
 
   private async fetchBytes(bucketKey: string): Promise<Buffer> {
@@ -183,25 +234,24 @@ export class AttachmentService {
   }
 
   private async currentQuota(accountId: string): Promise<number> {
+    // Include recent in-flight presigns (last 15 min) alongside committed rows
+    // so concurrent presign requests cannot bypass the account quota cap.
     const row = await queryOne<{ total: string }>(
       this.db,
       `select coalesce(sum(size_bytes), 0)::bigint::text as total
          from attachment_blobs
-         where account_id = $1 and uploaded_at is not null`,
+         where account_id = $1
+           and (uploaded_at is not null or created_at > now() - interval '15 minutes')`,
       [accountId],
     );
     return Number(row?.total ?? 0);
   }
 
   /**
-   * Quota per tier:
+   * Quota per tier (matches subscriptions CHECK constraint):
    *   free     →  100 MB
    *   heritage →    2 GB
-   *   legacy   →   10 GB
-   *
-   * Reads the live subscription row so a tier downgrade shrinks quota on
-   * the next upload attempt. A missing row is treated as free — a brand new
-   * signup gets the free quota until a payment webhook writes a tier.
+   *   family   →   10 GB
    */
   private async quotaBytesForAccount(accountId: string): Promise<number> {
     const row = await queryOne<{ tier: string; status: string }>(
@@ -209,8 +259,11 @@ export class AttachmentService {
       `select tier, status from subscriptions where account_id = $1`,
       [accountId],
     );
-    if (!row || row.status !== 'active') return 100 * 1024 * 1024;
+    if (!row || (row.status !== 'active' && row.status !== 'trialing')) {
+      return 100 * 1024 * 1024;
+    }
     switch (row.tier) {
+      case 'family':
       case 'legacy':
         return 10 * 1024 * 1024 * 1024;
       case 'heritage':

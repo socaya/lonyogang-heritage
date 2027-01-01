@@ -27,16 +27,28 @@ export function buildOpenApi(config: AppConfig): Record<string, unknown> {
       { name: 'health', description: 'Service liveness and readiness.' },
       { name: 'identity', description: 'Accounts, sessions, TOTP, passkeys.' },
       { name: 'sync', description: 'Zero-knowledge event sync and attachments.' },
+      { name: 'resources', description: 'Per-entity encrypted REST resource layer.' },
       { name: 'audit', description: 'Merkle-chained audit log and transparency.' },
       { name: 'recovery', description: 'Shamir vault-key recovery.' },
-      { name: 'fx', description: 'Offline-friendly FX reference rates.' },
+      { name: 'fx', description: 'Signed offline-friendly FX reference rates.' },
       { name: 'bank', description: 'Open-banking connector framework.' },
       { name: 'billing', description: 'Subscription state and processor webhooks.' },
       { name: 'push', description: 'OS push notification tokens.' },
+      { name: 'ops', description: 'Operator-only maintenance endpoints.' },
     ],
     components: {
       securitySchemes: {
         bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      },
+      responses: {
+        BadRequest: {
+          description: 'Invalid request payload or parameters.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/Error' },
+            },
+          },
+        },
       },
       schemas: {
         Error: {
@@ -151,6 +163,47 @@ export function buildOpenApi(config: AppConfig): Record<string, unknown> {
               },
             },
             '503': { description: 'A critical dependency is unavailable.' },
+          },
+        },
+      },
+      '/healthz/ready': {
+        get: {
+          tags: ['health'],
+          summary: 'Deep dependency readiness check (DB, KMS, S3)',
+          responses: {
+            '200': { description: 'Ready.' },
+            '401': { description: 'Missing or invalid x-ops-token.' },
+            '503': { description: 'Critical dependency unavailable.' },
+          },
+        },
+      },
+      '/identity/totp/confirm': {
+        post: {
+          tags: ['identity'],
+          security: [{ bearer: [] }],
+          summary: 'Confirm pending TOTP enrolment with a live 6-digit code',
+          responses: {
+            '204': { description: 'TOTP activated.' },
+            '401': { description: 'Code did not match.' },
+          },
+        },
+      },
+      '/identity/passkeys': {
+        get: {
+          tags: ['identity'],
+          security: [{ bearer: [] }],
+          summary: 'List passkeys registered on the authenticated account',
+          responses: { '200': { description: 'Registered passkeys.' } },
+        },
+      },
+      '/bank/pending-imports/{id}/imported': {
+        post: {
+          tags: ['bank'],
+          security: [{ bearer: [] }],
+          summary: 'Mark a pending bank transaction as imported into a ledger event',
+          responses: {
+            '204': { description: 'Marked imported.' },
+            '404': { description: 'Import row not found.' },
           },
         },
       },

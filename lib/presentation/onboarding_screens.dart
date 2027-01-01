@@ -431,30 +431,21 @@ class _OptionTile extends StatelessWidget {
   Widget build(BuildContext context) => SoftCard(
         onTap: () => onChanged(!value),
         child: Row(children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-                color: LG.sageSoft, borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, color: LG.sage),
-          ),
+          Icon(icon, color: LG.navy, size: 20),
           const SizedBox(width: 12),
           Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 14)),
-                const SizedBox(height: 4),
-                Text(subtitle,
-                    style:
-                        const TextStyle(color: LG.muted, fontSize: 12, height: 1.4)),
+              child: Row(children: [
+                Flexible(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 14)),
+                ),
+                const SizedBox(width: 4),
+                InfoHint(title: title, message: subtitle, size: 15),
               ])),
           const SizedBox(width: 8),
           Switch.adaptive(
               value: value,
-              activeTrackColor: LG.sageSoft,
               onChanged: onChanged),
         ]),
       );
@@ -538,8 +529,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       // so the user lands back on Home signed in — the password the user
       // picked on step 2 is still in memory on the draft.
       if (draft.password != null) {
-        final deviceId = (await scope.credentials.load())?.deviceId ??
-            _SignInScreenState._syntheticDeviceId();
+        final deviceId = await scope.credentials.getOrCreateDeviceId();
         final creds = await remote.signIn(
           email: draft.email,
           password: draft.password!,
@@ -629,53 +619,68 @@ class _OtpBoxes extends StatelessWidget {
   final FocusNode focusNode;
   const _OtpBoxes({required this.controller, required this.focusNode});
   @override
-  Widget build(BuildContext context) => Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: List.generate(6, (i) {
-          final char = i < controller.text.length ? controller.text[i] : '';
-          return GestureDetector(
-            onTap: () => focusNode.requestFocus(),
-            child: Container(
-              width: 44,
-              height: 54,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: LG.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: LG.line),
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) => Stack(
+          alignment: Alignment.center,
+          children: [
+            // Single persistent hidden input so typing the 6th digit never
+            // unmounts the field — backspace and edits always work.
+            Opacity(
+              opacity: 0,
+              child: SizedBox(
+                height: 54,
+                child: TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    border: InputBorder.none,
+                  ),
+                ),
               ),
-              child: i == controller.text.length
-                  ? SizedBox(
-                      width: 1,
-                      child: TextField(
-                        controller: controller,
-                        focusNode: focusNode,
-                        autofocus: true,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(6),
-                        ],
-                        showCursor: true,
-                        style: const TextStyle(
-                            color: Colors.transparent, fontSize: 1),
-                        decoration: const InputDecoration(
-                          counterText: '',
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                        ),
-                        onChanged: (_) => (context as Element).markNeedsBuild(),
-                      ),
-                    )
-                  : Text(char,
-                      style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: LG.navy)),
             ),
-          );
-        }),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: List.generate(6, (i) {
+                final text = controller.text;
+                final char = i < text.length ? text[i] : '';
+                final active =
+                    i == text.length || (i == 5 && text.length == 6);
+                return GestureDetector(
+                  onTap: () => focusNode.requestFocus(),
+                  child: Container(
+                    width: 44,
+                    height: 54,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: LG.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: active ? LG.gold : LG.line,
+                        width: active ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Text(
+                      char,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: LG.navy,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
       );
 }
 
@@ -729,8 +734,7 @@ class _SignInScreenState extends State<SignInScreen> {
     }
 
     try {
-      final deviceId = (await scope.credentials.load())?.deviceId ??
-          _syntheticDeviceId();
+      final deviceId = await scope.credentials.getOrCreateDeviceId();
       final creds = await remote.signIn(
         email: email.text.trim(),
         password: password.text,
@@ -743,11 +747,7 @@ class _SignInScreenState extends State<SignInScreen> {
       Navigator.of(context).popUntil((r) => r.isFirst);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Signed in. Syncing portfolio.')));
-      // Fire the sign-in hook so the shell can hydrate from /resources
-      // (cheap if local state is already populated; the hydrator uses
-      // the SyncReducer which is idempotent on known ids). Falls back
-      // to the plain sync() call when no hook is wired.
-      unawaited(scope.onSignInSuccess?.call() ?? remote.sync());
+      unawaited(scope.onSignInSuccess?.call() ?? remote.sync(force: true));
     } on HttpException catch (err) {
       final msg = err.message;
       if (!_needsTotp && msg.contains('totp_required')) {
@@ -772,20 +772,10 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
-  static String _syntheticDeviceId() {
-    // When we've never spoken to the server before there is no persisted
-    // device id yet. Mint a stable UUID shape; the server will accept any
-    // v4-looking value and scope sessions to it.
-    final bytes = List<int>.generate(16, (i) => (i * 37 + 11) & 0xff);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    String hex(int from, int to) =>
-        bytes.sublist(from, to).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
-  }
-
   @override
-  Widget build(BuildContext context) => AppPage(
+  Widget build(BuildContext context) {
+    final hasBackend = OnlineScope.maybeOf(context)?.sync != null;
+    return AppPage(
         appBar: const AppHeader(),
         children: [
           const Center(child: BrandMark(height: 32)),
@@ -793,9 +783,11 @@ class _SignInScreenState extends State<SignInScreen> {
           Text('Welcome back',
               style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 10),
-          const Text(
-            'Sign in to your LonyoGang owner profile. This preview never sends credentials off the device.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          Text(
+            hasBackend
+                ? 'Sign in to your LonyoGang owner profile to sync your encrypted portfolio.'
+                : 'Sign in to your LonyoGang owner profile. In local-only mode no credentials leave this device.',
+            style: const TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
           ),
           const SizedBox(height: 24),
           Form(
@@ -871,17 +863,20 @@ class _SignInScreenState extends State<SignInScreen> {
                     },
               icon: const Icon(Icons.vpn_key_outlined),
               label: const Text('Use passkey (not available)')),
-          const SizedBox(height: 18),
-          const SecurityNotice(
-            title: 'Server authentication is still gated',
-            message:
-                'Until backend services are connected, any plausible email and 8+ character password will let you proceed the design flow. Lock the device copy through the passphrase in More → Encryption to protect real data.',
-            icon: Icons.info_outline,
-          ),
+          if (!hasBackend) ...[
+            const SizedBox(height: 18),
+            const SecurityNotice(
+              title: 'Server authentication is still gated',
+              message:
+                  'Until backend services are connected, any plausible email and 8+ character password will let you proceed the design flow. Lock the device copy through the passphrase in More → Encryption to protect real data.',
+              icon: Icons.info_outline,
+            ),
+          ],
           const SizedBox(height: 18),
           const _PrototypeDisclaimer(),
         ],
       );
+  }
 }
 
 /// Account recovery initiation. Prototype only: never confirms whether an
@@ -1238,32 +1233,24 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
                 }
               }),
               child: Row(children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                      color: LG.sageSoft,
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Icon(category.$2, color: LG.sage),
-                ),
+                Icon(category.$2, color: LG.navy, size: 20),
                 const SizedBox(width: 12),
                 Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(category.$1,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w800, fontSize: 14)),
-                      const SizedBox(height: 4),
-                      Text(category.$3,
-                          style: const TextStyle(
-                              color: LG.muted, fontSize: 12, height: 1.4)),
+                    child: Row(children: [
+                      Flexible(
+                        child: Text(category.$1,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 14)),
+                      ),
+                      const SizedBox(width: 4),
+                      InfoHint(title: category.$1, message: category.$3, size: 15),
                     ])),
                 Icon(
                   picks.contains(category.$1)
                       ? Icons.check_circle
                       : Icons.radio_button_unchecked,
-                  color: picks.contains(category.$1) ? LG.sage : LG.muted,
+                  color: picks.contains(category.$1) ? LG.navy : LG.muted,
+                  size: 20,
                 )
               ]),
             ),
@@ -1361,6 +1348,29 @@ class _TermsCheckbox extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
   const _TermsCheckbox({required this.value, required this.onChanged});
+
+  void _showTermsDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('LonyoGang Terms & Data Notice'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'LonyoGang Heritage is a personal wealth register. Balances, valuations, and documents are recorded by you and encrypted locally with your vault passphrase.\n\n'
+            'When online sync is enabled, portfolio records and attachments are end-to-end encrypted on your device before transmission. We process account email, phone, and session metadata under Uganda Data Protection and Privacy Act (DPPA) principles; you can export or erase your server account at any time from Settings → Online account & privacy.',
+            style: TextStyle(fontSize: 13, height: 1.5),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: () => onChanged(!value),
@@ -1374,23 +1384,29 @@ class _TermsCheckbox extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text.rich(
-                TextSpan(
-                  text: 'I agree to the ',
-                  style:
-                      const TextStyle(color: LG.muted, fontSize: 13, height: 1.45),
-                  children: [
-                    TextSpan(
-                      text: 'LonyoGang Preview Terms',
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('I agree to the ',
+                      style: TextStyle(
+                          color: LG.muted, fontSize: 13, height: 1.45)),
+                  GestureDetector(
+                    onTap: () => _showTermsDialog(context),
+                    child: Text(
+                      'LonyoGang Preview Terms',
                       style: TextStyle(
                           color: LG.navy,
+                          fontSize: 13,
+                          height: 1.45,
                           fontWeight: FontWeight.w700,
                           decoration: TextDecoration.underline,
                           decorationColor: LG.navy.withValues(alpha: 0.3)),
                     ),
-                    const TextSpan(text: ' and the data-handling notice.'),
-                  ],
-                ),
+                  ),
+                  const Text(' and the data-handling notice.',
+                      style: TextStyle(
+                          color: LG.muted, fontSize: 13, height: 1.45)),
+                ],
               ),
             ),
           ]),
@@ -1401,11 +1417,16 @@ class _TermsCheckbox extends StatelessWidget {
 class _PrototypeDisclaimer extends StatelessWidget {
   const _PrototypeDisclaimer();
   @override
-  Widget build(BuildContext context) => const Center(
-        child: Text(
-          'Design preview · No real account is created or verified.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: LG.muted, fontSize: 11),
-        ),
-      );
+  Widget build(BuildContext context) {
+    if (OnlineScope.maybeOf(context)?.sync != null) {
+      return const SizedBox.shrink();
+    }
+    return const Center(
+      child: Text(
+        'Design preview · No real account is created or verified.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: LG.muted, fontSize: 11),
+      ),
+    );
+  }
 }

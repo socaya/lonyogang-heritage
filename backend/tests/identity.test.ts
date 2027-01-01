@@ -8,7 +8,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 async function createVerifiedAccount(email: string) {
@@ -76,12 +76,32 @@ describe('identity service', () => {
     });
     expect(revoke.statusCode).toBe(204);
 
-    const list = await harness.app.inject({
+    const revokedList = await harness.app.inject({
       method: 'GET',
       url: '/identity/sessions',
       headers: { authorization: `Bearer ${refresh.json<{ accessToken: string }>().accessToken}` },
     });
-    // The current token should still work, but the listed session is revoked.
+    // Live session revocation rejects the revoked session's access token immediately.
+    expect(revokedList.statusCode).toBe(401);
+
+    // Sign in again and confirm the previously revoked session is recorded as revoked.
+    const secondSignIn = await harness.app.inject({
+      method: 'POST',
+      url: '/identity/sessions',
+      payload: {
+        email,
+        password: 'correct-horse-battery-staple',
+        deviceId: '00000000-0000-0000-0000-000000000099',
+      },
+    });
+    expect(secondSignIn.statusCode).toBe(200);
+    const list = await harness.app.inject({
+      method: 'GET',
+      url: '/identity/sessions',
+      headers: {
+        authorization: `Bearer ${secondSignIn.json<{ accessToken: string }>().accessToken}`,
+      },
+    });
     expect(list.statusCode).toBe(200);
     expect(
       list.json<{ sessions: { id: string; revoked_at: string | null }[] }>().sessions.some(
@@ -128,6 +148,14 @@ describe('identity service', () => {
     const { secret } = enrol.json<{ secret: string; otpauthUrl: string }>();
     const { authenticator } = await import('otplib');
     const totpCode = authenticator.generate(secret);
+    const confirm = await harness.app.inject({
+      method: 'POST',
+      url: '/identity/totp/confirm',
+      headers: { authorization: `Bearer ${access}` },
+      payload: { code: totpCode },
+    });
+    expect(confirm.statusCode).toBe(204);
+
     const totpSignIn = await harness.app.inject({
       method: 'POST',
       url: '/identity/sessions',

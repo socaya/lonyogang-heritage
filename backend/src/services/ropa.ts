@@ -64,7 +64,7 @@ export const ROPA_ACTIVITIES: RopaRow[] = [
     recipients: 'None',
     retention: 'Account lifetime; purged on erasure',
     crossBorder: 'Primary region GCP europe-west1 (PDPO approved)',
-    sourceTables: ['events', 'vault_envelopes'],
+    sourceTables: ['events', 'resources', 'vault_envelopes'],
   },
   {
     activity: 'Encrypted attachment storage',
@@ -114,7 +114,7 @@ export const ROPA_ACTIVITIES: RopaRow[] = [
     recipients: 'Flutterwave (UG), Stripe (US) depending on user region',
     retention: '7 years (tax)',
     crossBorder: 'Flutterwave UG, Stripe US (DPF)',
-    sourceTables: ['subscriptions', 'payment_events'],
+    sourceTables: ['subscriptions', 'payment_events', 'webhook_idempotency'],
   },
   {
     activity: 'Push notification delivery',

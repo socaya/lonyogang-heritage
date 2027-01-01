@@ -24,7 +24,14 @@ export interface AccountRow {
 }
 
 const MAX_FAILED_BEFORE_LOCK = 5;
+const MAX_OTP_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
+const ARGON2_OPTS = {
+  type: argon2.argon2id,
+  memoryCost: 64 * 1024,
+  timeCost: 3,
+  parallelism: 1,
+} as const;
 
 export interface SessionResult {
   accessToken: string;
@@ -76,12 +83,7 @@ export class IdentityService {
       throw new ClientError('email_taken', 'An account already uses this email');
     }
 
-    const hash = await argon2.hash(this.pepper(input.password), {
-      type: argon2.argon2id,
-      memoryCost: 64 * 1024,
-      timeCost: 3,
-      parallelism: 1,
-    });
+    const hash = await argon2.hash(this.pepper(input.password), ARGON2_OPTS);
 
     const { accountId, emailCode, phoneCode } = await withTx(this.db, async (client) => {
       const insert = await client.query<{ id: string }>(
@@ -93,16 +95,16 @@ export class IdentityService {
       const accountId = insert.rows[0]!.id;
       const emailCode = this.generateOtp();
       await client.query(
-        `insert into account_verifications (account_id, channel, code_hash, expires_at)
-         values ($1, 'email', $2, now() + interval '15 minutes')`,
+        `insert into account_verifications (account_id, channel, purpose, code_hash, expires_at)
+         values ($1, 'email', 'signup', $2, now() + interval '15 minutes')`,
         [accountId, this.hashCode(emailCode)],
       );
       let phoneCode: string | null = null;
       if (input.phone) {
         phoneCode = this.generateOtp();
         await client.query(
-          `insert into account_verifications (account_id, channel, code_hash, expires_at)
-           values ($1, 'phone', $2, now() + interval '15 minutes')`,
+          `insert into account_verifications (account_id, channel, purpose, code_hash, expires_at)
+           values ($1, 'phone', 'signup', $2, now() + interval '15 minutes')`,
           [accountId, this.hashCode(phoneCode)],
         );
       }
@@ -126,12 +128,13 @@ export class IdentityService {
       });
     }
 
+    const emailHash = createHash('sha256').update(normalisedEmail).digest('hex').slice(0, 16);
     await this.audit.record({
       accountId,
       actor: { kind: 'user', id: accountId },
       action: 'account.signup',
       resource: `account:${accountId}`,
-      context: { email: normalisedEmail, hasPhone: Boolean(input.phone) },
+      context: { emailHash, hasPhone: Boolean(input.phone) },
     });
 
     return {
@@ -168,7 +171,7 @@ export class IdentityService {
     const latest = await queryOne<{ created_at: Date }>(
       this.db,
       `select created_at from account_verifications
-         where account_id = $1 and channel = $2 and consumed_at is null
+         where account_id = $1 and channel = $2 and purpose = 'signup' and consumed_at is null
          order by created_at desc limit 1`,
       [input.accountId, input.channel],
     );
@@ -180,8 +183,8 @@ export class IdentityService {
     }
     const code = this.generateOtp();
     await this.db.query(
-      `insert into account_verifications (account_id, channel, code_hash, expires_at)
-       values ($1, $2, $3, now() + interval '15 minutes')`,
+      `insert into account_verifications (account_id, channel, purpose, code_hash, expires_at)
+       values ($1, $2, 'signup', $3, now() + interval '15 minutes')`,
       [input.accountId, input.channel, this.hashCode(code)],
     );
     await this.dispatcher.send({
@@ -207,11 +210,11 @@ export class IdentityService {
     channel: 'email' | 'phone';
     code: string;
   }): Promise<{ status: AccountRow['status'] }> {
-    const pending = await queryOne<{ id: string; code_hash: Buffer; expires_at: Date }>(
+    const pending = await queryOne<{ id: string; code_hash: Buffer; expires_at: Date; attempts: number }>(
       this.db,
-      `select id, code_hash, expires_at
+      `select id, code_hash, expires_at, attempts
          from account_verifications
-         where account_id = $1 and channel = $2 and consumed_at is null
+         where account_id = $1 and channel = $2 and purpose = 'signup' and consumed_at is null
          order by created_at desc
          limit 1`,
       [input.accountId, input.channel],
@@ -220,11 +223,18 @@ export class IdentityService {
     if (pending.expires_at.getTime() < Date.now()) {
       throw new ClientError('verification_expired', 'Verification code has expired');
     }
+    if (pending.attempts >= MAX_OTP_ATTEMPTS) {
+      throw new ClientError('verification_locked', 'Too many failed verification attempts; request a new code');
+    }
     const supplied = this.hashCode(input.code);
     if (
       supplied.length !== pending.code_hash.length ||
       !timingSafeEqual(supplied, pending.code_hash)
     ) {
+      await this.db.query(
+        'update account_verifications set attempts = attempts + 1 where id = $1',
+        [pending.id],
+      );
       throw new ClientError('verification_failed', 'Code did not match');
     }
     return await withTx(this.db, async (client) => {
@@ -232,25 +242,39 @@ export class IdentityService {
         'update account_verifications set consumed_at = now() where id = $1',
         [pending.id],
       );
-      const remaining = await client.query<{ channel: string }>(
-        `select channel from account_verifications
-          where account_id = $1 and consumed_at is null and expires_at > now()`,
+      // Verify every required channel for this account (email, plus phone if
+      // registered) has at least one consumed signup verification — prevents
+      // bypassing phone verification by waiting for the phone code to expire.
+      const acct = await client.query<{ phone: string | null }>(
+        'select phone from accounts where id = $1 for update',
         [input.accountId],
       );
+      const requiredChannels = acct.rows[0]?.phone ? ['email', 'phone'] : ['email'];
+      const verified = await client.query<{ channel: string }>(
+        `select distinct channel from account_verifications
+          where account_id = $1 and purpose = 'signup' and consumed_at is not null`,
+        [input.accountId],
+      );
+      const verifiedSet = new Set(verified.rows.map((r) => r.channel));
+      const allVerified = requiredChannels.every((c) => verifiedSet.has(c));
+
       let status: AccountRow['status'] = 'pending';
-      if (remaining.rowCount === 0) {
+      if (allVerified) {
         const updated = await client.query<{ status: AccountRow['status'] }>(
           `update accounts set status = 'active', verified_at = now()
             where id = $1 returning status`,
           [input.accountId],
         );
         status = updated.rows[0]!.status;
-        await this.audit.record({
-          accountId: input.accountId,
-          actor: { kind: 'user', id: input.accountId },
-          action: 'account.activated',
-          resource: `account:${input.accountId}`,
-        });
+        await this.audit.record(
+          {
+            accountId: input.accountId,
+            actor: { kind: 'user', id: input.accountId },
+            action: 'account.activated',
+            resource: `account:${input.accountId}`,
+          },
+          client,
+        );
       }
       return { status };
     });
@@ -274,15 +298,11 @@ export class IdentityService {
       [normalised],
     );
     if (!account || !account.password_hash) {
-      await argon2.hash('decoy-password', { type: argon2.argon2id, memoryCost: 1024, timeCost: 1 });
+      await argon2.hash('decoy-password', ARGON2_OPTS);
       throw new ClientError('bad_credentials', 'Email or password is incorrect');
     }
     if (account.status !== 'active') {
-      // Burn CPU to match the active-path timing so a timing attack can't
-      // distinguish closed/pending/active. We also return the generic
-      // bad_credentials error so an attacker can't harvest existence just
-      // by observing status-specific errors.
-      await argon2.hash('decoy-password', { type: argon2.argon2id, memoryCost: 1024, timeCost: 1 });
+      await argon2.hash('decoy-password', ARGON2_OPTS);
       throw new ClientError('bad_credentials', 'Email or password is incorrect');
     }
     if (account.locked_until && account.locked_until.getTime() > Date.now()) {
@@ -375,13 +395,22 @@ export class IdentityService {
       device_id: string;
       expires_at: Date;
       revoked_at: Date | null;
+      account_status: string;
     }>(
       this.db,
-      `select id, account_id, device_id, expires_at, revoked_at
-         from sessions where refresh_hash = $1`,
+      `select s.id, s.account_id, s.device_id, s.expires_at, s.revoked_at,
+              a.status as account_status
+         from sessions s
+         join accounts a on a.id = s.account_id
+        where s.refresh_hash = $1`,
       [hash],
     );
-    if (!row || row.revoked_at || row.expires_at.getTime() < Date.now()) {
+    if (
+      !row ||
+      row.revoked_at ||
+      row.expires_at.getTime() < Date.now() ||
+      row.account_status !== 'active'
+    ) {
       // Burn the same CPU the happy path spends (issueRefresh +
       // signAccess) so an attacker can't distinguish "token not in db"
       // from "token in db but expired" through response-time
@@ -448,45 +477,63 @@ export class IdentityService {
     return revoked;
   }
 
-  // ---------- TOTP enrolment ----------
+  // ---------- TOTP enrolment (two-step with step-up overwrite protection) ----------
 
-  async enrollTotp(accountId: string): Promise<{ secret: string; otpauthUrl: string }> {
-    const secret = authenticator.generateSecret();
-    const account = await queryOne<AccountRow>(
+  async enrollTotp(
+    accountId: string,
+    password?: string,
+  ): Promise<{ secret: string; otpauthUrl: string; confirmed: boolean }> {
+    const account = await queryOne<{
+      email: string;
+      totp_secret: string | null;
+    }>(
       this.db,
-      'select email from accounts where id = $1',
+      'select email, totp_secret from accounts where id = $1',
       [accountId],
     );
     if (!account) throw new ClientError('not_found', 'Account not found');
+    // If TOTP is already active, demand current password so a stolen access
+    // token cannot silently overwrite an enrolled authenticator.
+    if (account.totp_secret) {
+      if (!password || !(await this.verifyAccountPassword(accountId, password))) {
+        throw new ClientError('reauth_failed', 'Current password is required to replace TOTP');
+      }
+    }
+    const secret = authenticator.generateSecret();
     const sealed = (
       await this.kms.seal(Buffer.from(secret, 'utf8'), Buffer.from(accountId, 'utf8'))
     ).toString('base64');
-    await this.db.query('update accounts set totp_secret = $1 where id = $2', [sealed, accountId]);
+    // Stage under pending_totp_secret so a user cannot lock themselves out
+    // before proving they have imported the secret into an authenticator app.
+    await this.db.query(
+      'update accounts set pending_totp_secret = $1 where id = $2',
+      [sealed, accountId],
+    );
     const otpauth = authenticator.keyuri(account.email, 'LonyoGang Heritage', secret);
     await this.audit.record({
       accountId,
       actor: { kind: 'user', id: accountId },
-      action: 'totp.enrolled',
+      action: 'totp.enrollment_started',
       resource: `account:${accountId}`,
     });
-    return { secret, otpauthUrl: otpauth };
+    return { secret, otpauthUrl: otpauth, confirmed: false };
   }
 
-  /// Removes the TOTP second factor. Requires a valid current code so a
-  /// stolen access token alone cannot strip the factor off — the user
-  /// must still hold the authenticator app. Returns silently when no
-  /// TOTP is enrolled.
-  async disableTotp(accountId: string, code: string): Promise<void> {
-    const account = await queryOne<AccountRow>(
+  /** Completes TOTP enrolment by verifying a live 6-digit code against the
+   *  staged `pending_totp_secret` and promoting it to `totp_secret`. */
+  async confirmTotp(accountId: string, code: string): Promise<void> {
+    const account = await queryOne<{ pending_totp_secret: string | null }>(
       this.db,
-      'select id, totp_secret from accounts where id = $1',
+      'select pending_totp_secret from accounts where id = $1',
       [accountId],
     );
     if (!account) throw new ClientError('not_found', 'Account not found');
-    if (!account.totp_secret) return;
+    if (!account.pending_totp_secret) {
+      throw new ClientError('totp_not_pending', 'No pending TOTP enrolment to confirm');
+    }
     const secret = (
       await this.kms.unseal(
-        Buffer.from(account.totp_secret, 'base64'),
+        Buffer.from(account.pending_totp_secret, 'base64'),
         Buffer.from(accountId, 'utf8'),
       )
     ).toString('utf8');
@@ -494,7 +541,43 @@ export class IdentityService {
       throw new ClientError('totp_invalid', 'TOTP code did not match');
     }
     await this.db.query(
-      'update accounts set totp_secret = null where id = $1',
+      'update accounts set totp_secret = pending_totp_secret, pending_totp_secret = null where id = $1',
+      [accountId],
+    );
+    await this.audit.record({
+      accountId,
+      actor: { kind: 'user', id: accountId },
+      action: 'totp.enrolled',
+      resource: `account:${accountId}`,
+    });
+  }
+
+  /// Removes active or pending TOTP. Requires a valid current code so a
+  /// stolen access token alone cannot strip the factor off.
+  async disableTotp(accountId: string, code: string): Promise<void> {
+    const account = await queryOne<{
+      id: string;
+      totp_secret: string | null;
+      pending_totp_secret: string | null;
+    }>(
+      this.db,
+      'select id, totp_secret, pending_totp_secret from accounts where id = $1',
+      [accountId],
+    );
+    if (!account) throw new ClientError('not_found', 'Account not found');
+    const sealed = account.totp_secret ?? account.pending_totp_secret;
+    if (!sealed) return;
+    const secret = (
+      await this.kms.unseal(
+        Buffer.from(sealed, 'base64'),
+        Buffer.from(accountId, 'utf8'),
+      )
+    ).toString('utf8');
+    if (!authenticator.check(code, secret)) {
+      throw new ClientError('totp_invalid', 'TOTP code did not match');
+    }
+    await this.db.query(
+      'update accounts set totp_secret = null, pending_totp_secret = null where id = $1',
       [accountId],
     );
     await this.audit.record({
@@ -507,9 +590,6 @@ export class IdentityService {
 
   // ---------- Password reset (anti-enumeration) ----------
 
-  /** Initiates recovery. Always succeeds from the client's perspective to
-   *  avoid confirming which emails exist. Dispatches the token to the
-   *  configured email provider; the HTTP response never includes it. */
   async beginPasswordReset(email: string): Promise<void> {
     const normalised = email.trim().toLowerCase();
     const account = await queryOne<AccountRow>(
@@ -520,8 +600,8 @@ export class IdentityService {
     if (!account) return;
     const token = randomBytes(24).toString('base64url');
     await this.db.query(
-      `insert into account_verifications (account_id, channel, code_hash, expires_at)
-       values ($1, 'email', $2, now() + interval '30 minutes')`,
+      `insert into account_verifications (account_id, channel, purpose, code_hash, expires_at)
+       values ($1, 'email', 'password_reset', $2, now() + interval '30 minutes')`,
       [account.id, this.hashCode(token)],
     );
     await this.dispatcher.send({
@@ -547,49 +627,58 @@ export class IdentityService {
     if (input.newPassword.length < 10) {
       throw new ClientError('weak_password', 'Password must be at least 10 characters');
     }
-    const account = await queryOne<AccountRow>(
+    const account = await queryOne<{ id: string }>(
       this.db,
-      'select id from accounts where email = $1',
+      `select id from accounts where email = $1 and status = 'active'`,
       [input.email.trim().toLowerCase()],
     );
-    if (!account) throw new ClientError('not_found', 'Account not found');
-    const pending = await queryOne<{ id: string; code_hash: Buffer; expires_at: Date }>(
+    if (!account) {
+      throw new ClientError('token_invalid', 'Reset token is not valid');
+    }
+    const pending = await queryOne<{ id: string; code_hash: Buffer; expires_at: Date; attempts: number }>(
       this.db,
-      `select id, code_hash, expires_at from account_verifications
-         where account_id = $1 and channel = 'email' and consumed_at is null
+      `select id, code_hash, expires_at, attempts from account_verifications
+         where account_id = $1 and channel = 'email' and purpose = 'password_reset' and consumed_at is null
          order by created_at desc limit 1`,
       [account.id],
     );
-    if (!pending || pending.expires_at.getTime() < Date.now()) {
+    if (!pending || pending.expires_at.getTime() < Date.now() || pending.attempts >= MAX_OTP_ATTEMPTS) {
       throw new ClientError('token_invalid', 'Reset token has expired');
     }
     const supplied = this.hashCode(input.token);
-    if (!timingSafeEqual(supplied, pending.code_hash)) {
+    if (supplied.length !== pending.code_hash.length || !timingSafeEqual(supplied, pending.code_hash)) {
+      await this.db.query(
+        'update account_verifications set attempts = attempts + 1 where id = $1',
+        [pending.id],
+      );
       throw new ClientError('token_invalid', 'Reset token is not valid');
     }
-    const hash = await argon2.hash(this.pepper(input.newPassword), {
-      type: argon2.argon2id,
-      memoryCost: 64 * 1024,
-      timeCost: 3,
-      parallelism: 1,
-    });
+    const hash = await argon2.hash(this.pepper(input.newPassword), ARGON2_OPTS);
     await withTx(this.db, async (client) => {
       await client.query(
         'update account_verifications set consumed_at = now() where id = $1',
         [pending.id],
       );
-      await client.query('update accounts set password_hash = $1 where id = $2', [hash, account.id]);
+      await client.query(
+        `update accounts
+            set password_hash = $1, failed_login_count = 0, locked_until = null
+          where id = $2`,
+        [hash, account.id],
+      );
       await client.query(
         `update sessions set revoked_at = now()
            where account_id = $1 and revoked_at is null`,
         [account.id],
       );
-    });
-    await this.audit.record({
-      accountId: account.id,
-      actor: { kind: 'user', id: account.id },
-      action: 'password.reset_completed',
-      resource: `account:${account.id}`,
+      await this.audit.record(
+        {
+          accountId: account.id,
+          actor: { kind: 'user', id: account.id },
+          action: 'password.reset_completed',
+          resource: `account:${account.id}`,
+        },
+        client,
+      );
     });
   }
 
@@ -622,7 +711,7 @@ export class IdentityService {
       [accountId],
     );
     if (!row || !row.password_hash) {
-      await argon2.hash('decoy-password', { type: argon2.argon2id, memoryCost: 1024, timeCost: 1 });
+      await argon2.hash('decoy-password', ARGON2_OPTS);
       return false;
     }
     return argon2.verify(row.password_hash, this.pepper(password));

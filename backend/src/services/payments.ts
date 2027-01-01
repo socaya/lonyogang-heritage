@@ -95,13 +95,16 @@ export class PaymentsService {
                updated_at = now()`,
         [event.accountId, event.tier, event.provider, event.externalRef, event.status, event.currentPeriodEnd],
       );
-      await this.audit.record({
-        accountId: event.accountId,
-        actor: { kind: 'service', id: event.provider },
-        action: 'subscription.updated',
-        resource: `subscription:${event.accountId}`,
-        context: { tier: event.tier, status: event.status },
-      });
+      await this.audit.record(
+        {
+          accountId: event.accountId,
+          actor: { kind: 'service', id: event.provider },
+          action: 'subscription.updated',
+          resource: `subscription:${event.accountId}`,
+          context: { tier: event.tier, status: event.status },
+        },
+        client,
+      );
       return true;
     });
   }
@@ -125,9 +128,19 @@ export class PaymentsService {
     const meta = (data['meta'] ?? {}) as Record<string, unknown>;
     const accountId = typeof meta['account_id'] === 'string' ? (meta['account_id'] as string) : undefined;
     if (!accountId) return null;
-    const externalRef = String(data['tx_ref'] ?? data['id'] ?? '');
+    const rawRef = b['id'] ?? data['tx_ref'] ?? data['id'];
+    const externalRef = rawRef ? String(rawRef).trim() : '';
+    if (!externalRef) return null;
+    const paymentStatus = typeof data['status'] === 'string' ? data['status'].toLowerCase() : undefined;
+    let status: SubscriptionStatus;
+    if (event === 'subscription.cancelled') {
+      status = 'canceled';
+    } else if (paymentStatus && paymentStatus !== 'successful' && paymentStatus !== 'active') {
+      status = 'past_due';
+    } else {
+      status = 'active';
+    }
     const tier = normaliseTier(String(meta['tier'] ?? 'heritage'));
-    const status = event === 'subscription.cancelled' ? 'canceled' : 'active';
     const currentPeriodEndRaw = data['next_payment_date'] ?? data['current_period_end'];
     const currentPeriodEnd = currentPeriodEndRaw
       ? new Date(String(currentPeriodEndRaw))
@@ -143,15 +156,22 @@ export class PaymentsService {
     };
   }
 
-  /** Verifies a Stripe webhook signature header. The header format is
-   *  `t=…,v1=…`; we recompute the HMAC-SHA256 of `${t}.${rawBody}` using the
-   *  configured whsec and compare in constant time. */
-  verifyStripeSignature(rawBody: string, headerValue: string | undefined): boolean {
+  /** Verifies a Stripe webhook signature header (`t=…,v1=…`) with a 5-minute
+   *  replay tolerance window. */
+  verifyStripeSignature(
+    rawBody: string,
+    headerValue: string | undefined,
+    toleranceSeconds = 300,
+  ): boolean {
     if (!this.config.STRIPE_WEBHOOK_SECRET || !headerValue) return false;
     const parts = headerValue.split(',').map((p) => p.trim().split('='));
     const timestamp = parts.find(([k]) => k === 't')?.[1];
     const signatures = parts.filter(([k]) => k === 'v1').map(([, v]) => v);
     if (!timestamp || signatures.length === 0) return false;
+    const tsSeconds = Number(timestamp);
+    if (!Number.isFinite(tsSeconds)) return false;
+    const ageSeconds = Math.abs(Math.floor(Date.now() / 1000) - tsSeconds);
+    if (ageSeconds > toleranceSeconds) return false;
     const expected = createHmac('sha256', this.config.STRIPE_WEBHOOK_SECRET)
       .update(`${timestamp}.${rawBody}`)
       .digest('hex');
@@ -169,16 +189,37 @@ export class PaymentsService {
     const metadata = (dataObject['metadata'] ?? {}) as Record<string, unknown>;
     const accountId = typeof metadata['account_id'] === 'string' ? (metadata['account_id'] as string) : undefined;
     if (!accountId) return null;
-    const externalRef = String(dataObject['id'] ?? '');
+    // Key idempotency on Stripe's unique event id (`evt_...`) rather than the
+    // subscription id (`sub_...`) so renewals, past_due alerts, and
+    // cancellations for the same subscription are never dropped as duplicates.
+    const rawRef = b['id'] ?? dataObject['id'];
+    const externalRef = rawRef ? String(rawRef).trim() : '';
+    if (!externalRef) return null;
     const tier = normaliseTier(String(metadata['tier'] ?? 'heritage'));
-    const status: SubscriptionStatus =
-      type === 'customer.subscription.deleted'
-        ? 'canceled'
-        : type === 'customer.subscription.trialing'
-          ? 'trialing'
-          : type === 'invoice.payment_failed'
-            ? 'past_due'
-            : 'active';
+    const objStatus = typeof dataObject['status'] === 'string' ? dataObject['status'].toLowerCase() : undefined;
+    let status: SubscriptionStatus;
+    if (type === 'customer.subscription.deleted' || objStatus === 'canceled') {
+      status = 'canceled';
+    } else if (type === 'customer.subscription.trialing' || objStatus === 'trialing') {
+      status = 'trialing';
+    } else if (
+      type === 'invoice.payment_failed' ||
+      objStatus === 'past_due' ||
+      objStatus === 'unpaid' ||
+      objStatus === 'incomplete'
+    ) {
+      status = 'past_due';
+    } else if (
+      type === 'customer.subscription.created' ||
+      type === 'customer.subscription.updated' ||
+      type === 'invoice.payment_succeeded' ||
+      type === 'checkout.session.completed' ||
+      objStatus === 'active'
+    ) {
+      status = 'active';
+    } else {
+      return null;
+    }
     const periodEndRaw = dataObject['current_period_end'];
     const currentPeriodEnd =
       typeof periodEndRaw === 'number' ? new Date(periodEndRaw * 1000) : null;

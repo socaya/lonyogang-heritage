@@ -3,10 +3,12 @@ import '../core/design.dart';
 import '../data/portfolio_store.dart';
 import '../domain/models.dart';
 import 'components.dart';
+import 'expenses_screen.dart';
 import 'widgets.dart';
 import 'screens.dart';
 import 'security_screens.dart';
 import 'onboarding_screens.dart';
+import 'online_scope.dart';
 import 'forms.dart';
 
 class AppRoot extends StatefulWidget {
@@ -54,6 +56,7 @@ void openCreateSheet(BuildContext context,PortfolioStore store) {
           (Icons.inventory_2_outlined,'Other asset',()=>AssetForm(store:store,kind:AssetKind.other)),
           (Icons.account_balance_outlined,'Liability / loan',()=>LiabilityForm(store:store)),
           (Icons.receipt_long_outlined,'Transaction',()=>EventForm(store:store)),
+          (Icons.shopping_bag_outlined,'Daily expense',()=>ExpenseForm(store:store)),
         ].map((item)=>ListTile(leading:Icon(item.$1,color:LG.sage),title:Text(item.$2),
           trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:(){
             Navigator.pop(sheetContext);
@@ -66,28 +69,27 @@ class WelcomeScreen extends StatelessWidget {
   final PortfolioStore store;
   const WelcomeScreen({super.key, required this.store});
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final hasOnline = OnlineScope.maybeOf(context)?.sync != null;
+    return Scaffold(
         backgroundColor: LG.canvas,
         body: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: LG.hPad, vertical: 30),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const BrandMark(height: 48),
-              const SizedBox(height: 56),
+              const BrandMark(height: 44),
+              const SizedBox(height: 52),
               Text('Your wealth.\nOne view.',
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontSize: 42, height: 1.13)),
-              const SizedBox(height: 18),
-              const Text(
-                  'A home for your investments, property, savings and lasting worth.',
-                  style: TextStyle(color: LG.muted, fontSize: 16, height: 1.55)),
-              const SizedBox(height: 28),
-              const SecurityNotice(
-                title: 'Local preview mode',
-                message:
-                    'Everything stays on this device. Enable a passphrase from More → Encryption once you have real data worth protecting.',
+                      fontSize: 36, height: 1.12, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 24),
+              SecurityNotice(
+                title: hasOnline ? 'End-to-end encrypted' : 'Local-first privacy',
+                message: hasOnline
+                    ? 'Your portfolio is encrypted on this device with AES-GCM 256 before any optional cloud sync leaves your phone.'
+                    : 'Everything stays on this device. Enable a passphrase from More → Encryption once you have real data worth protecting.',
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 28),
               PrimaryCTA(
                 label: 'Create local portfolio',
                 onPressed: () async {
@@ -107,20 +109,16 @@ class WelcomeScreen extends StatelessWidget {
                 child: TextButton(
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => const CreateAccountStep1Screen())),
-                  child: const Text('View account design preview',
-                      style: TextStyle(color: LG.muted)),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Center(
-                child: Text(
-                  'No real account or cloud sign-in is created in this preview.',
-                  style: TextStyle(fontSize: 12, color: LG.muted),
-                  textAlign: TextAlign.center,
+                  child: Text(
+                      hasOnline
+                          ? 'Sign in or create online account'
+                          : 'View account design preview',
+                      style: const TextStyle(color: LG.muted)),
                 ),
               ),
             ]),
           ),
         ),
       );
+  }
 }

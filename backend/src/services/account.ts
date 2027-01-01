@@ -168,6 +168,54 @@ export class AccountService {
          from subscriptions where account_id = $1`,
       [accountId],
     );
+    const resources = asBase64(
+      await queryMany(
+        this.db,
+        `select kind, id, ciphertext, integrity, prev_hash, device_id, version,
+                created_at, updated_at, deleted_at
+           from resources where account_id = $1 order by updated_at asc`,
+        [accountId],
+      ),
+      ['ciphertext', 'prev_hash'],
+    );
+    const vaultEnvelope = await queryOne<Record<string, unknown>>(
+      this.db,
+      `select version, rotated_at,
+              (server_recovery_share is not null) as has_recovery_share
+         from vault_envelopes where account_id = $1`,
+      [accountId],
+    );
+    const bankTransactions = await queryMany(
+      this.db,
+      `select bt.id, bt.connection_id, bt.external_ref, bt.occurred_at,
+              bt.amount_ugx, bt.description, bt.imported_event
+         from bank_transactions bt
+         join bank_connections bc on bc.id = bt.connection_id
+        where bc.account_id = $1 order by bt.occurred_at asc`,
+      [accountId],
+    );
+    const pushTokens = await queryMany(
+      this.db,
+      `select id, device_id, platform, created_at, last_seen_at
+         from push_tokens where account_id = $1 order by created_at asc`,
+      [accountId],
+    );
+    const transparencyAnchors = asBase64(
+      await queryMany(
+        this.db,
+        `select id, anchor_scope, tip_hash, entry_count, verified, broken_at,
+                anchor_source, created_at
+           from transparency_anchors where account_id = $1 order by created_at asc`,
+        [accountId],
+      ),
+      ['tip_hash'],
+    );
+    const paymentEvents = await queryMany(
+      this.db,
+      `select id, provider, external_ref, kind, received_at
+         from payment_events where account_id = $1 order by received_at asc`,
+      [accountId],
+    );
     const auditTrail = asBase64(
       await queryMany(
         this.db,
@@ -183,17 +231,24 @@ export class AccountService {
       sessions,
       passkeys,
       events,
+      resources,
+      vaultEnvelope,
       attachments,
       bankConnections,
+      bankTransactions,
+      pushTokens,
       subscription,
+      paymentEvents,
+      transparencyAnchors,
       audit: auditTrail,
     };
   }
 
-  /** Right to erasure (s. 27). Tombstones the account, revokes every
-   *  session, deletes every attachment and event. Payment events are kept
-   *  under legal obligation (s. 7(1)(c)) but with the account id nulled
-   *  so they can't be re-associated. */
+  /** Right to erasure (s. 27). Tombstones and anonymizes the account, revokes
+   *  every session, deletes every attachment, event, resource, vault envelope,
+   *  Shamir recovery share, verification, passkey, push token, bank link, and
+   *  subscription. Payment events are retained solely under tax/legal
+   *  obligation (s. 7(1)(c)) with account_id nulled and customer PII scrubbed. */
   async eraseAccount(accountId: string): Promise<void> {
     const attachments = await queryMany<{ id: string }>(
       this.db,
@@ -204,12 +259,10 @@ export class AccountService {
       try {
         await this.attachments.delete(accountId, id);
       } catch {
-        // Best-effort: we still proceed with the tombstone.
+        // Proceed with DB cleanup even if S3 object is already gone.
       }
     }
     await withTx(this.db, async (client) => {
-      // Lock the account row so a concurrent password reset, session
-      // refresh or sync write can't race the erasure to completion.
       const locked = await client.query<{ id: string }>(
         'select id from accounts where id = $1 for update',
         [accountId],
@@ -220,28 +273,48 @@ export class AccountService {
            where account_id = $1`,
         [accountId],
       );
+      await client.query('delete from resources where account_id = $1', [accountId]);
+      await client.query('delete from vault_envelopes where account_id = $1', [accountId]);
       await client.query('delete from events where account_id = $1', [accountId]);
+      await client.query('delete from attachment_blobs where account_id = $1', [accountId]);
       await client.query('delete from passkeys where account_id = $1', [accountId]);
+      await client.query('delete from webauthn_challenges where account_id = $1', [accountId]);
+      await client.query('delete from account_verifications where account_id = $1', [accountId]);
       await client.query('delete from push_tokens where account_id = $1', [accountId]);
       await client.query('delete from bank_connections where account_id = $1', [accountId]);
+      await client.query('delete from subscriptions where account_id = $1', [accountId]);
       await client.query(
-        `update payment_events set account_id = null where account_id = $1`,
+        `update payment_events
+            set account_id = null,
+                payload = jsonb_build_object('redacted', true, 'kind', kind)
+          where account_id = $1`,
         [accountId],
       );
       await client.query(
-        `update accounts set status = 'closed', closed_at = now(), password_hash = null,
-                              totp_secret = null, phone = null, display_name = null,
-                              marketing_consent_at = null,
-                              failed_login_count = 0, locked_until = null
-             where id = $1`,
+        `update accounts
+            set email = 'erased-' || id::text || '@deleted.invalid',
+                status = 'closed',
+                closed_at = now(),
+                password_hash = null,
+                totp_secret = null,
+                pending_totp_secret = null,
+                phone = null,
+                display_name = null,
+                marketing_consent_at = null,
+                failed_login_count = 0,
+                locked_until = null
+          where id = $1`,
         [accountId],
       );
-    });
-    await this.audit.record({
-      accountId,
-      actor: { kind: 'user', id: accountId },
-      action: 'account.erased',
-      resource: `account:${accountId}`,
+      await this.audit.record(
+        {
+          accountId,
+          actor: { kind: 'user', id: accountId },
+          action: 'account.erased',
+          resource: `account:${accountId}`,
+        },
+        client,
+      );
     });
   }
 }

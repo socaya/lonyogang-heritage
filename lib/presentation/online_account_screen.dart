@@ -7,16 +7,18 @@ import '../core/design.dart';
 import '../data/credentials_store.dart';
 import '../data/remote_sync.dart';
 import 'components.dart';
+import 'onboarding_screens.dart';
+import 'online_scope.dart';
 import 'widgets.dart';
 
-/// Real online account onboarding — sign-up, OTP verification and sign-in
-/// against the backend documented in docs/ONLINE_SERVICE_PLAN.md. Reachable
-/// only when the client has been built with a `LONYOGANG_BACKEND_URL` and
-/// a [RemoteSyncService] wired into [main.dart].
+/// Real online account onboarding and sign-in screen. Supports both
+/// **Sign in** (for returning users on a new device) and **Create account**
+/// (sign-up + OTP verification + auto-sign-in), plus **Recover password**.
 class OnlineAccountScreen extends StatefulWidget {
   final RemoteSyncService sync;
   final CredentialsStore credentials;
-  const OnlineAccountScreen({super.key, required this.sync, required this.credentials});
+  const OnlineAccountScreen(
+      {super.key, required this.sync, required this.credentials});
   @override
   State<OnlineAccountScreen> createState() => _OnlineAccountScreenState();
 }
@@ -25,12 +27,16 @@ enum _Stage { form, verify, done }
 
 class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
   _Stage _stage = _Stage.form;
+  bool _isSignInMode = true;
+  bool _needsTotp = false;
+  bool _phoneDispatched = false;
   final _formKey = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _totp = TextEditingController();
   final _phone = TextEditingController();
   final _displayName = TextEditingController();
-  String _composedPhone = '+256 ';
+  String _composedPhone = '';
   bool _busy = false;
   String? _error;
   String? _accountId;
@@ -41,12 +47,58 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
   void dispose() {
     _email.dispose();
     _password.dispose();
+    _totp.dispose();
     _phone.dispose();
     _displayName.dispose();
     _emailCode.dispose();
     _phoneCode.dispose();
     _resendTimer?.cancel();
     super.dispose();
+  }
+
+  String? get _normalizedPhone {
+    if (_phone.text.trim().isEmpty) return null;
+    final clean = _composedPhone.trim();
+    return clean.length >= 6 ? clean : null;
+  }
+
+  Future<void> _signIn() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final deviceId = await widget.credentials.getOrCreateDeviceId();
+      await widget.sync.signIn(
+        email: _email.text.trim(),
+        password: _password.text,
+        deviceId: deviceId,
+        totpCode: _needsTotp ? _totp.text.trim() : null,
+      );
+      if (!mounted) return;
+      final hook = OnlineScope.maybeOf(context)?.onSignInSuccess;
+      unawaited(hook?.call() ?? widget.sync.sync(force: true));
+      setState(() => _stage = _Stage.done);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      final msg = '$e';
+      if (!_needsTotp && msg.contains('totp_required')) {
+        setState(() {
+          _needsTotp = true;
+          _error = 'Enter the 6-digit code from your authenticator app.';
+        });
+      } else {
+        setState(() => _error = msg.contains('bad_credentials')
+            ? 'Email or password is incorrect.'
+            : msg);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _signUp() async {
@@ -59,18 +111,21 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
       final account = await widget.sync.signUp(
         email: _email.text.trim(),
         password: _password.text,
-        phone: _composedPhone.trim().isEmpty ? null : _composedPhone.trim(),
+        phone: _normalizedPhone,
         displayName:
             _displayName.text.trim().isEmpty ? null : _displayName.text.trim(),
       );
+      if (!mounted) return;
       setState(() {
         _stage = _Stage.verify;
         _accountId = account.accountId;
+        _phoneDispatched =
+            account.phoneDispatched || _normalizedPhone != null;
         if (account.emailCode != null) _emailCode.text = account.emailCode!;
         if (account.phoneCode != null) _phoneCode.text = account.phoneCode!;
       });
     } catch (e) {
-      setState(() => _error = '$e');
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -89,29 +144,28 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
         channel: 'email',
         code: _emailCode.text.trim(),
       );
-      if (_composedPhone.trim().length > 4 && _phoneCode.text.trim().isNotEmpty) {
+      if (_phoneDispatched && _phoneCode.text.trim().isNotEmpty) {
         await widget.sync.verify(
           accountId: accountId,
           channel: 'phone',
           code: _phoneCode.text.trim(),
         );
       }
-      final deviceId = DateTime.now().microsecondsSinceEpoch.toRadixString(16)
-          .padLeft(32, '0')
-          .substring(0, 32);
-      final deviceUuid =
-          '${deviceId.substring(0, 8)}-${deviceId.substring(8, 12)}-${deviceId.substring(12, 16)}-${deviceId.substring(16, 20)}-${deviceId.substring(20, 32)}';
+      final deviceId = await widget.credentials.getOrCreateDeviceId();
       await widget.sync.signIn(
         email: _email.text.trim(),
         password: _password.text,
-        deviceId: deviceUuid,
+        deviceId: deviceId,
       );
+      if (!mounted) return;
+      final hook = OnlineScope.maybeOf(context)?.onSignInSuccess;
+      unawaited(hook?.call() ?? widget.sync.sync(force: true));
       setState(() => _stage = _Stage.done);
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
-      setState(() => _error = '$e');
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -122,16 +176,51 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
         appBar: const AppHeader(),
         children: [
           const Center(child: BrandMark(height: 32)),
-          const SizedBox(height: 28),
-          Text(_stage == _Stage.form ? 'Create online account' : 'Verify your identity',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 10),
-          const Text(
-            'Create a server-backed account so your encrypted portfolio can sync between devices.',
-            style: TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
-          ),
           const SizedBox(height: 24),
-          if (_stage == _Stage.form) ..._formStage(context),
+          Text(
+            _stage == _Stage.verify
+                ? 'Verify your identity'
+                : _isSignInMode
+                    ? 'Sign in to online sync'
+                    : 'Create online account',
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _isSignInMode
+                ? 'Sign in with your LonyoGang online account to sync your encrypted portfolio across devices.'
+                : 'Create a server-backed account so your encrypted portfolio can sync between devices.',
+            style: const TextStyle(color: LG.muted, fontSize: 14, height: 1.5),
+          ),
+          const SizedBox(height: 18),
+          if (_stage == _Stage.form) ...[
+            Row(children: [
+              Expanded(
+                child: LGFilterChip(
+                  label: 'Sign in',
+                  selected: _isSignInMode,
+                  onTap: () => setState(() {
+                    _isSignInMode = true;
+                    _error = null;
+                  }),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: LGFilterChip(
+                  label: 'Create account',
+                  selected: !_isSignInMode,
+                  onTap: () => setState(() {
+                    _isSignInMode = false;
+                    _needsTotp = false;
+                    _error = null;
+                  }),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 20),
+            ..._formStage(context),
+          ],
           if (_stage == _Stage.verify) ..._verifyStage(context),
           if (_stage == _Stage.done)
             const Center(
@@ -147,13 +236,14 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
             ),
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: const TextStyle(color: LG.negative, fontSize: 12)),
+            Text(_error!,
+                style: const TextStyle(color: LG.negative, fontSize: 12)),
           ],
           const SizedBox(height: 18),
           const SecurityNotice(
             title: 'Encrypted on this device',
             message:
-                'Your portfolio is AES-GCM encrypted before any event is uploaded. The server only sees ciphertext and a few plaintext integrity assertions (e.g. beneficiary cap).',
+                'Your portfolio is AES-GCM encrypted before any event is uploaded. The server only sees ciphertext and plaintext integrity assertions (such as the 100% beneficiary cap).',
           ),
         ],
       );
@@ -168,43 +258,79 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
               child: TextFormField(
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
-                inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'\s'))],
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny(RegExp(r'\s'))
+                ],
                 decoration: const InputDecoration(hintText: 'you@example.com'),
-                validator: (v) => isLikelyEmail(v ?? '') ? null : 'Enter a valid email',
+                validator: (v) =>
+                    isLikelyEmail(v ?? '') ? null : 'Enter a valid email',
               ),
             ),
             FormFieldBlock(
               title: 'Password',
-              help: 'At least 10 characters.',
+              help: _isSignInMode ? null : 'At least 10 characters.',
               child: TextFormField(
                 controller: _password,
                 obscureText: true,
-                validator: (v) =>
-                    (v == null || v.length < 10) ? 'At least 10 characters' : null,
+                validator: (v) {
+                  if (v == null || v.isEmpty) return 'Enter your password';
+                  if (!_isSignInMode && v.length < 10) {
+                    return 'At least 10 characters';
+                  }
+                  return null;
+                },
               ),
             ),
-            FormFieldBlock(
-              title: 'Mobile number (optional)',
-              child: PhoneField(
-                controller: _phone,
-                onChanged: (composed) => _composedPhone = composed,
+            if (_isSignInMode && _needsTotp)
+              FormFieldBlock(
+                title: 'Authenticator code (TOTP)',
+                child: TextFormField(
+                  controller: _totp,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(8),
+                  ],
+                  decoration: const InputDecoration(hintText: '6-digit code'),
+                ),
               ),
-            ),
-            FormFieldBlock(
-              title: 'Display name (optional)',
-              child: TextFormField(
-                controller: _displayName,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(hintText: 'Your name as shown in-app'),
+            if (!_isSignInMode) ...[
+              FormFieldBlock(
+                title: 'Mobile number (optional)',
+                child: PhoneField(
+                  controller: _phone,
+                  onChanged: (composed) => _composedPhone = composed,
+                ),
               ),
-            ),
+              FormFieldBlock(
+                title: 'Display name (optional)',
+                child: TextFormField(
+                  controller: _displayName,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                      hintText: 'Your name as shown in-app'),
+                ),
+              ),
+            ],
           ]),
         ),
         PrimaryCTA(
-          label: _busy ? 'Creating…' : 'Create account',
+          label: _busy
+              ? (_isSignInMode ? 'Signing in…' : 'Creating…')
+              : (_isSignInMode ? 'Sign in' : 'Create account'),
           loading: _busy,
-          onPressed: _signUp,
+          onPressed: _isSignInMode ? _signIn : _signUp,
         ),
+        if (_isSignInMode)
+          Center(
+            child: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                      builder: (_) => const RecoverAccountScreen())),
+              child: const Text('Forgot password?',
+                  style: TextStyle(color: LG.muted)),
+            ),
+          ),
       ];
 
   List<Widget> _verifyStage(BuildContext context) => [
@@ -225,7 +351,7 @@ class _OnlineAccountScreenState extends State<OnlineAccountScreen> {
           onPressed: _busy ? null : () => _resend('email'),
           cooldown: _emailResendCooldown,
         ),
-        if (_composedPhone.trim().length > 4) ...[
+        if (_phoneDispatched) ...[
           FormFieldBlock(
             title: 'SMS verification code',
             help: 'Enter the code we texted to your phone.',
@@ -311,9 +437,7 @@ class _ResendButton extends StatelessWidget {
       child: TextButton(
         onPressed: blocked ? null : onPressed,
         child: Text(
-          blocked
-              ? 'Resend $channel in $cooldown s'
-              : 'Resend $channel code',
+          blocked ? 'Resend $channel in $cooldown s' : 'Resend $channel code',
           style: const TextStyle(color: LG.muted),
         ),
       ),

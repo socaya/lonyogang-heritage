@@ -1,0 +1,3 @@
+tags:
+  visual-export:
+    # Opt-in screenshot preview export tests (writes 1080x2400 PNGs under build/ui-previews)

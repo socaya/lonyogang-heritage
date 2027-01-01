@@ -178,27 +178,68 @@ export class AggregationService {
     return { imported };
   }
 
+  async listConnections(accountId: string) {
+    return queryMany<{
+      id: string;
+      provider: string;
+      externalId: string;
+      displayLabel: string | null;
+      scopes: string[];
+      status: string;
+      linkedAt: Date;
+      revokedAt: Date | null;
+      lastSyncAt: Date | null;
+    }>(
+      this.db,
+      `select id, provider, external_id as "externalId", display_label as "displayLabel",
+              scopes, status, linked_at as "linkedAt", revoked_at as "revokedAt",
+              last_sync_at as "lastSyncAt"
+         from bank_connections
+        where account_id = $1
+        order by linked_at desc`,
+      [accountId],
+    );
+  }
+
   async listPendingImports(
     accountId: string,
   ): Promise<{ id: string; description: string; amountUgx: number; occurredAt: Date; provider: string }[]> {
-    return queryMany(
+    const rows = await queryMany<{
+      id: string;
+      description: string | null;
+      amountUgx: string | number;
+      occurredAt: Date;
+      provider: string;
+    }>(
       this.db,
-      `select bt.id, bt.description, bt.amount_ugx as amountUgx, bt.occurred_at as occurredAt, bc.provider
+      `select bt.id, bt.description, bt.amount_ugx as "amountUgx",
+              bt.occurred_at as "occurredAt", bc.provider
          from bank_transactions bt
          join bank_connections bc on bc.id = bt.connection_id
         where bc.account_id = $1 and bt.imported_event is null
         order by bt.occurred_at desc`,
       [accountId],
-    ) as unknown as Promise<
-      { id: string; description: string; amountUgx: number; occurredAt: Date; provider: string }[]
-    >;
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      description: r.description ?? '',
+      amountUgx: Number(r.amountUgx),
+      occurredAt: r.occurredAt,
+      provider: r.provider,
+    }));
   }
 
-  async markImported(bankTransactionId: string, eventId: string): Promise<void> {
-    await this.db.query(
-      `update bank_transactions set imported_event = $1 where id = $2`,
-      [eventId, bankTransactionId],
+  async markImported(accountId: string, bankTransactionId: string, eventId: string): Promise<boolean> {
+    const res = await this.db.query(
+      `update bank_transactions bt
+          set imported_event = $1
+         from bank_connections bc
+        where bt.connection_id = bc.id
+          and bt.id = $2
+          and bc.account_id = $3`,
+      [eventId, bankTransactionId, accountId],
     );
+    return (res.rowCount ?? 0) > 0;
   }
 }
 
@@ -245,8 +286,11 @@ export class StanbicProvider implements BankProvider {
 
   async describe(ctx: LinkContext): Promise<{ label?: string }> {
     if (!ctx.providerToken) throw new Error('Missing Stanbic bearer token');
-    const { statusCode, body } = await request(`${this.base}/accounts/${ctx.providerAccountId}`, {
+    const accountId = encodeURIComponent(ctx.providerAccountId);
+    const { statusCode, body } = await request(`${this.base}/accounts/${accountId}`, {
       headers: { authorization: `Bearer ${ctx.providerToken}` },
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) throw new Error(`Stanbic HTTP ${statusCode}`);
     const json = (await body.json()) as { nickname?: string; accountName?: string };
@@ -255,10 +299,13 @@ export class StanbicProvider implements BankProvider {
 
   async listTransactions(ctx: LinkContext, since?: Date): Promise<BankTransaction[]> {
     if (!ctx.providerToken) throw new Error('Missing Stanbic bearer token');
-    const url = new URL(`${this.base}/accounts/${ctx.providerAccountId}/transactions`);
+    const accountId = encodeURIComponent(ctx.providerAccountId);
+    const url = new URL(`${this.base}/accounts/${accountId}/transactions`);
     if (since) url.searchParams.set('from', since.toISOString());
     const { statusCode, body } = await request(url, {
       headers: { authorization: `Bearer ${ctx.providerToken}` },
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) throw new Error(`Stanbic HTTP ${statusCode}`);
     const json = (await body.json()) as {
@@ -267,7 +314,7 @@ export class StanbicProvider implements BankProvider {
     return (json.transactions ?? []).map((t) => ({
       externalRef: t.id,
       occurredAt: new Date(t.valueDate),
-      amountUgx: Math.round(t.amount * 100) / 100,
+      amountUgx: Math.round(t.amount),
       description: t.narration,
       raw: t.raw as Record<string, unknown> | undefined,
     }));
@@ -292,7 +339,8 @@ export class MtnMomoProvider implements BankProvider {
   async listTransactions(ctx: LinkContext, since?: Date): Promise<BankTransaction[]> {
     if (!ctx.providerToken) throw new Error('Missing MoMo access token');
     if (!this.subscriptionKey) throw new Error('MoMo subscription key not configured');
-    const url = new URL(`${this.base}/account/${ctx.providerAccountId}/transactions`);
+    const accountId = encodeURIComponent(ctx.providerAccountId);
+    const url = new URL(`${this.base}/account/${accountId}/transactions`);
     if (since) url.searchParams.set('since', since.toISOString());
     const { statusCode, body } = await request(url, {
       headers: {
@@ -300,6 +348,8 @@ export class MtnMomoProvider implements BankProvider {
         'Ocp-Apim-Subscription-Key': this.subscriptionKey,
         'X-Target-Environment': this.targetEnvironment,
       },
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
     });
     if (statusCode < 200 || statusCode >= 300) throw new Error(`MoMo HTTP ${statusCode}`);
     const json = (await body.json()) as {
@@ -317,7 +367,7 @@ export class MtnMomoProvider implements BankProvider {
       .map((t) => ({
         externalRef: t.financialTransactionId,
         occurredAt: new Date(t.createdAt),
-        amountUgx: Number(t.amount),
+        amountUgx: Math.round(Number(t.amount)),
         description: t.payeeNote ?? t.payerMessage ?? 'MoMo transaction',
         raw: { externalId: t.financialTransactionId } as Record<string, unknown>,
       }));

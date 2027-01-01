@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/design.dart';
@@ -520,8 +522,10 @@ class _AssetFormState extends State<AssetForm> {
           status: status,
           valuedAt: date,
           notes: notes.text.trim(),
+          archived: widget.existing?.archived ?? false,
           interestFrequency: interestFrequency,
-          interestRateBps: rateBps);
+          interestRateBps: rateBps,
+          attachments: widget.existing?.attachments ?? const []);
       await widget.store.upsertAsset(a);
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -541,6 +545,12 @@ class _LiabilityFormState extends State<LiabilityForm> {
   final key = GlobalKey<FormState>();
   late final name =
       TextEditingController(text: widget.existing?.name ?? '');
+  late final customCategory = TextEditingController(
+      text: widget.existing != null &&
+              widget.existing!.category.isNotEmpty &&
+              !kLiabilityTypes.contains(widget.existing!.category)
+          ? widget.existing!.category
+          : '');
   late final customLender = TextEditingController(
       text: _isCustomLender(widget.existing?.lender)
           ? widget.existing!.lender
@@ -549,6 +559,14 @@ class _LiabilityFormState extends State<LiabilityForm> {
       text: widget.existing == null
           ? ''
           : widget.existing!.outstandingUgx.toString());
+  late final principal = TextEditingController(
+      text: widget.existing == null || widget.existing!.principalUgx == 0
+          ? ''
+          : widget.existing!.principalUgx.toString());
+  late final owned = TextEditingController(
+      text: widget.existing == null
+          ? '100'
+          : (widget.existing!.ownershipBps / 100).toStringAsFixed(0));
   late final accountNumber = TextEditingController(
       text: widget.existing?.accountNumber ?? '');
   late final note =
@@ -556,6 +574,7 @@ class _LiabilityFormState extends State<LiabilityForm> {
   late String category = _initialCategoryChoice();
   late String lender = _initialLenderChoice();
   late String? propertyId = widget.existing?.propertyId;
+  late DateTime? dueAt = widget.existing?.dueAt;
 
   bool _isCustomLender(String? v) {
     if (v == null || v.isEmpty) return false;
@@ -585,8 +604,11 @@ class _LiabilityFormState extends State<LiabilityForm> {
   @override
   void dispose() {
     name.dispose();
+    customCategory.dispose();
     customLender.dispose();
     amount.dispose();
+    principal.dispose();
+    owned.dispose();
     accountNumber.dispose();
     note.dispose();
     super.dispose();
@@ -605,12 +627,6 @@ class _LiabilityFormState extends State<LiabilityForm> {
       ...widget.store.state.knownInstitutions,
     }.toList()
       ..sort();
-    final customCategory = TextEditingController(
-        text: category == kOtherSentinel &&
-                widget.existing != null &&
-                !kLiabilityTypes.contains(widget.existing!.category)
-            ? widget.existing!.category
-            : '');
     return Scaffold(
       appBar: AppBar(
           title: Text(widget.existing == null
@@ -743,6 +759,71 @@ class _LiabilityFormState extends State<LiabilityForm> {
                 ),
               ),
               FormFieldBlock(
+                title: 'Original principal (UGX, optional)',
+                help: 'Initial borrowed amount, if tracked separately from current balance.',
+                child: TextFormField(
+                  controller: principal,
+                  keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                  ],
+                  decoration: const InputDecoration(hintText: '0'),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return null;
+                    return parseDecimalAmount(v) == null
+                        ? 'Enter a valid UGX amount'
+                        : null;
+                  },
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Your share of liability (%)',
+                help: 'Use less than 100% for a jointly held mortgage or loan.',
+                child: TextFormField(
+                  controller: owned,
+                  keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true),
+                  decoration: const InputDecoration(hintText: '100'),
+                  validator: (v) {
+                    final n = double.tryParse((v ?? '').trim());
+                    if (n == null || n < 0 || n > 100) {
+                      return 'Enter a percentage from 0 to 100';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Maturity / due date (optional)',
+                child: SoftCard(
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: dueAt ?? DateTime.now().add(const Duration(days: 365)),
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null && mounted) {
+                      setState(() => dueAt = picked);
+                    }
+                  },
+                  child: Row(children: [
+                    const Icon(Icons.calendar_today_outlined,
+                        color: LG.sage, size: 18),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Text(dueAt == null ? 'No due date set' : LG.date(dueAt!))),
+                    if (dueAt != null)
+                      IconButton(
+                        tooltip: 'Clear due date',
+                        onPressed: () => setState(() => dueAt = null),
+                        icon: const Icon(Icons.close, size: 18, color: LG.muted),
+                      ),
+                  ]),
+                ),
+              ),
+              FormFieldBlock(
                 title: 'Notes',
                 child: TextFormField(controller: note, maxLines: 3),
               ),
@@ -756,6 +837,10 @@ class _LiabilityFormState extends State<LiabilityForm> {
                   final resolvedLender = lender == kOtherSentinel
                       ? customLender.text.trim()
                       : lender;
+                  final ownerBps =
+                      ((double.tryParse(owned.text.trim()) ?? 100) * 100)
+                          .round()
+                          .clamp(0, 10000);
                   await widget.store.upsertLiability(Liability(
                       id: widget.existing?.id ?? makeId(),
                       name: name.text.trim(),
@@ -763,9 +848,15 @@ class _LiabilityFormState extends State<LiabilityForm> {
                       lender: resolvedLender,
                       accountNumber: accountNumber.text.trim(),
                       outstandingUgx: parseDecimalAmount(amount.text) ?? 0,
+                      principalUgx: principal.text.trim().isEmpty
+                          ? 0
+                          : (parseDecimalAmount(principal.text) ?? 0),
+                      ownershipBps: ownerBps,
                       propertyId: propertyId,
                       asOf: DateTime.now(),
-                      notes: note.text.trim()));
+                      dueAt: dueAt,
+                      notes: note.text.trim(),
+                      archived: widget.existing?.archived ?? false));
                   if (context.mounted) Navigator.pop(context);
                 },
                 child: const Text('Save liability'),
@@ -868,15 +959,10 @@ class _EventFormState extends State<EventForm>{
               ]))),
       FormFieldBlock(
           title: 'Notes',
-          child: TextFormField(controller: notes, maxLines: 3)),
-      const SizedBox(height: 10),
-      const SoftCard(
-          color: LG.sageSoft,
-          child: Text(
+          help:
               'An activity entry does not automatically change asset valuations. Update the asset value separately after reconciling statements.',
-              style:
-                  TextStyle(color: LG.muted, fontSize: 13, height: 1.5))),
-      const SizedBox(height: 22),
+          child: TextFormField(controller: notes, maxLines: 3)),
+      const SizedBox(height: 16),
       ElevatedButton(
           onPressed: () async {
             if (!form.currentState!.validate()) return;
@@ -952,10 +1038,10 @@ class GoalsScreen extends StatelessWidget {
                                 const SizedBox(height: 10),
                                 LinearProgressIndicator(
                                     value: pct.toDouble(),
-                                    minHeight: 8,
-                                    color: LG.sage,
-                                    backgroundColor: LG.sageSoft,
-                                    borderRadius: BorderRadius.circular(7)),
+                                    minHeight: 5,
+                                    color: LG.navy,
+                                    backgroundColor: LG.line,
+                                    borderRadius: BorderRadius.circular(3)),
                                 const SizedBox(height: 9),
                                 Text(
                                     '${LG.money(g.savedUgx)} of ${LG.money(g.targetUgx)}',
@@ -1130,20 +1216,9 @@ class LegacyScreen extends StatelessWidget {
         final contacts = store.state.contacts;
         return ScreenPage(
           title: 'Heritage & legacy',
-          subtitle: 'Organise trusted contacts and estate-planning notes.',
+          subtitle:
+              'Organise trusted contacts and estate-planning notes. Contacts are private notes, not legally binding nominations or instructions.',
           children: [
-            const SoftCard(
-                color: LG.sageSoft,
-                child: Row(children: [
-                  Icon(Icons.shield_outlined, color: LG.sage),
-                  SizedBox(width: 12),
-                  Expanded(
-                      child: Text(
-                          'Contacts are private notes, not legally binding nominations or instructions.',
-                          style: TextStyle(
-                              fontSize: 12, color: LG.muted, height: 1.5)))
-                ])),
-            const SizedBox(height: 18),
             const SectionTitle('Trusted contacts'),
             if (contacts.isEmpty)
               const EmptySection(
@@ -1157,10 +1232,8 @@ class LegacyScreen extends StatelessWidget {
                       onTap: () => push(
                           context, ContactForm(store: store, existing: c)),
                       child: Row(children: [
-                        const CircleAvatar(
-                            backgroundColor: LG.sageSoft,
-                            child:
-                                Icon(Icons.person_outline, color: LG.sage)),
+                        const Icon(Icons.person_outline,
+                            color: LG.muted, size: 20),
                         const SizedBox(width: 12),
                         Expanded(
                             child: Column(
@@ -1333,36 +1406,182 @@ class _ContactFormState extends State<ContactForm> {
       );
 }
 
-class RemindersScreen extends StatelessWidget {
+class RemindersScreen extends StatefulWidget {
   final PortfolioStore store;
-  const RemindersScreen({super.key,required this.store});
-  @override Widget build(BuildContext context)=>ScreenPage(title:'Reminders',
-    subtitle:'Dates and tasks you want to keep in view.',children:[
-    if(store.state.reminders.isEmpty)const EmptySection(title:'No reminders',detail:'Record a maturity, rent, renewal or contribution date.')
-    else ...([...store.state.reminders]..sort((a,b)=>a.dueAt.compareTo(b.dueAt))).map((r)=>Padding(
-      padding:const EdgeInsets.only(bottom:8),child:SoftCard(child:CheckboxListTile(
-        contentPadding:EdgeInsets.zero,value:r.completed,activeColor:LG.sage,
-        onChanged:(_)=>store.toggleReminder(r.id),title:Text(r.title,style:TextStyle(
-          decoration:r.completed?TextDecoration.lineThrough:null,fontWeight:FontWeight.w700,fontSize:14)),
-        subtitle:Text(LG.date(r.dueAt)),controlAffinity:ListTileControlAffinity.leading)))),
-    const SizedBox(height:16),ElevatedButton.icon(onPressed:()=>_reminderDialog(context,store),icon:const Icon(Icons.add_alert_outlined),label:const Text('Add reminder')),
-    const SizedBox(height:12),const Text('In this offline preview, reminders appear in-app only. System notifications are not yet enabled.',
-      style:TextStyle(color:LG.muted,fontSize:11)),
-  ]);
+  const RemindersScreen({super.key, required this.store});
+  @override
+  State<RemindersScreen> createState() => _RemindersScreenState();
 }
-Future<void> _reminderDialog(BuildContext context,PortfolioStore store)async{
-  final controller=TextEditingController();DateTime due=DateTime.now().add(const Duration(days:7));
-  await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setDialog)=>AlertDialog(
-    title:const Text('Add reminder'),content:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextField(controller:controller,decoration:const InputDecoration(labelText:'Reminder title')),
-      const SizedBox(height:14),TextButton.icon(onPressed:()async{final p=await showDatePicker(context:ctx,
-        initialDate:due,firstDate:DateTime(2020),lastDate:DateTime(2100));if(p!=null)setDialog(()=>due=p);},
-        icon:const Icon(Icons.calendar_month),label:Text(LG.date(due))),
-    ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-      TextButton(onPressed:()async{if(controller.text.trim().isEmpty)return;
-        await store.addReminder(ReminderRecord(id:makeId(),title:controller.text.trim(),dueAt:due));
-        if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Save'))])));
-  controller.dispose();
+
+class _RemindersScreenState extends State<RemindersScreen> {
+  String _filter = 'All';
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final all = [...widget.store.state.reminders]
+          ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
+        final filtered = all.where((r) {
+          switch (_filter) {
+            case 'Upcoming':
+              return !r.completed && !r.dueAt.isBefore(now);
+            case 'Overdue':
+              return !r.completed && r.dueAt.isBefore(now);
+            case 'Completed':
+              return r.completed;
+            default:
+              return true;
+          }
+        }).toList();
+        return ScreenPage(
+            title: 'Reminders',
+            subtitle: 'Dates and tasks you want to keep in view.',
+            children: [
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final label in ['All', 'Upcoming', 'Overdue', 'Completed']) ...[
+                      LGFilterChip(
+                        label: label,
+                        selected: _filter == label,
+                        onTap: () => setState(() => _filter = label),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (filtered.isEmpty)
+                const EmptySection(
+                    title: 'No reminders',
+                    detail:
+                        'Record a maturity, rent, renewal or contribution date.')
+              else
+                ...filtered.map((r) {
+                  final overdue = !r.completed && r.dueAt.isBefore(now);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: SoftCard(
+                      child: Row(children: [
+                        Checkbox(
+                          value: r.completed,
+                          activeColor: LG.sage,
+                          onChanged: (_) => widget.store.toggleReminder(r.id),
+                        ),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => _reminderDialog(
+                                context, widget.store, existing: r),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(r.title,
+                                      style: TextStyle(
+                                          decoration: r.completed
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14)),
+                                  Text(
+                                    '${LG.date(r.dueAt)}${overdue ? ' · Overdue' : ''}',
+                                    style: TextStyle(
+                                        color: overdue ? LG.negative : LG.muted,
+                                        fontSize: 12),
+                                  ),
+                                ]),
+                          ),
+                        ),
+                        if (!r.completed)
+                          IconButton(
+                            tooltip: 'Snooze 7 days',
+                            onPressed: () => widget.store.upsertReminder(
+                              ReminderRecord(
+                                id: r.id,
+                                title: r.title,
+                                dueAt: r.dueAt.add(const Duration(days: 7)),
+                                completed: false,
+                              ),
+                            ),
+                            icon: const Icon(Icons.snooze_outlined,
+                                color: LG.muted, size: 20),
+                          ),
+                        IconButton(
+                          tooltip: 'Delete reminder',
+                          onPressed: () => widget.store.removeReminder(r.id),
+                          icon: const Icon(Icons.delete_outline,
+                              color: LG.muted, size: 20),
+                        ),
+                      ]),
+                    ),
+                  );
+                }),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                  onPressed: () => _reminderDialog(context, widget.store),
+                  icon: const Icon(Icons.add_alert_outlined),
+                  label: const Text('Add reminder')),
+              const SizedBox(height: 12),
+              const Text(
+                  'Active reminders appear in your in-app inbox and schedule local OS notifications when permission is granted.',
+                  style: TextStyle(color: LG.muted, fontSize: 11)),
+            ]);
+      });
+}
+
+Future<void> _reminderDialog(BuildContext context, PortfolioStore store,
+    {ReminderRecord? existing}) async {
+  final controller = TextEditingController(text: existing?.title ?? '');
+  DateTime due = existing?.dueAt ?? DateTime.now().add(const Duration(days: 7));
+  try {
+    await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDialog) => AlertDialog(
+                  title: Text(
+                      existing == null ? 'Add reminder' : 'Edit reminder'),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    TextField(
+                        controller: controller,
+                        decoration:
+                            const InputDecoration(labelText: 'Reminder title')),
+                    const SizedBox(height: 14),
+                    TextButton.icon(
+                        onPressed: () async {
+                          final p = await showDatePicker(
+                              context: ctx,
+                              initialDate: due,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime(2100));
+                          if (p != null) setDialog(() => due = p);
+                        },
+                        icon: const Icon(Icons.calendar_month),
+                        label: Text(LG.date(due))),
+                  ]),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Cancel')),
+                    TextButton(
+                        onPressed: () async {
+                          if (controller.text.trim().isEmpty) return;
+                          await store.upsertReminder(ReminderRecord(
+                              id: existing?.id ?? makeId(),
+                              title: controller.text.trim(),
+                              dueAt: due,
+                              completed: existing?.completed ?? false));
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: const Text('Save'))
+                  ],
+                )));
+  } finally {
+    controller.dispose();
+  }
 }
 
 class SettingsScreen extends StatelessWidget {
@@ -1413,25 +1632,28 @@ class SettingsScreen extends StatelessWidget {
           contentPadding:EdgeInsets.zero,
           leading:const Icon(Icons.account_balance_outlined,color:LG.sage),
           title:const Text('Bank aggregation providers'),
-          subtitle:const Text('What the server can link against today'),
+          subtitle:const Text('Link read-only accounts and review imports'),
           trailing:const Icon(Icons.chevron_right,color:LG.muted),
-          onTap:()=>push(context,BankProvidersScreen(sync:remote)),
+          onTap:()=>push(context,BankProvidersScreen(sync:remote,store:store)),
         )),
       ]);
     }),
     const SizedBox(height:22),const SectionTitle('About'),
-    const SoftCard(child:Column(children:[InfoLabel(label:'App',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Prototype version',value:'0.4.0 local alpha'),
-      InfoLabel(label:'Default currency',value:'UGX'),
-      InfoLabel(label:'Cloud synchronization',value:'Unavailable'),
-      InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM)'),
-      InfoLabel(label:'Subscription / payments',value:'Not connected'),
-    ])),
+    Builder(builder:(context){
+      final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
+      return SoftCard(child:Column(children:[
+        const InfoLabel(label:'App',value:'LonyoGang Heritage'),
+        const InfoLabel(label:'Version',value:'0.5.0'),
+        const InfoLabel(label:'Default currency',value:'UGX'),
+        InfoLabel(label:'Cloud synchronization',value:hasOnline?'Configured (E2E encrypted)':'Local-only mode'),
+        const InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM 256)'),
+      ]));
+    }),
   ]);
 }
 Future<void> _export(BuildContext context,PortfolioStore store)async{
   final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Unencrypted export'),
-    content:const Text('Copying the portfolio to the system clipboard makes its information readable by other apps. Do not export sensitive personal data in preview mode.'),
+    content:const Text('Copying the portfolio to the system clipboard makes its information readable by other apps. Store the export safely.'),
     actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),
       TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Copy JSON'))]));
   if(yes!=true)return;
@@ -1440,14 +1662,37 @@ Future<void> _export(BuildContext context,PortfolioStore store)async{
 }
 Future<void> _import(BuildContext context,PortfolioStore store)async{
   final controller=TextEditingController();
-  final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Import portfolio JSON'),
-    content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      const Text('This overwrites your current local portfolio. Save an export first.',style:TextStyle(fontSize:12,color:LG.muted)),
-      const SizedBox(height:12),TextField(controller:controller,maxLines:6,decoration:const InputDecoration(hintText:'Paste exported JSON here')),
-    ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),
-      TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Replace data'))]));
-  if(yes==true){try{await store.importJson(controller.text);
-    if(context.mounted)snack(context,'Portfolio imported');
-    }catch(e){if(context.mounted)snack(context,'Import rejected: $e');}}
-  controller.dispose();
+  try {
+    final pasted=await showDialog<String?>(context:context,builder:(c)=>AlertDialog(title:const Text('Import portfolio JSON'),
+      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Text('Paste an exported portfolio JSON to preview its contents before replacing local data.',style:TextStyle(fontSize:12,color:LG.muted)),
+        const SizedBox(height:12),TextField(controller:controller,maxLines:6,decoration:const InputDecoration(hintText:'Paste exported JSON here')),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(c,null),child:const Text('Cancel')),
+        TextButton(onPressed:()=>Navigator.pop(c,controller.text),child:const Text('Preview'))]));
+    if(pasted==null || pasted.trim().isEmpty || !context.mounted)return;
+    final parsed=PortfolioState.fromJson(jsonDecode(pasted) as Json);
+    final confirm=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('Confirm import'),
+      content:Text(
+        'This will replace your current local portfolio with:\n'
+        '• ${parsed.assets.length} asset(s)\n'
+        '• ${parsed.liabilities.length} liability(ies)\n'
+        '• ${parsed.events.length} transaction(s)\n'
+        '• ${parsed.expenses.length} expense(s)\n'
+        '• ${parsed.documents.length} document record(s)\n'
+        '• ${parsed.goals.length} goal(s)\n\n'
+        'Save an export of your current data first if needed.'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Replace data')),
+      ]));
+    if(confirm==true){
+      await store.importJson(pasted);
+      if(context.mounted)snack(context,'Portfolio imported');
+    }
+  } catch (e) {
+    if(context.mounted)snack(context,'Import rejected: $e');
+  } finally {
+    controller.dispose();
+  }
 }

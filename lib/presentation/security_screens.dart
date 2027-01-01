@@ -138,6 +138,8 @@ class EncryptionSetupScreen extends StatefulWidget {
 class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   final passphrase = TextEditingController();
   final confirm = TextEditingController();
+  final newPassphrase = TextEditingController();
+  final confirmNewPassphrase = TextEditingController();
   final form = GlobalKey<FormState>();
   final biometric = BiometricGateway();
   bool working = false;
@@ -156,7 +158,38 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   void dispose() {
     passphrase.dispose();
     confirm.dispose();
+    newPassphrase.dispose();
+    confirmNewPassphrase.dispose();
     super.dispose();
+  }
+
+  Future<void> _changePassphrase() async {
+    if (passphrase.text.length < 8 || newPassphrase.text.length < 8) {
+      setState(() => message = 'Both passphrases must be at least 8 characters');
+      return;
+    }
+    if (newPassphrase.text != confirmNewPassphrase.text) {
+      setState(() => message = 'New passphrases do not match');
+      return;
+    }
+    setState(() {
+      working = true;
+      message = null;
+    });
+    try {
+      await widget.store.changePassphrase(
+        currentPassphrase: passphrase.text,
+        newPassphrase: newPassphrase.text,
+      );
+      passphrase.clear();
+      newPassphrase.clear();
+      confirmNewPassphrase.clear();
+      if (mounted) setState(() => message = 'Passphrase updated and attachments re-encrypted');
+    } catch (e) {
+      if (mounted) setState(() => message = 'Could not change passphrase: $e');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
   }
 
   Future<void> _enable() async {
@@ -222,18 +255,23 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                 'Lock this device\'s copy of your portfolio behind a passphrase and optional biometrics.',
             children: [
               SoftCard(
-                  color: hasPassphrase ? LG.sageSoft : LG.white,
                   child: Row(children: [
-                    Icon(hasPassphrase ? Icons.lock : Icons.lock_open,
-                        color: hasPassphrase ? LG.sage : LG.muted),
+                    Icon(hasPassphrase ? Icons.lock_outline : Icons.lock_open_outlined,
+                        color: hasPassphrase ? LG.navy : LG.muted, size: 20),
                     const SizedBox(width: 12),
                     Expanded(
                         child: Text(
                             hasPassphrase
-                                ? 'Encryption is enabled. Your data is AES-GCM encrypted on this device.'
-                                : 'Your data is currently stored in cleartext on this device.',
+                                ? 'AES-GCM 256 enabled'
+                                : 'Unencrypted (cleartext)',
                             style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 13)))
+                                fontWeight: FontWeight.w600, fontSize: 13.5))),
+                    InfoHint(
+                      title: 'Device encryption',
+                      message: hasPassphrase
+                          ? 'Your portfolio and attachments are AES-GCM 256 encrypted on this device under a passphrase-derived key.'
+                          : 'Your portfolio is currently stored in cleartext on this device. Enable a passphrase to encrypt local storage.',
+                    ),
                   ])),
               const SizedBox(height: 24),
               if (!hasPassphrase) ...[
@@ -286,6 +324,47 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                         child: const Text('Remove biometric link',
                             style: TextStyle(color: LG.negative))),
                 ],
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: working
+                      ? null
+                      : () async {
+                          await widget.store.lockVault();
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                  icon: const Icon(Icons.lock_outline),
+                  label: const Text('Lock vault now'),
+                ),
+                const SizedBox(height: 20),
+                const SectionTitle('Change passphrase'),
+                FormFieldBlock(
+                  title: 'Current passphrase',
+                  child: TextFormField(
+                    controller: passphrase,
+                    obscureText: true,
+                    decoration: const InputDecoration(hintText: 'Current passphrase'),
+                  ),
+                ),
+                FormFieldBlock(
+                  title: 'New passphrase',
+                  help: 'Re-encrypts your portfolio and all attachments in place.',
+                  child: TextFormField(
+                    controller: newPassphrase,
+                    obscureText: true,
+                    decoration: const InputDecoration(hintText: 'At least 8 characters'),
+                  ),
+                ),
+                FormFieldBlock(
+                  title: 'Confirm new passphrase',
+                  child: TextFormField(
+                    controller: confirmNewPassphrase,
+                    obscureText: true,
+                  ),
+                ),
+                OutlinedButton(
+                  onPressed: working ? null : _changePassphrase,
+                  child: Text(working ? 'Updating…' : 'Update passphrase'),
+                ),
                 const SizedBox(height: 10),
                 TextButton(
                     onPressed: _disable,

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { Db } from '../../db.js';
 import type { IdentityService } from '../../services/identity.js';
 import {
   RESOURCE_KINDS,
@@ -68,9 +69,9 @@ function toWire(row: {
  */
 export async function registerResourceRoutes(
   app: FastifyInstance,
-  deps: { identity: IdentityService; resources: ResourcesService },
+  deps: { identity: IdentityService; resources: ResourcesService; db?: Db },
 ): Promise<void> {
-  const auth = requireAuth(deps.identity.tokens);
+  const auth = requireAuth(deps.identity.tokens, deps.db);
 
   app.get('/resources', { preHandler: auth, config: readLimit }, async (req) => {
     const counts = await deps.resources.countByKind(req.auth!.accountId);
@@ -85,34 +86,40 @@ export async function registerResourceRoutes(
     const query = z
       .object({
         since: z.string().datetime().optional(),
+        sinceId: z.string().min(1).max(200).optional(),
         limit: z.coerce.number().int().positive().max(2000).optional(),
-        includeDeleted: z.coerce.boolean().optional(),
+        includeDeleted: z.preprocess((v) => {
+          if (v === undefined || v === null || v === '') return false;
+          if (typeof v === 'boolean') return v;
+          const s = String(v).trim().toLowerCase();
+          if (s === 'true' || s === '1') return true;
+          if (s === 'false' || s === '0') return false;
+          return v;
+        }, z.boolean()).optional(),
       })
       .safeParse(req.query);
     if (!query.success) {
       return reply.code(400).send({ error: 'bad_query' });
     }
     const limit = query.data.limit ?? 500;
-    // Ask for one extra row so we can tell the caller whether another
-    // page is available without a count query.
     const rows = await deps.resources.listByKind(
       req.auth!.accountId,
       parsedParams.data.kind,
       {
         since: query.data.since ? new Date(query.data.since) : undefined,
+        sinceId: query.data.sinceId,
         limit: limit + 1,
         includeDeleted: query.data.includeDeleted,
       },
     );
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
+    const last = page.length > 0 ? page[page.length - 1]! : null;
     return {
       resources: page.map(toWire),
       hasMore,
-      // Clients loop by passing `nextSince = resources[last].updatedAt`.
-      nextSince: page.length > 0
-        ? page[page.length - 1]!.updatedAt.toISOString()
-        : null,
+      nextSince: last ? last.updatedAt.toISOString() : null,
+      nextSinceId: last ? last.id : null,
     };
   });
 
@@ -168,13 +175,17 @@ export async function registerResourceRoutes(
       });
       return reply.code(200).send(toWire(row));
     } catch (err) {
-      if ((err as Error).message.startsWith('version_conflict')) {
+      const msg = (err as Error).message;
+      if (msg.startsWith('version_conflict')) {
         return reply.code(409).send({
           error: 'version_conflict',
-          message: (err as Error).message,
+          message: msg,
         });
       }
-      return reply.code(500).send({ error: 'internal', message: (err as Error).message });
+      if (msg.includes('must be')) {
+        return reply.code(422).send({ error: 'bad_integrity', message: msg });
+      }
+      return reply.code(500).send({ error: 'internal', message: msg });
     }
   });
 
@@ -194,20 +205,24 @@ export async function registerResourceRoutes(
       if (!body.success) {
         return reply.code(400).send({ error: 'bad_body' });
       }
-      await deps.resources.deleteResource(
-        req.auth!.accountId,
-        parsedParams.data.kind,
-        parsedParams.data.id,
-        body.data.deviceId,
-      );
-      return reply.code(204).send();
+      try {
+        await deps.resources.deleteResource(
+          req.auth!.accountId,
+          parsedParams.data.kind,
+          parsedParams.data.id,
+          body.data.deviceId,
+        );
+        return reply.code(204).send();
+      } catch (err) {
+        const msg = (err as Error).message;
+        if (msg.startsWith('append_only_violation')) {
+          return reply.code(409).send({ error: 'append_only_violation', message: msg });
+        }
+        return reply.code(500).send({ error: 'internal', message: msg });
+      }
     },
   );
 
-  // Kind-wide clear. Used for bulk operations (e.g. "clear all alert
-  // dismissals") where the client does not want to issue one DELETE
-  // per id. Tombstones every live row of the kind and returns the
-  // count cleared.
   app.delete(
     '/resources/:kind',
     { preHandler: auth, config: writeLimit },
@@ -224,12 +239,20 @@ export async function registerResourceRoutes(
       if (!body.success) {
         return reply.code(400).send({ error: 'bad_body' });
       }
-      const cleared = await deps.resources.clearKind(
-        req.auth!.accountId,
-        parsedParams.data.kind,
-        body.data.deviceId,
-      );
-      return reply.code(200).send({ cleared });
+      try {
+        const cleared = await deps.resources.clearKind(
+          req.auth!.accountId,
+          parsedParams.data.kind,
+          body.data.deviceId,
+        );
+        return reply.code(200).send({ cleared });
+      } catch (err) {
+        const msg = (err as Error).message;
+        if (msg.startsWith('append_only_violation')) {
+          return reply.code(409).send({ error: 'append_only_violation', message: msg });
+        }
+        return reply.code(500).send({ error: 'internal', message: msg });
+      }
     },
   );
 }

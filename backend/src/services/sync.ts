@@ -86,11 +86,27 @@ export class SyncService {
     return inserted;
   }
 
-  /** Returns events strictly after `sinceReceivedAt` for the account. The
-   *  cursor is the `received_at` timestamp of the last event the client has.
-   *  A null cursor fetches from the beginning. */
-  async pull(accountId: string, sinceReceivedAt: Date | null, limit = 500): Promise<SyncEventRow[]> {
+  /** Returns events strictly after `(sinceReceivedAt, sinceId)` using keyset
+   *  pagination so events sharing an identical transaction `received_at` are
+   *  never dropped across page boundaries. */
+  async pull(
+    accountId: string,
+    sinceReceivedAt: Date | null,
+    limit = 500,
+    sinceId: string | null = null,
+  ): Promise<SyncEventRow[]> {
     const capped = Math.min(Math.max(limit, 1), 2000);
+    const params: unknown[] = [accountId];
+    let cursorClause = '';
+    if (sinceReceivedAt && sinceId) {
+      params.push(sinceReceivedAt, sinceId);
+      cursorClause =
+        "and (date_trunc('milliseconds', received_at), id) > (date_trunc('milliseconds', $2::timestamptz), $3::text)";
+    } else if (sinceReceivedAt) {
+      params.push(sinceReceivedAt);
+      cursorClause =
+        "and date_trunc('milliseconds', received_at) > date_trunc('milliseconds', $2::timestamptz)";
+    }
     const rows = await queryMany<{
       id: string;
       device_id: string;
@@ -106,10 +122,10 @@ export class SyncService {
       `select id, device_id, payload_type, payload, prev_hash, hash, integrity,
               received_at, created_at
          from events
-        where account_id = $1 and received_at > coalesce($2, '-infinity'::timestamptz)
-        order by received_at asc, id asc
+        where account_id = $1 ${cursorClause}
+        order by date_trunc('milliseconds', received_at) asc, id asc
         limit ${capped}`,
-      [accountId, sinceReceivedAt],
+      params,
     );
     return rows.map((r) => ({
       id: r.id,
@@ -166,25 +182,50 @@ export class SyncService {
   }
 
   /** Validates the `integrity` object for payload types where the server
-   *  helps enforce plaintext invariants. */
+   *  enforces plaintext invariants. Shared by SyncService and ResourcesService. */
   private validateIntegrity(event: SyncEventInput): void {
-    if (event.payloadType === 'beneficiary_batch') {
-      const total = Number(event.integrity?.['combined_bps'] ?? NaN);
-      if (!Number.isFinite(total) || total < 0 || total > 10_000) {
-        throw new Error('beneficiary_batch.combined_bps must be between 0 and 10000');
-      }
+    validateIntegrityAssertion(event.payloadType, event.integrity ?? null);
+  }
+}
+
+export function validateIntegrityAssertion(
+  payloadType: string,
+  integrity: Record<string, unknown> | null | undefined,
+): void {
+  if (payloadType === 'beneficiary_batch') {
+    const total = Number(integrity?.['combined_bps'] ?? NaN);
+    if (!Number.isInteger(total) || total < 0 || total > 10_000) {
+      throw new Error('beneficiary_batch.combined_bps must be an integer between 0 and 10000');
     }
-    if (event.payloadType === 'asset') {
-      const bps = Number(event.integrity?.['ownership_bps'] ?? NaN);
-      if (!Number.isFinite(bps) || bps < 0 || bps > 10_000) {
-        throw new Error('asset.ownership_bps must be between 0 and 10000');
-      }
+  }
+  if (payloadType === 'asset') {
+    const bps = Number(integrity?.['ownership_bps'] ?? NaN);
+    if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) {
+      throw new Error('asset.ownership_bps must be an integer between 0 and 10000');
     }
-    if (event.payloadType === 'ledger_event') {
-      const amount = Number(event.integrity?.['amount_ugx'] ?? NaN);
-      if (!Number.isFinite(amount) || amount < 0) {
-        throw new Error('ledger_event.amount_ugx must be a non-negative integer');
-      }
+  }
+  if (payloadType === 'ledger_event') {
+    const amount = Number(integrity?.['amount_ugx'] ?? NaN);
+    if (!Number.isInteger(amount) || amount < 0) {
+      throw new Error('ledger_event.amount_ugx must be a non-negative integer');
+    }
+  }
+  if (payloadType === 'expense' && integrity && 'amount_ugx' in integrity) {
+    const amount = Number(integrity['amount_ugx']);
+    if (!Number.isInteger(amount) || amount < 0) {
+      throw new Error('expense.amount_ugx must be a non-negative integer');
+    }
+  }
+  if (payloadType === 'fx_rate' && integrity && 'ugx_per_unit' in integrity) {
+    const rate = Number(integrity['ugx_per_unit']);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new Error('fx_rate.ugx_per_unit must be positive');
+    }
+  }
+  if (payloadType === 'target_weights' && integrity && 'combined_bps' in integrity) {
+    const bps = Number(integrity['combined_bps']);
+    if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) {
+      throw new Error('target_weights.combined_bps must be between 0 and 10000');
     }
   }
 }

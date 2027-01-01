@@ -8,7 +8,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 /**
@@ -145,14 +145,20 @@ describe('resources REST layer', () => {
       url: '/resources/ledger_event?limit=2',
       headers: h,
     });
-    const firstBody = first.json<{ resources: unknown[]; hasMore: boolean; nextSince: string | null }>();
+    const firstBody = first.json<{
+      resources: unknown[];
+      hasMore: boolean;
+      nextSince: string | null;
+      nextSinceId: string | null;
+    }>();
     expect(firstBody.resources).toHaveLength(2);
     expect(firstBody.hasMore).toBe(true);
     expect(firstBody.nextSince).not.toBeNull();
+    expect(firstBody.nextSinceId).not.toBeNull();
 
     const second = await harness.app.inject({
       method: 'GET',
-      url: `/resources/ledger_event?limit=2&since=${encodeURIComponent(firstBody.nextSince!)}`,
+      url: `/resources/ledger_event?limit=2&since=${encodeURIComponent(firstBody.nextSince!)}&sinceId=${encodeURIComponent(firstBody.nextSinceId!)}`,
       headers: h,
     });
     const secondBody = second.json<{ resources: unknown[]; hasMore: boolean }>();

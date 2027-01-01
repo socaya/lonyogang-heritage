@@ -97,6 +97,7 @@ class ResourcePublisher {
     Map<String, dynamic>? integrity,
     required SecretKey vaultKey,
     required String deviceId,
+    SecretKey? contentKey,
   }) async {
     try {
       final restKind = _restKind(kind);
@@ -111,9 +112,9 @@ class ResourcePublisher {
             kind: restKind, id: id, deviceId: deviceId);
         return;
       }
-      final contentKey = await SyncOutbox.deriveContentKey(vaultKey);
+      final effectiveKey = contentKey ?? await SyncOutbox.deriveContentKey(vaultKey);
       final ciphertext = await VaultCrypto.encryptBytes(
-          utf8.encode(jsonEncode(payload)), contentKey);
+          utf8.encode(jsonEncode(payload)), effectiveKey);
       await remote.putResource(
         kind: restKind,
         id: id,

@@ -9,6 +9,7 @@ import 'package:open_filex/open_filex.dart';
 import '../core/design.dart';
 import '../data/portfolio_store.dart';
 import '../domain/models.dart';
+import 'components.dart';
 import 'forms.dart' show kOtherSentinel, parseDecimalAmount, requireDecimalAmount;
 import 'widgets.dart';
 
@@ -74,34 +75,29 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             floatingActionButton: FloatingActionButton.extended(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => ExpenseForm(store: widget.store))),
-              backgroundColor: LG.gold,
+              backgroundColor: LG.navy,
               foregroundColor: LG.white,
+              elevation: 0,
               icon: const Icon(Icons.add),
               label: const Text('New expense'),
             ),
             body: SafeArea(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 10, 22, 100),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 100),
                 children: [
                   const PageHeading('Daily expenses',
-                      subtitle:
-                          'Record every purchase, attach the receipt, track the month.'),
+                      hint:
+                          'Record purchases, optionally link a funding account, and attach encrypted receipts.'),
                   Row(children: [
                     Expanded(
                         child: _SummaryTile(
                             label: 'Today',
-                            value: LG.money(todaysTotal, compact: true),
-                            icon: Icons.today_outlined,
-                            tint: LG.goldSoft,
-                            iconColor: LG.gold)),
-                    const SizedBox(width: 12),
+                            value: LG.money(todaysTotal, compact: true))),
+                    const SizedBox(width: 10),
                     Expanded(
                         child: _SummaryTile(
                             label: 'This month',
-                            value: LG.money(monthsTotal, compact: true),
-                            icon: Icons.calendar_month_outlined,
-                            tint: LG.sageSoft,
-                            iconColor: LG.sage)),
+                            value: LG.money(monthsTotal, compact: true))),
                   ]),
                   const SizedBox(height: 22),
                   if (categories.isNotEmpty)
@@ -150,36 +146,29 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 class _SummaryTile extends StatelessWidget {
   final String label;
   final String value;
-  final IconData icon;
-  final Color tint;
-  final Color iconColor;
   const _SummaryTile({
     required this.label,
     required this.value,
-    required this.icon,
-    required this.tint,
-    required this.iconColor,
   });
   @override
   Widget build(BuildContext context) => SoftCard(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                  color: tint, borderRadius: BorderRadius.circular(10)),
-              child: Icon(icon, size: 17, color: iconColor)),
-          const SizedBox(height: 12),
-          Text(label, style: const TextStyle(color: LG.muted, fontSize: 12.5)),
-          const SizedBox(height: 4),
+          Text(label.toUpperCase(),
+              style: const TextStyle(
+                  color: LG.muted,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7)),
+          const SizedBox(height: 6),
           FittedBox(
               alignment: Alignment.centerLeft,
               child: Text(value,
                   style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -.3))),
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                      fontFeatures: LG.tabular))),
         ]),
       );
 }
@@ -194,20 +183,15 @@ class _ExpenseTile extends StatelessWidget {
     final subtitle = [
       if (expense.category.isNotEmpty) expense.category,
       if (expense.merchant.isNotEmpty) expense.merchant,
+      if (expense.paymentMethod.isNotEmpty) expense.paymentMethod,
       LG.date(expense.occurredAt),
     ].join(' · ');
     return SoftCard(
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => ExpenseForm(store: store, existing: expense))),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       child: Row(children: [
-        Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-                color: LG.goldSoft, borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.receipt_long_outlined,
-                color: LG.gold, size: 22)),
+        const Icon(Icons.receipt_long_outlined, color: LG.muted, size: 19),
         const SizedBox(width: 12),
         Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -215,37 +199,24 @@ class _ExpenseTile extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
+                  const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 3),
           Text(subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: LG.muted, fontSize: 12.5)),
-          if (expense.paymentMethod.isNotEmpty) ...[
-            const SizedBox(height: 7),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                  color: LG.sageSoft,
-                  borderRadius: BorderRadius.circular(999)),
-              child: Text(expense.paymentMethod,
-                  style: const TextStyle(
-                      color: LG.sage,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ],
+              style: const TextStyle(color: LG.muted, fontSize: 12)),
         ])),
         const SizedBox(width: 10),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Text('- ${LG.money(expense.amountUgx, compact: true)}',
               style: const TextStyle(
                   color: LG.negative,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 14.5)),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  fontFeatures: LG.tabular)),
           if (expense.receipt != null) ...[
-            const SizedBox(height: 4),
-            const Icon(Icons.attachment_rounded, color: LG.sage, size: 15),
+            const SizedBox(height: 3),
+            const Icon(Icons.attachment_rounded, color: LG.muted, size: 14),
           ],
         ]),
       ]),
@@ -458,7 +429,13 @@ class _ExpenseFormState extends State<ExpenseForm> {
                   onGallery: () => _attachFromGallery(),
                   onFile: () => _attachFromFiles(),
                   onPreview: () => _previewReceipt(),
-                  onClear: () => setState(() => receipt = null),
+                  onClear: () async {
+                    final old = receipt;
+                    setState(() => receipt = null);
+                    if (old != null && old != widget.existing?.receipt) {
+                      await widget.store.deleteAttachmentRef(old);
+                    }
+                  },
                 ),
               ),
               FormFieldBlock(
@@ -477,6 +454,14 @@ class _ExpenseFormState extends State<ExpenseForm> {
                     onPressed: busy
                         ? null
                         : () async {
+                            final confirmed = await confirmActionSheet(
+                              context,
+                              title: 'Delete expense?',
+                              consequence:
+                                  'Removes this expense record and its receipt from this device. If it drew from a linked account, that balance will be restored.',
+                              confirmLabel: 'Delete expense',
+                            );
+                            if (!confirmed || !context.mounted) return;
                             await widget.store
                                 .removeExpense(widget.existing!.id);
                             if (context.mounted) Navigator.pop(context);
@@ -541,14 +526,11 @@ class _ExpenseFormState extends State<ExpenseForm> {
   Future<void> _ingestFile(String path, String name, {String? mime}) async {
     final bytes = await File(path).readAsBytes();
     final guessedMime = mime ?? _guessMime(name);
-    // Reuse the same encrypted AttachmentStore DocumentDetailScreen
-    // uses, keyed on a per-expense pseudo-document id.
-    final ref = await widget.store.attachments.write(
-      documentId: 'expense-${widget.existing?.id ?? makeId()}',
+    final ref = await widget.store.writeExpenseReceipt(
+      expenseId: widget.existing?.id ?? makeId(),
       bytes: bytes,
       filename: name,
       mimeType: guessedMime,
-      key: widget.store.vault.activeKey,
     );
     if (!mounted) return;
     setState(() => receipt = ref);

@@ -103,23 +103,18 @@ class _HomeScreenState extends State<HomeScreen> {
       Row(children: [
         Expanded(
             child: _StatCard(
-                label: 'Total assets',
+                label: 'Gross assets',
                 value: _maskBalances
                     ? 'UGX •••'
-                    : LG.money(total.grossAssets, compact: true),
-                icon: Icons.account_balance_wallet_outlined,
-                tint: LG.sageSoft,
-                iconColor: LG.sage)),
-        const SizedBox(width: 12),
+                    : LG.money(total.grossAssets, compact: true))),
+        const SizedBox(width: 10),
         Expanded(
             child: _StatCard(
-                label: 'Total liabilities',
+                label: 'Liabilities',
                 value: _maskBalances
                     ? 'UGX •••'
                     : LG.money(total.liabilities, compact: true),
-                icon: Icons.trending_down_rounded,
-                tint: LG.goldSoft,
-                iconColor: LG.gold)),
+                valueColor: total.liabilities > 0 ? LG.negative : null)),
       ]),
       const SizedBox(height: 24),
       SectionTitle('Wealth composition',
@@ -186,11 +181,7 @@ class _NetWorthHero extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(LG.r),
-          gradient: const LinearGradient(
-            colors: [LG.navy, LG.navyDark],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: LG.navy,
         ),
         padding: const EdgeInsets.fromLTRB(20, 20, 16, 22),
         child: Column(
@@ -199,10 +190,17 @@ class _NetWorthHero extends StatelessWidget {
             Row(children: [
               const Text('TOTAL NET WORTH',
                   style: TextStyle(
-                      color: Color(0xFFC3D3D6),
+                      color: Color(0xFFAABBC2),
                       fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.3)),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1)),
+              const SizedBox(width: 4),
+              InfoHint(
+                title: 'Total net worth',
+                message: subtitle,
+                color: const Color(0xFFAABBC2),
+                size: 14,
+              ),
               const Spacer(),
               IconButton(
                 tooltip: masked ? 'Reveal' : 'Hide',
@@ -211,50 +209,25 @@ class _NetWorthHero extends StatelessWidget {
                     masked
                         ? Icons.visibility_outlined
                         : Icons.visibility_off_outlined,
-                    color: const Color(0xFFC3D3D6),
-                    size: 20),
+                    color: const Color(0xFFAABBC2),
+                    size: 19),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(),
               ),
             ]),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Text(netWorth,
                   style: const TextStyle(
-                      fontSize: 36,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
                       color: Colors.white,
-                      letterSpacing: -.6)),
+                      letterSpacing: -0.5,
+                      fontFeatures: LG.tabular)),
             ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                    color: LG.gold.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(999)),
-                child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.shield_moon_outlined,
-                      color: LG.gold, size: 11),
-                  SizedBox(width: 4),
-                  Text('Heritage Portfolio',
-                      style: TextStyle(
-                          color: LG.gold,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800)),
-                ]),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(subtitle,
-                    style: const TextStyle(
-                        fontSize: 11.5, color: Color(0xFFB9C9CF))),
-              ),
-            ]),
           ],
         ),
       ),
@@ -266,46 +239,35 @@ class _NetWorthHero extends StatelessWidget {
 class _StatCard extends StatelessWidget {
   final String label;
   final String value;
-  final IconData icon;
-  final Color tint;
-  final Color iconColor;
+  final Color? valueColor;
   const _StatCard({
     required this.label,
     required this.value,
-    required this.icon,
-    required this.tint,
-    required this.iconColor,
+    this.valueColor,
   });
 
   @override
   Widget build(BuildContext context) => SoftCard(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                    color: tint,
-                    borderRadius: BorderRadius.circular(10)),
-                child: Icon(icon, size: 17, color: iconColor),
-              ),
-              const Spacer(),
-            ]),
-            const SizedBox(height: 14),
-            Text(label,
-                style:
-                    const TextStyle(color: LG.muted, fontSize: 12.5)),
+            Text(label.toUpperCase(),
+                style: const TextStyle(
+                    color: LG.muted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7)),
             const SizedBox(height: 6),
             FittedBox(
               alignment: Alignment.centerLeft,
               child: Text(value,
-                  style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -.3)),
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: valueColor ?? LG.navy,
+                      letterSpacing: -0.2,
+                      fontFeatures: LG.tabular)),
             ),
           ],
         ),
@@ -368,18 +330,16 @@ class HomeRecentActivity extends StatelessWidget {
         child:const Text('View all'))),
       ...recent.map((e)=>Padding(padding:const EdgeInsets.only(bottom:8),
         child:SoftCard(onTap:()=>push(context,TransactionDetailScreen(store:store,event:e)),
-          padding:const EdgeInsets.symmetric(horizontal:14,vertical:14),
+          padding:const EdgeInsets.symmetric(horizontal:14,vertical:12),
           child:Row(children:[
-            Container(width:40,height:40,decoration:BoxDecoration(color:LG.sageSoft,
-              borderRadius:BorderRadius.circular(12)),
-              child:const Icon(Icons.receipt_long_outlined,color:LG.sage,size:20)),
+            const Icon(Icons.receipt_long_outlined,color:LG.muted,size:18),
             const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(e.description,maxLines:1,overflow:TextOverflow.ellipsis,
-                style:const TextStyle(fontWeight:FontWeight.w700,fontSize:14)),
+                style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14)),
               Text('${e.kind.name} · ${LG.date(e.occurredAt)}',
-                style:const TextStyle(color:LG.muted,fontSize:11)),
+                style:const TextStyle(color:LG.muted,fontSize:11.5)),
             ])),Text(LG.money(e.amountUgx,compact:true),
-              style:const TextStyle(fontWeight:FontWeight.w800,fontSize:13)),
+              style:const TextStyle(fontWeight:FontWeight.w700,fontSize:13.5,fontFeatures:LG.tabular)),
             const SizedBox(width:6),const Icon(Icons.chevron_right,color:LG.muted,size:18),
           ])))),
     ]);
@@ -391,14 +351,25 @@ class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({super.key,required this.store});
   @override State<PortfolioScreen> createState()=>_PortfolioScreenState();
 }
+enum _PortfolioSort { valueDesc, nameAsc, dateDesc }
+
 class _PortfolioScreenState extends State<PortfolioScreen> {
   AssetKind? filter;
+  _PortfolioSort sort = _PortfolioSort.valueDesc;
   @override
   Widget build(BuildContext context) {
     final assets = widget.store.state.assets
         .where((x) =>
             !x.archived && (filter == null || x.kind == filter))
         .toList();
+    switch (sort) {
+      case _PortfolioSort.valueDesc:
+        assets.sort((a, b) => b.attributableUgx.compareTo(a.attributableUgx));
+      case _PortfolioSort.nameAsc:
+        assets.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case _PortfolioSort.dateDesc:
+        assets.sort((a, b) => b.valuedAt.compareTo(a.valuedAt));
+    }
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
@@ -431,11 +402,25 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             ],
           ]),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 18),
         Row(children: [
           Expanded(
               child: Text('${assets.length} assets',
                   style: Theme.of(context).textTheme.titleMedium)),
+          PopupMenuButton<_PortfolioSort>(
+            tooltip: 'Sort assets',
+            initialValue: sort,
+            onSelected: (v) => setState(() => sort = v),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: _PortfolioSort.valueDesc, child: Text('Highest value')),
+              PopupMenuItem(value: _PortfolioSort.nameAsc, child: Text('Name (A–Z)')),
+              PopupMenuItem(value: _PortfolioSort.dateDesc, child: Text('Recently valued')),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Icon(Icons.sort, size: 18, color: LG.muted),
+            ),
+          ),
           Text(
               LG.money(
                   assets.fold<int>(0, (n, a) => n + a.attributableUgx),
@@ -474,116 +459,248 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 }
 
 class AssetDetails extends StatelessWidget {
-  final PortfolioStore store;final WealthAsset asset;
-  const AssetDetails({super.key,required this.store,required this.asset});
-  @override Widget build(BuildContext context) {
-    final linked=store.state.liabilities.where((x)=>!x.archived&&x.propertyId==asset.id).toList();
-    return ScreenPage(title:'Asset details',children:[
-      Row(children:[Icon(assetIcon(asset.kind),color:LG.sage),const SizedBox(width:10),
-        Expanded(child:Text(asset.name,style:Theme.of(context).textTheme.titleLarge))]),
-      const SizedBox(height:20),SoftCard(color:LG.sageSoft,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('YOUR ATTRIBUTABLE VALUE',style:TextStyle(color:LG.sage,fontSize:11,fontWeight:FontWeight.w800)),
-        const SizedBox(height:10),Text(LG.money(asset.attributableUgx),style:Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height:8),Pill(asset.status.name),
-      ])),const SizedBox(height:16),SoftCard(child:Column(children:[
-        InfoLabel(label:'Asset class',value:assetTitle(asset.kind)),
-        InfoLabel(label:'Category',value:asset.category.isEmpty?'Not specified':asset.category),
-        InfoLabel(label:'Full estimated / stated value',value:LG.money(asset.valueUgx)),
-        InfoLabel(label:'Economic ownership',value:'${(asset.ownershipBps/100).toStringAsFixed(2)}%'),
-        InfoLabel(label:'Valuation as of',value:LG.date(asset.valuedAt)),
-        InfoLabel(label:'Recorded value source',value:asset.status.name),
-        if(asset.costUgx>0)InfoLabel(label:'Original cost',value:LG.money(asset.costUgx)),
-        if(asset.institution.isNotEmpty)InfoLabel(label:'Institution',value:asset.institution),
-        if(asset.location.isNotEmpty)InfoLabel(label:'Location',value:asset.location),
-      ])),
-      if(asset.kind==AssetKind.property)...[
-        const SizedBox(height:18),const SectionTitle('Property equity'),
-        SoftCard(child:Column(children:[InfoLabel(label:'Owned property value',value:LG.money(asset.attributableUgx)),
-          InfoLabel(label:'Linked mortgage debt',value:LG.money(linked.fold<int>(0,(a,x)=>a+x.outstandingUgx))),
-          const Divider(),InfoLabel(label:'Property equity',value:LG.money(propertyEquity(asset,store.state.liabilities)))])),
-        const SizedBox(height:8),const Text('Mortgage balances are deducted once in consolidated net worth.',
-          style:TextStyle(color:LG.muted,fontSize:11)),
-      ],
-      if(asset.notes.isNotEmpty)...[const SizedBox(height:18),const SectionTitle('Notes'),SoftCard(child:Text(asset.notes))],
-      const SizedBox(height:16),SoftCard(onTap:()=>push(context,ValuationHistoryScreen(store:store,asset:asset)),
-        child:const Row(children:[Icon(Icons.history,color:LG.sage),SizedBox(width:12),
-          Expanded(child:Text('Valuation history',style:TextStyle(fontWeight:FontWeight.w700))),
-          Icon(Icons.chevron_right,color:LG.muted)])),
-      const SizedBox(height:10),SoftCard(onTap:()=>push(context,AssetPerformanceScreen(store:store,asset:asset)),
-        child:const Row(children:[Icon(Icons.insights_outlined,color:LG.sage),SizedBox(width:12),
-          Expanded(child:Text('Performance',style:TextStyle(fontWeight:FontWeight.w700))),
-          Icon(Icons.chevron_right,color:LG.muted)])),
-      if(asset.kind==AssetKind.property)...[const SizedBox(height:10),
-        SoftCard(onTap:()=>push(context,RentalIncomeScreen(store:store)),child:const Row(children:[
-          Icon(Icons.real_estate_agent_outlined,color:LG.sage),SizedBox(width:12),
-          Expanded(child:Text('Recorded property income',style:TextStyle(fontWeight:FontWeight.w700))),
-          Icon(Icons.chevron_right,color:LG.muted)]))],
-      const SizedBox(height: 18),
-      AttachmentsBlock(
-        title: 'Statements & documents',
-        helpText:
-            'Keep account statements, title deeds and reports with the asset. Stored encrypted on this device.',
-        store: store,
-        attachments: asset.attachments,
-        onAdd: ({required bytes, required filename, required mimeType}) =>
-            store.addAssetAttachment(
-                assetId: asset.id,
-                bytes: bytes,
-                filename: filename,
-                mimeType: mimeType),
-        onRemove: (i) => store.removeAssetAttachment(asset.id, i),
-      ),
-      if (asset.interestFrequency != InterestFrequency.none ||
-          asset.kind == AssetKind.investment ||
-          asset.kind == AssetKind.savings) ...[
-        const SizedBox(height: 18),
-        const SectionTitle('Quick actions'),
-        Row(children: [
-          Expanded(
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: LG.sage,
-                  foregroundColor: LG.white),
-              onPressed: () =>
-                  _recordInterestSheet(context, store, asset),
-              icon: const Icon(Icons.percent_rounded),
-              label: const Text('Record interest'),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: LG.gold,
-                  foregroundColor: LG.white),
-              onPressed: () =>
-                  _recordDepositSheet(context, store, asset),
-              icon: const Icon(Icons.north_east_rounded),
-              label: const Text('Record deposit'),
-            ),
-          ),
-        ]),
-        if (asset.interestFrequency != InterestFrequency.none &&
-            asset.interestRateBps > 0) ...[
+  final PortfolioStore store;
+  final WealthAsset asset;
+  const AssetDetails({super.key, required this.store, required this.asset});
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: store,
+      builder: (context, _) {
+        final current = store.state.assets
+            .where((a) => a.id == asset.id)
+            .firstOrNull ?? asset;
+        final linked = store.state.liabilities
+            .where((x) => !x.archived && x.propertyId == current.id)
+            .toList();
+        final linkedEvents = store.state.events
+            .where((e) => e.assetId == current.id && e.kind != EventKind.reversal)
+            .toList()
+          ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+        return ScreenPage(title: 'Asset details', children: [
+          Row(children: [
+            Icon(assetIcon(current.kind), color: LG.sage),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(current.name,
+                    style: Theme.of(context).textTheme.titleLarge))
+          ]),
+          const SizedBox(height: 20),
+          SoftCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      const Text('ATTRIBUTABLE VALUE',
+                          style: TextStyle(
+                              color: LG.muted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8)),
+                      const Spacer(),
+                      Pill(current.status.name),
+                    ]),
+                    const SizedBox(height: 8),
+                    Text(LG.money(current.attributableUgx),
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineMedium
+                            ?.copyWith(fontFeatures: LG.tabular)),
+                  ])),
+          const SizedBox(height: 16),
+          SoftCard(
+              child: Column(children: [
+            InfoLabel(label: 'Asset class', value: assetTitle(current.kind)),
+            InfoLabel(
+                label: 'Category',
+                value: current.category.isEmpty
+                    ? 'Not specified'
+                    : current.category),
+            InfoLabel(
+                label: 'Full estimated / stated value',
+                value: LG.money(current.valueUgx)),
+            InfoLabel(
+                label: 'Economic ownership',
+                value: '${(current.ownershipBps / 100).toStringAsFixed(2)}%'),
+            InfoLabel(label: 'Valuation as of', value: LG.date(current.valuedAt)),
+            InfoLabel(label: 'Recorded value source', value: current.status.name),
+            if (current.costUgx > 0)
+              InfoLabel(label: 'Original cost', value: LG.money(current.costUgx)),
+            if (current.institution.isNotEmpty)
+              InfoLabel(label: 'Institution', value: current.institution),
+            if (current.accountNumber.isNotEmpty)
+              InfoLabel(label: 'Account reference', value: current.accountNumber),
+            if (current.location.isNotEmpty)
+              InfoLabel(label: 'Location', value: current.location),
+          ])),
+          if (current.kind == AssetKind.property) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Property equity'),
+            SoftCard(
+                child: Column(children: [
+              InfoLabel(
+                  label: 'Owned property value',
+                  value: LG.money(current.attributableUgx)),
+              InfoLabel(
+                  label: 'Linked mortgage debt',
+                  value: LG.money(linked.fold<int>(
+                      0, (a, x) => a + x.attributableUgx))),
+              const Divider(),
+              InfoLabel(
+                  label: 'Property equity',
+                  value:
+                      LG.money(propertyEquity(current, store.state.liabilities)))
+            ])),
+            const SizedBox(height: 8),
+            const Text(
+                'Mortgage balances are deducted once in consolidated net worth.',
+                style: TextStyle(color: LG.muted, fontSize: 11)),
+          ],
+          if (current.notes.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Notes'),
+            SoftCard(child: Text(current.notes))
+          ],
+          const SizedBox(height: 16),
+          SoftCard(
+              onTap: () =>
+                  push(context, ValuationHistoryScreen(store: store, asset: current)),
+              child: const Row(children: [
+                Icon(Icons.history, color: LG.sage),
+                SizedBox(width: 12),
+                Expanded(
+                    child: Text('Valuation history',
+                        style: TextStyle(fontWeight: FontWeight.w700))),
+                Icon(Icons.chevron_right, color: LG.muted)
+              ])),
           const SizedBox(height: 10),
-          Text(
-              '${interestFrequencyLabel(asset.interestFrequency)} • ${(asset.interestRateBps / 100).toStringAsFixed(2)}% → estimated ${LG.money(asset.projectedPeriodInterestUgx)} per period',
-              style: const TextStyle(color: LG.muted, fontSize: 13)),
-        ],
-      ],
-      const SizedBox(height:24),ElevatedButton.icon(onPressed:()=>push(context,
-        AssetForm(store:store,kind:asset.kind,existing:asset)),icon:const Icon(Icons.edit_outlined),label:const Text('Edit asset')),
-      const SizedBox(height:10),TextButton(onPressed:()=>confirmArchive(context,()=>store.archiveAsset(asset)),
-        child:const Text('Archive asset',style:TextStyle(color:LG.negative))),
-    ]);
-  }
+          SoftCard(
+              onTap: () =>
+                  push(context, AssetPerformanceScreen(store: store, asset: current)),
+              child: const Row(children: [
+                Icon(Icons.insights_outlined, color: LG.sage),
+                SizedBox(width: 12),
+                Expanded(
+                    child: Text('Performance',
+                        style: TextStyle(fontWeight: FontWeight.w700))),
+                Icon(Icons.chevron_right, color: LG.muted)
+              ])),
+          if (current.kind == AssetKind.property) ...[
+            const SizedBox(height: 10),
+            SoftCard(
+                onTap: () => push(context, RentalIncomeScreen(store: store)),
+                child: const Row(children: [
+                  Icon(Icons.real_estate_agent_outlined, color: LG.sage),
+                  SizedBox(width: 12),
+                  Expanded(
+                      child: Text('Recorded property income',
+                          style: TextStyle(fontWeight: FontWeight.w700))),
+                  Icon(Icons.chevron_right, color: LG.muted)
+                ]))
+          ],
+          if (linkedEvents.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            SectionTitle('Linked transactions (${linkedEvents.length})'),
+            ...linkedEvents.take(5).map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SoftCard(
+                    onTap: () => push(
+                        context, TransactionDetailScreen(store: store, event: e)),
+                    child: Row(children: [
+                      const Icon(Icons.receipt_long_outlined,
+                          color: LG.sage, size: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(e.description,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700, fontSize: 13)),
+                              Text('${e.kind.name} · ${LG.date(e.occurredAt)}',
+                                  style: const TextStyle(
+                                      color: LG.muted, fontSize: 11)),
+                            ]),
+                      ),
+                      Text(LG.money(e.amountUgx, compact: true),
+                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ]),
+                  ),
+                )),
+          ],
+          const SizedBox(height: 18),
+          AttachmentsBlock(
+            title: 'Statements & documents',
+            helpText:
+                'Keep account statements, title deeds and reports with the asset. Stored encrypted on this device.',
+            store: store,
+            attachments: current.attachments,
+            onAdd: ({required bytes, required filename, required mimeType}) =>
+                store.addAssetAttachment(
+                    assetId: current.id,
+                    bytes: bytes,
+                    filename: filename,
+                    mimeType: mimeType),
+            onRemove: (i) => store.removeAssetAttachment(current.id, i),
+          ),
+          if (current.interestFrequency != InterestFrequency.none ||
+              current.kind == AssetKind.investment ||
+              current.kind == AssetKind.savings) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Quick actions'),
+            Row(children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: LG.sage, foregroundColor: LG.white),
+                  onPressed: () =>
+                      _recordInterestSheet(context, store, current),
+                  icon: const Icon(Icons.percent_rounded),
+                  label: const Text('Record interest'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: LG.gold, foregroundColor: LG.white),
+                  onPressed: () =>
+                      _recordDepositSheet(context, store, current),
+                  icon: const Icon(Icons.north_east_rounded),
+                  label: const Text('Record deposit'),
+                ),
+              ),
+            ]),
+            if (current.interestFrequency != InterestFrequency.none &&
+                current.interestRateBps > 0) ...[
+              const SizedBox(height: 10),
+              Text(
+                  '${interestFrequencyLabel(current.interestFrequency)} • ${(current.interestRateBps / 100).toStringAsFixed(2)}% → estimated ${LG.money(current.projectedPeriodInterestUgx)} per period',
+                  style: const TextStyle(color: LG.muted, fontSize: 13)),
+            ],
+          ],
+          const SizedBox(height: 24),
+          ElevatedButton.icon(
+              onPressed: () => push(
+                  context,
+                  AssetForm(
+                      store: store, kind: current.kind, existing: current)),
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Edit asset')),
+          const SizedBox(height: 10),
+          TextButton(
+              onPressed: () =>
+                  confirmArchive(context, () => store.archiveAsset(current)),
+              child: const Text('Archive asset',
+                  style: TextStyle(color: LG.negative))),
+        ]);
+      });
 }
 
 /// Bottom sheet that posts an interest LedgerEvent against [asset]. The
 /// amount pre-fills from the asset's stored rate × attributable value so
 /// a one-tap "accept" works for routine entries; users can override.
 Future<void> _recordInterestSheet(
-    BuildContext context, PortfolioStore store, WealthAsset asset) {
+    BuildContext context, PortfolioStore store, WealthAsset asset) async {
   final amount = TextEditingController(
       text: asset.projectedPeriodInterestUgx > 0
           ? asset.projectedPeriodInterestUgx.toString()
@@ -592,7 +709,8 @@ Future<void> _recordInterestSheet(
   DateTime day = DateTime.now();
   final key = GlobalKey<FormState>();
   bool busy = false;
-  return showModalBottomSheet<void>(
+  try {
+    await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -698,19 +816,23 @@ Future<void> _recordInterestSheet(
       });
     },
   );
+  } finally {
+    amount.dispose();
+    notes.dispose();
+  }
 }
 
 /// Bottom sheet that posts a contribution LedgerEvent AND bumps the
-/// asset's current value by the deposit amount. Keeps the mental model
-/// simple: "deposit" = money in + valuation rises by the same amount.
+/// asset's current value by the deposit amount.
 Future<void> _recordDepositSheet(
-    BuildContext context, PortfolioStore store, WealthAsset asset) {
+    BuildContext context, PortfolioStore store, WealthAsset asset) async {
   final amount = TextEditingController();
   final notes = TextEditingController();
   DateTime day = DateTime.now();
   final key = GlobalKey<FormState>();
   bool busy = false;
-  return showModalBottomSheet<void>(
+  try {
+    await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -821,33 +943,85 @@ Future<void> _recordDepositSheet(
       });
     },
   );
+  } finally {
+    amount.dispose();
+    notes.dispose();
+  }
 }
 
 class DebtsScreen extends StatelessWidget {
   final PortfolioStore store;
-  const DebtsScreen({super.key,required this.store});
-  @override Widget build(BuildContext context) {
-    final debts=store.state.liabilities.where((x)=>!x.archived).toList();
-    return ScreenPage(title:'Liabilities',subtitle:'Track loans and mortgages separately from assets.',children:[
-      SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('TOTAL OUTSTANDING',style:TextStyle(color:Colors.white70,fontSize:12)),
-        const SizedBox(height:8),Text(LG.money(store.totals.liabilities),style:const TextStyle(fontSize:27,color:Colors.white,fontWeight:FontWeight.w800))])),
-      const SizedBox(height:18),
-      if(debts.isEmpty)const EmptySection(title:'No liabilities recorded',detail:'Add loans and mortgages for an accurate net-worth view.')
-      else ...debts.map((d)=>Padding(padding:const EdgeInsets.only(bottom:10),
-        child:Semantics(container:true,button:true,
-          label:'${d.name}. Outstanding ${LG.money(d.outstandingUgx)}. As of ${LG.date(d.asOf)}.',
-          child:SoftCard(
-          onTap:()=>push(context,LiabilityDetailScreen(store:store,liability:d)),
-          child:Column(children:[Row(children:[const Icon(Icons.account_balance_outlined,color:LG.sage),const SizedBox(width:12),
-            Expanded(child:Text(d.name,style:const TextStyle(fontWeight:FontWeight.w700))),
-            Text(LG.money(d.outstandingUgx,compact:true),style:const TextStyle(fontWeight:FontWeight.w800)),
-            const SizedBox(width:6),const Icon(Icons.chevron_right,color:LG.muted,size:18)]),
-            const SizedBox(height:8),InfoLabel(label:'As of',value:LG.date(d.asOf))]))))),
-      const SizedBox(height:18),ElevatedButton.icon(onPressed:()=>push(context,LiabilityForm(store:store)),
-        icon:const Icon(Icons.add),label:const Text('Add liability')),
-    ]);
-  }
+  const DebtsScreen({super.key, required this.store});
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: store,
+      builder: (context, _) {
+        final debts =
+            store.state.liabilities.where((x) => !x.archived).toList();
+        return ScreenPage(
+            title: 'Liabilities',
+            subtitle: 'Track loans and mortgages separately from assets.',
+            children: [
+              SoftCard(
+                  color: LG.navy,
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('TOTAL OUTSTANDING',
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        Text(LG.money(store.totals.liabilities),
+                            style: const TextStyle(
+                                fontSize: 27,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800))
+                      ])),
+              const SizedBox(height: 18),
+              if (debts.isEmpty)
+                const EmptySection(
+                    title: 'No liabilities recorded',
+                    detail:
+                        'Add loans and mortgages for an accurate net-worth view.')
+              else
+                ...debts.map((d) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Semantics(
+                        container: true,
+                        button: true,
+                        label:
+                            '${d.name}. Outstanding ${LG.money(d.attributableUgx)}. As of ${LG.date(d.asOf)}.',
+                        child: SoftCard(
+                            onTap: () => push(
+                                context,
+                                LiabilityDetailScreen(
+                                    store: store, liability: d)),
+                            child: Column(children: [
+                              Row(children: [
+                                const Icon(Icons.account_balance_outlined,
+                                    color: LG.sage),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                    child: Text(d.name,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700))),
+                                Text(LG.money(d.attributableUgx, compact: true),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800)),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.chevron_right,
+                                    color: LG.muted, size: 18)
+                              ]),
+                              const SizedBox(height: 8),
+                              InfoLabel(label: 'As of', value: LG.date(d.asOf))
+                            ]))))),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                  onPressed: () => push(context, LiabilityForm(store: store)),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add liability')),
+            ]);
+      });
 }
 
 class ReportsScreen extends StatelessWidget {
@@ -933,35 +1107,140 @@ class ReturnsList extends StatelessWidget {
   }
 }
 
-class TransactionsScreen extends StatelessWidget {
+class TransactionsScreen extends StatefulWidget {
   final PortfolioStore store;
-  const TransactionsScreen({super.key,required this.store});
-  @override Widget build(BuildContext context) {
-    final events=[...store.state.events]..sort((a,b)=>b.occurredAt.compareTo(a.occurredAt));
-    return ScreenPage(title:'Transactions',subtitle:'A record of money movements and income.',children:[
-      if(events.isEmpty)const EmptySection(title:'No transactions yet',detail:'Add contributions, income, rental receipts or expenses.')
-      else ...events.map((e){
-        final reversed=eventIsReversed(e,events);
-        final label='${e.description}. ${e.kind.name}. ${LG.money(e.amountUgx)}. ${LG.date(e.occurredAt)}.'
-          '${reversed?' Reversed.':''}';
-        return Padding(padding:const EdgeInsets.only(bottom:8),child:Semantics(
-          container:true,button:true,label:label,
-          child:SoftCard(onTap:()=>push(context,TransactionDetailScreen(store:store,event:e)),
-            child:Row(children:[
-            Icon(e.kind==EventKind.reversal?Icons.undo:Icons.receipt_long_outlined,color:LG.sage),
-            const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text(e.description,style:const TextStyle(fontWeight:FontWeight.w700)),const SizedBox(height:4),
-              Text('${e.kind.name} · ${LG.date(e.occurredAt)}',style:const TextStyle(fontSize:11,color:LG.muted)),
-              if(reversed)const Text('Reversed',style:TextStyle(color:LG.negative,fontSize:11)),
-            ])),Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
-              Text(LG.money(e.amountUgx,compact:true),style:const TextStyle(fontWeight:FontWeight.w800)),
-              const SizedBox(height:4),
-              const Icon(Icons.chevron_right,color:LG.muted,size:18),
-            ])]))));}),
-      const SizedBox(height:18),ElevatedButton.icon(onPressed:()=>push(context,EventForm(store:store)),
-        icon:const Icon(Icons.add),label:const Text('Record transaction')),
-    ]);
+  const TransactionsScreen({super.key, required this.store});
+  @override
+  State<TransactionsScreen> createState() => _TransactionsScreenState();
+}
+
+class _TransactionsScreenState extends State<TransactionsScreen> {
+  final _search = TextEditingController();
+  EventKind? _kindFilter;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: widget.store,
+      builder: (context, _) {
+        final q = _search.text.trim().toLowerCase();
+        final all = [...widget.store.state.events]
+          ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+        final events = all.where((e) {
+          if (_kindFilter != null && e.kind != _kindFilter) return false;
+          if (q.isEmpty) return true;
+          return e.description.toLowerCase().contains(q) ||
+              e.kind.name.toLowerCase().contains(q) ||
+              e.notes.toLowerCase().contains(q);
+        }).toList();
+        return ScreenPage(
+            title: 'Transactions',
+            subtitle: 'A record of money movements and income.',
+            children: [
+              TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search, color: LG.sage),
+                  hintText: 'Filter transactions by description or note',
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    LGFilterChip(
+                      label: 'All',
+                      selected: _kindFilter == null,
+                      onTap: () => setState(() => _kindFilter = null),
+                    ),
+                    const SizedBox(width: 8),
+                    for (final k in EventKind.values) ...[
+                      LGFilterChip(
+                        label: k.name,
+                        selected: _kindFilter == k,
+                        onTap: () => setState(() => _kindFilter = k),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (events.isEmpty)
+                const EmptySection(
+                    title: 'No matching transactions',
+                    detail:
+                        'Add contributions, income, rental receipts or expenses.')
+              else
+                ...events.map((e) {
+                  final reversed = eventIsReversed(e, all);
+                  final label =
+                      '${e.description}. ${e.kind.name}. ${LG.money(e.amountUgx)}. ${LG.date(e.occurredAt)}.'
+                      '${reversed ? ' Reversed.' : ''}';
+                  return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Semantics(
+                          container: true,
+                          button: true,
+                          label: label,
+                          child: SoftCard(
+                              onTap: () => push(
+                                  context,
+                                  TransactionDetailScreen(
+                                      store: widget.store, event: e)),
+                              child: Row(children: [
+                                Icon(
+                                    e.kind == EventKind.reversal
+                                        ? Icons.undo
+                                        : Icons.receipt_long_outlined,
+                                    color: LG.sage),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                      Text(e.description,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700)),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                          '${e.kind.name} · ${LG.date(e.occurredAt)}',
+                                          style: const TextStyle(
+                                              fontSize: 11, color: LG.muted)),
+                                      if (reversed)
+                                        const Text('Reversed',
+                                            style: TextStyle(
+                                                color: LG.negative,
+                                                fontSize: 11)),
+                                    ])),
+                                Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(LG.money(e.amountUgx, compact: true),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w800)),
+                                      const SizedBox(height: 4),
+                                      const Icon(Icons.chevron_right,
+                                          color: LG.muted, size: 18),
+                                    ])
+                              ]))));
+                }),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                  onPressed: () => push(context, EventForm(store: widget.store)),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Record transaction')),
+            ]);
+      });
 }
 
 class MoreScreen extends StatelessWidget {
@@ -1014,9 +1293,10 @@ class MoreScreen extends StatelessWidget {
     ])),const SizedBox(height:18),const PrivacyBanner(),
   ]);
   Widget _moreItem(BuildContext context,IconData icon,String name,Widget target)=>ListTile(
-    contentPadding:EdgeInsets.zero,leading:Icon(icon,color:LG.sage),title:Text(name,
-      style:const TextStyle(fontWeight:FontWeight.w700,fontSize:13)),
-    trailing:const Icon(Icons.chevron_right,color:LG.muted,size:20),onTap:()=>push(context,target));
+    dense:true,
+    contentPadding:EdgeInsets.zero,leading:Icon(icon,color:LG.navy,size:20),title:Text(name,
+      style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14)),
+    trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),onTap:()=>push(context,target));
 }
 
 class ScreenPage extends StatelessWidget {

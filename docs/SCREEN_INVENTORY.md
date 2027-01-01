@@ -1,4 +1,4 @@
-# Screen inventory — Flutter 0.4.0
+# Screen inventory — Flutter 0.4.8
 
 LonyoGang Heritage uses flat Material 3 Theme 1. All screen classes below render native Flutter widgets and reuse the same design tokens in `lib/core/design.dart` and the shared component library in `lib/presentation/components.dart`.
 
@@ -57,9 +57,12 @@ LonyoGang Heritage uses flat Material 3 Theme 1. All screen classes below render
 - I05 `SubscriptionScreen` (information only).
 - I06 `SettingsScreen` for JSON import/export, demo load, destructive Reset portfolio and Data & sync status entry.
 - I10 `runLocalReset` — destructive confirmActionSheet-gated reset invoked from Settings; calls `PortfolioStore.resetLocal` to clear every record, attachment and passphrase.
-- I11 `DataSyncStatusScreen` — counts, last-saved timestamp, encryption state, Remote state (explicitly not connected), unencrypted-export reminder.
-- `UnlockScreen` — gates the UI when a passphrase is set and the vault is locked.
-- `EncryptionSetupScreen` — enables, re-links or removes the passphrase and biometric stash.
+- `DataSyncStatusScreen` (I11) — reads `OnlineScope` automatically; shows counts (including daily expenses, all encrypted attachments, and outbox queue size), last-saved timestamp, encryption state, manual "Sync now", "Sync cross-device key envelope" (`/sync/envelope`), and "Rehydrate from server".
+- `UnlockScreen` — gates the UI when a passphrase is set and the vault is locked (including 60-second background auto-lock and manual Lock).
+- `EncryptionSetupScreen` — enables, locks now, rotates (`changePassphrase`), re-links biometric v2 stash, or removes the passphrase while re-encrypting all attachments.
+- `OnlineAccountScreen` — supports both Sign In and Create Account plus Forgot Password post-onboarding.
+- `BankProvidersScreen` — live provider linking, statement pull, revoke, and pending-import approval into the ledger.
+- `ExpensesScreen` & `ExpenseForm` (`lib/presentation/expenses_screen.dart`) — daily expense tracking with encrypted receipt attachments, linked-asset balance reconciliation, and `confirmActionSheet`-gated deletion; reachable from the `+ Add` sheet and `PortfolioSearchScreen`.
 - `FxRatesScreen` — offline FX reference entries.
 - `ScheduledContributionsScreen`, `ScheduleForm` — recurring contributions with one-tap post-and-advance.
 - `SessionsScreen` (`lib/presentation/sessions_screen.dart`) — lists every device session, shows user-agent + opened/refreshed/revoked timestamps, revokes a session with a confirmActionSheet. Reachable from OnlinePrivacyScreen when an online session is wired.

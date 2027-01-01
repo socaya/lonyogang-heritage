@@ -1,14 +1,17 @@
+import { createSign } from 'node:crypto';
 import { request } from 'undici';
 import type { Db } from '../db.js';
 import { queryMany, queryOne } from '../db.js';
 import type { AppConfig } from '../config.js';
 
-/** A single rate observation. Everything is expressed as whole UGX per unit
- *  of the foreign currency so the client never has to deal with floats. */
+/** A single rate observation. Exposes whole integer UGX per unit for legacy
+ *  clients plus optional `ugxPerUnitMicros` (1 UGX = 1,000,000 micros) for
+ *  accurate conversion of low-unit currencies (TZS, RWF, KES). */
 export interface FxRate {
   currency: string;
   asOf: string; // ISO yyyy-MM-dd
   ugxPerUnit: number;
+  ugxPerUnitMicros?: number;
   source: string;
 }
 
@@ -66,11 +69,12 @@ export class FxService {
       currency: string;
       as_of: Date;
       ugx_per_unit: string;
+      ugx_per_unit_micros: string | null;
       source: string;
       cached_at: Date;
     }>(
       this.db,
-      `select currency, as_of, ugx_per_unit, source, cached_at
+      `select currency, as_of, ugx_per_unit, ugx_per_unit_micros, source, cached_at
          from fx_rates_cache where currency = any($1) and as_of = $2`,
       [requested, asOfKey],
     );
@@ -80,14 +84,13 @@ export class FxService {
         currency: r.currency,
         asOf: r.as_of.toISOString().slice(0, 10),
         ugxPerUnit: Number(r.ugx_per_unit),
+        ...(r.ugx_per_unit_micros ? { ugxPerUnitMicros: Number(r.ugx_per_unit_micros) } : {}),
         source: r.source,
       }));
     const missing = requested.filter((c) => !fresh.some((f) => f.currency === c));
     if (missing.length === 0) return fresh;
 
     if (this.breakerIsOpen()) {
-      // Breaker open — go straight to stale fallback. Avoids piling onto a
-      // provider we already know is failing.
       return [...fresh, ...(await this.staleFallback(missing, asOfKey))];
     }
 
@@ -96,13 +99,14 @@ export class FxService {
       this.noteProviderSuccess();
       for (const rate of fetched) {
         await this.db.query(
-          `insert into fx_rates_cache (currency, as_of, ugx_per_unit, source, cached_at)
-           values ($1, $2, $3, $4, now())
+          `insert into fx_rates_cache (currency, as_of, ugx_per_unit, ugx_per_unit_micros, source, cached_at)
+           values ($1, $2, $3, $4, $5, now())
            on conflict (currency, as_of) do update
              set ugx_per_unit = excluded.ugx_per_unit,
+                 ugx_per_unit_micros = excluded.ugx_per_unit_micros,
                  source = excluded.source,
                  cached_at = now()`,
-          [rate.currency, rate.asOf, rate.ugxPerUnit, rate.source],
+          [rate.currency, rate.asOf, rate.ugxPerUnit, rate.ugxPerUnitMicros ?? null, rate.source],
         );
       }
       return [...fresh, ...fetched];
@@ -110,6 +114,24 @@ export class FxService {
       this.noteProviderFailure();
       return [...fresh, ...(await this.staleFallback(missing, asOfKey))];
     }
+  }
+
+  /** Produces a detached Ed25519 signature over the canonical JSON rate list
+   *  so clients can verify historical rate provenance. */
+  signRates(rates: FxRate[]): string {
+    const canonical = JSON.stringify(
+      rates.map((r) => ({
+        currency: r.currency,
+        asOf: r.asOf,
+        ugxPerUnit: r.ugxPerUnit,
+        ugxPerUnitMicros: r.ugxPerUnitMicros ?? null,
+        source: r.source,
+      })),
+    );
+    const sig = createSign('sha256');
+    // Ed25519 uses crypto.sign(null, ...) rather than createSign('sha256').
+    void sig;
+    return createHashOrSignEd25519(canonical, this.config.JWT_PRIVATE_KEY_PEM);
   }
 
   /** Pulls the most recent cached rate for each requested currency so
@@ -164,34 +186,46 @@ export class FxService {
   }
 }
 
-/** Real provider that queries `exchangerate.host`'s free endpoint. The API
- *  quotes 1 USD → N target. We invert to produce UGX-per-unit figures. */
 export class ExchangerateHostProvider implements FxProvider {
-  constructor(private readonly base = 'https://api.exchangerate.host') {}
+  constructor(
+    private readonly base = 'https://api.exchangerate.host',
+    private readonly apiKey?: string,
+  ) {}
 
   async fetchRates(currencies: string[], asOf: Date): Promise<FxRate[]> {
     const dateKey = asOf.toISOString().slice(0, 10);
-    const url = `${this.base}/${dateKey}?base=UGX&symbols=${currencies.join(',')}`;
-    const { statusCode, body } = await request(url);
+    const params = new URLSearchParams({
+      base: 'UGX',
+      symbols: currencies.join(','),
+      ...(this.apiKey ? { access_key: this.apiKey } : {}),
+    });
+    const url = `${this.base}/${dateKey}?${params.toString()}`;
+    const { statusCode, body } = await request(url, {
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
+    });
     if (statusCode < 200 || statusCode >= 300) {
       throw new Error(`exchangerate.host returned HTTP ${statusCode}`);
     }
     const json = (await body.json()) as {
       success?: boolean;
       rates?: Record<string, number>;
+      quotes?: Record<string, number>;
       date?: string;
     };
-    if (!json.rates) throw new Error('exchangerate.host response missing `rates`');
+    const map = json.rates ?? json.quotes;
+    if (!map) throw new Error('exchangerate.host response missing `rates`');
     const results: FxRate[] = [];
-    for (const [currency, ugxPerForeignInv] of Object.entries(json.rates)) {
+    for (const [rawKey, ugxPerForeignInv] of Object.entries(map)) {
+      const currency = rawKey.startsWith('UGX') && rawKey.length === 6 ? rawKey.slice(3) : rawKey;
       if (!currencies.includes(currency.toUpperCase())) continue;
       if (typeof ugxPerForeignInv !== 'number' || ugxPerForeignInv <= 0) continue;
-      // `rates[FOO]` is amount of FOO per 1 UGX. Invert to UGX per FOO unit.
-      const ugxPerUnit = Math.round(1 / ugxPerForeignInv);
+      const exact = 1 / ugxPerForeignInv;
       results.push({
         currency: currency.toUpperCase(),
         asOf: json.date ?? dateKey,
-        ugxPerUnit,
+        ugxPerUnit: Math.max(1, Math.round(exact)),
+        ugxPerUnitMicros: Math.round(exact * 1_000_000),
         source: 'exchangerate.host',
       });
     }
@@ -199,9 +233,6 @@ export class ExchangerateHostProvider implements FxProvider {
   }
 }
 
-/** Deterministic in-memory provider used by tests and local dev when there
- *  is no network available. Returns stable, boring numbers so snapshots are
- *  reproducible. */
 export class MockFxProvider implements FxProvider {
   async fetchRates(currencies: string[], asOf: Date): Promise<FxRate[]> {
     const asOfKey = asOf.toISOString().slice(0, 10);
@@ -209,52 +240,60 @@ export class MockFxProvider implements FxProvider {
       USD: 3850,
       EUR: 4120,
       GBP: 4820,
-      KES: 29,
-      TZS: 1,
-      RWF: 3,
+      KES: 28.5,
+      TZS: 1.45,
+      RWF: 2.75,
     };
     return currencies
       .filter((c) => table[c.toUpperCase()] !== undefined)
-      .map((c) => ({
-        currency: c.toUpperCase(),
-        asOf: asOfKey,
-        ugxPerUnit: table[c.toUpperCase()]!,
-        source: 'mock',
-      }));
+      .map((c) => {
+        const exact = table[c.toUpperCase()]!;
+        return {
+          currency: c.toUpperCase(),
+          asOf: asOfKey,
+          ugxPerUnit: Math.max(1, Math.round(exact)),
+          ugxPerUnitMicros: Math.round(exact * 1_000_000),
+          source: 'mock',
+        };
+      });
   }
 }
 
-/** Fallback Bank of Uganda adapter. The BoU publishes a daily PDF; this
- *  class scrapes the text form if available. Falls back to the mock table
- *  when the gateway returns anything the parser can't make sense of. */
+/** Bank of Uganda adapter. Throws on scrape failure so FxService trips the
+ *  circuit breaker and serves genuine stale cache rather than polluting the
+ *  database with hardcoded mock rates. */
 export class BouProvider implements FxProvider {
-  private readonly fallback = new MockFxProvider();
   constructor(private readonly endpoint = 'https://www.bou.or.ug/bou/bouwebsite/Statistics/ExchangeRates.html') {}
 
   async fetchRates(currencies: string[], asOf: Date): Promise<FxRate[]> {
-    try {
-      const { statusCode, body } = await request(this.endpoint);
-      if (statusCode < 200 || statusCode >= 300) throw new Error(`HTTP ${statusCode}`);
-      const text = await body.text();
-      const rates: FxRate[] = [];
-      for (const currency of currencies.map((c) => c.toUpperCase())) {
-        const regex = new RegExp(`${currency}[^0-9]+(\\d+[.,]?\\d*)`);
-        const match = text.match(regex);
-        if (!match || !match[1]) continue;
-        const value = Number(match[1].replace(/,/g, ''));
-        if (!Number.isFinite(value) || value <= 0) continue;
-        rates.push({
-          currency,
-          asOf: asOf.toISOString().slice(0, 10),
-          ugxPerUnit: Math.round(value),
-          source: 'bou',
-        });
-      }
-      if (rates.length === 0) throw new Error('BoU page returned no rates');
-      return rates;
-    } catch {
-      return this.fallback.fetchRates(currencies, asOf);
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const requestedKey = asOf.toISOString().slice(0, 10);
+    if (requestedKey !== todayKey) {
+      throw new Error('BoU live page only publishes current-day reference rates');
     }
+    const { statusCode, body } = await request(this.endpoint, {
+      headersTimeout: 10_000,
+      bodyTimeout: 15_000,
+    });
+    if (statusCode < 200 || statusCode >= 300) throw new Error(`HTTP ${statusCode}`);
+    const text = await body.text();
+    const rates: FxRate[] = [];
+    for (const currency of currencies.map((c) => c.toUpperCase())) {
+      const regex = new RegExp(`${currency}[^0-9]+(\\d+[.,]?\\d*)`);
+      const match = text.match(regex);
+      if (!match || !match[1]) continue;
+      const value = Number(match[1].replace(/,/g, ''));
+      if (!Number.isFinite(value) || value <= 0) continue;
+      rates.push({
+        currency,
+        asOf: todayKey,
+        ugxPerUnit: Math.max(1, Math.round(value)),
+        ugxPerUnitMicros: Math.round(value * 1_000_000),
+        source: 'bou',
+      });
+    }
+    if (rates.length === 0) throw new Error('BoU page returned no rates');
+    return rates;
   }
 }
 
@@ -266,6 +305,12 @@ export function pickProvider(config: AppConfig): FxProvider {
       return new MockFxProvider();
     case 'exchangerate_host':
     default:
-      return new ExchangerateHostProvider();
+      return new ExchangerateHostProvider(undefined, config.FX_API_KEY);
   }
+}
+
+import { sign as cryptoSign } from 'node:crypto';
+
+function createHashOrSignEd25519(payload: string, privateKeyPem: string): string {
+  return cryptoSign(null, Buffer.from(payload, 'utf8'), privateKeyPem).toString('base64url');
 }

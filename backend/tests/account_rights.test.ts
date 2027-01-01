@@ -8,7 +8,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 async function newSession(email: string) {
@@ -138,6 +138,7 @@ describe('sign-in lockout', () => {
       const res = await harness.app.inject({
         method: 'POST',
         url: '/identity/sessions',
+        remoteAddress: '10.0.0.2',
         payload: {
           email,
           password: `wrong-${i}`,
@@ -149,6 +150,7 @@ describe('sign-in lockout', () => {
     const locked = await harness.app.inject({
       method: 'POST',
       url: '/identity/sessions',
+      remoteAddress: '10.0.0.2',
       payload: {
         email,
         password: 'correct-horse-battery-staple',

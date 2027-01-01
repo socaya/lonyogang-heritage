@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lonyogang_heritage/core/secure_storage.dart';
 import 'package:lonyogang_heritage/data/attachment_syncer.dart';
 import 'package:lonyogang_heritage/data/credentials_store.dart';
 import 'package:lonyogang_heritage/data/remote_sync.dart';
@@ -121,6 +122,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     HttpOverrides.global = _PassthroughHttpOverrides();
     SharedPreferences.setMockInitialValues({});
+    OsSecureKvStore.clearFallbackMemory();
     final store = CredentialsStore();
     await store.save(const RemoteSyncCredentials(
       accessToken: 'test-access-token',
@@ -180,8 +182,9 @@ void main() {
   test('refuses to upload without stored credentials', () async {
     final backend = await _FakeBackend.start();
     try {
-      // Fresh prefs → no saved credentials.
+      // Fresh prefs & secure storage → no saved credentials.
       SharedPreferences.setMockInitialValues({});
+      OsSecureKvStore.clearFallbackMemory();
       final syncer = AttachmentSyncer(
         baseUri: backend.baseUri,
         credentials: CredentialsStore(),

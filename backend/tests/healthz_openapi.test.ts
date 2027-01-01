@@ -9,24 +9,34 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 describe('healthz', () => {
-  it('reports database as ok and surfaces per-check latency', async () => {
-    const res = await harness.app.inject({ method: 'GET', url: '/healthz' });
-    expect([200, 503]).toContain(res.statusCode);
-    const body = res.json<{
+  it('reports database as ok on /healthz and full readiness checks on /healthz/ready', async () => {
+    const live = await harness.app.inject({ method: 'GET', url: '/healthz' });
+    expect(live.statusCode).toBe(200);
+    const liveBody = live.json<{
       status: string;
       dpoContact: string;
       version: string;
       checks: Record<string, { status: string; latencyMs: number }>;
     }>();
-    expect(body.dpoContact).toBe('privacy@lonyogang.com');
+    expect(liveBody.dpoContact).toBe('privacy@lonyogang.com');
+    expect(liveBody.checks['database']?.status).toBe('ok');
+
+    const ready = await harness.app.inject({ method: 'GET', url: '/healthz/ready' });
+    expect([200, 503]).toContain(ready.statusCode);
+    const body = ready.json<{
+      status: string;
+      dpoContact: string;
+      version: string;
+      checks: Record<string, { status: string; latencyMs: number }>;
+    }>();
     expect(body.checks['database']?.status).toBe('ok');
     expect(body.checks['kms']?.status).toBe('ok');
     expect(body.checks['objectStorage']).toBeDefined();
-    // objectStorage runs against a non-existent MinIO in the test harness,
+    // objectStorage runs against an unconfigured endpoint in the test harness,
     // so it's expected to be `degraded` (not fatal).
     expect(['ok', 'degraded']).toContain(body.checks['objectStorage']!.status);
   });

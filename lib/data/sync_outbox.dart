@@ -11,20 +11,20 @@ import 'remote_sync.dart';
 /// Persisted outbox of mutations that still need to be pushed to the
 /// online backend. Every entry carries an already-encrypted payload so the
 /// server never sees plaintext — the content key is derived from the vault
-/// session key the device already holds.
+/// session key (or unwrapped from `/sync/envelope` for multi-device sync).
 ///
-/// The outbox is append-only on write; entries are removed only after
-/// [RemoteSyncService.sync] confirms the server accepted them.
+/// The outbox is append-only on write; entries are removed via [markAccepted]
+/// after [RemoteSyncService.sync] confirms the server accepted them, while
+/// preserving [_lastAcceptedHash] so the per-device `prevHash` chain stays
+/// continuous across batches.
 class SyncOutbox extends ChangeNotifier {
   static const _prefsKey = 'lonyogang_sync_outbox_v1';
+  static const _lastHashPrefsKey = 'lonyogang_sync_outbox_last_hash_v1';
   static const contentKeyInfo = 'content-key-v1';
-  // Hard cap so a device that stays offline forever (or a reducer bug that
-  // keeps replaying entries) can't bloat SharedPreferences without bound.
-  // The oldest entries are dropped once the cap is reached; the server pull
-  // will re-hydrate them on next connection.
   static const int maxEntries = 5000;
 
   final List<_OutboxEntry> _entries = [];
+  Uint8List? _lastAcceptedHash;
   bool _loaded = false;
 
   int get length => _entries.length;
@@ -42,11 +42,14 @@ class SyncOutbox extends ChangeNotifier {
           _entries.add(_OutboxEntry.fromJson(item as Map<String, dynamic>));
         }
       } catch (err) {
-        // Corrupted cache — log so a dev tailing the console knows we lost
-        // state, then move on. The server pull will re-hydrate what the
-        // server already received; anything still queued is genuinely lost.
         debugPrint('[sync_outbox] dropped corrupted cache: $err');
       }
+    }
+    final lastHashB64 = prefs.getString(_lastHashPrefsKey);
+    if (lastHashB64 != null && lastHashB64.isNotEmpty) {
+      try {
+        _lastAcceptedHash = base64Decode(lastHashB64);
+      } catch (_) {}
     }
     _loaded = true;
   }
@@ -55,30 +58,31 @@ class SyncOutbox extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final encoded = jsonEncode(_entries.map((e) => e.toJson()).toList());
     await prefs.setString(_prefsKey, encoded);
+    if (_lastAcceptedHash != null) {
+      await prefs.setString(_lastHashPrefsKey, base64Encode(_lastAcceptedHash!));
+    } else {
+      await prefs.remove(_lastHashPrefsKey);
+    }
   }
 
-  /// Records a new mutation. The payload is encrypted under the content key
-  /// derived from [vaultKey] and queued for the next sync run. Callers
-  /// must pass a non-empty [payloadType] matching the server's registry
-  /// (asset, liability, ledger_event, valuation, etc.).
+  /// Records a new mutation. If [contentKey] is provided (cross-device
+  /// envelope key), it is used directly; otherwise a deterministic key is
+  /// derived from [vaultKey] via HKDF.
   Future<void> record({
     required String payloadType,
     required Map<String, dynamic> payload,
     required Map<String, dynamic>? integrity,
     required SecretKey vaultKey,
     required String deviceId,
+    SecretKey? contentKey,
   }) async {
     await load();
-    final contentKey = await deriveContentKey(vaultKey);
+    final effectiveKey = contentKey ?? await deriveContentKey(vaultKey);
     final bytes = utf8.encode(jsonEncode(payload));
-    final ciphertext = await VaultCrypto.encryptBytes(bytes, contentKey);
-    // Chain the new entry to the previous one on this device. The server
-    // also keeps its own chain; this is a client-side belt-and-braces so
-    // tampering the on-disk outbox (e.g. re-ordering events) becomes
-    // visible when the ciphertext is pushed and the server re-hashes.
-    final prevHash = _entries.isEmpty
-        ? null
-        : (await Sha256().hash(_entries.last.ciphertext)).bytes;
+    final ciphertext = await VaultCrypto.encryptBytes(bytes, effectiveKey);
+    final prevHash = _entries.isNotEmpty
+        ? Uint8List.fromList((await Sha256().hash(_entries.last.ciphertext)).bytes)
+        : _lastAcceptedHash;
     final entry = _OutboxEntry(
       id: _ulid(deviceId),
       payloadType: payloadType,
@@ -86,13 +90,9 @@ class SyncOutbox extends ChangeNotifier {
       integrity: integrity,
       createdAt: DateTime.now().toUtc(),
       deviceId: deviceId,
-      prevHash: prevHash == null ? null : Uint8List.fromList(prevHash),
+      prevHash: prevHash,
     );
     _entries.add(entry);
-    // Retention cap: oldest entries first. In practice the outbox drains on
-    // every sync, so hitting this cap requires either an offline binge or
-    // the server rejecting every push — both deserve the data loss over
-    // runaway disk.
     if (_entries.length > maxEntries) {
       final overflow = _entries.length - maxEntries;
       debugPrint('[sync_outbox] trimming $overflow stale entries (cap $maxEntries)');
@@ -119,27 +119,37 @@ class SyncOutbox extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  /// Drops [ids] from the outbox after the server has acknowledged them.
+  /// Drops [ids] from the outbox after the server has acknowledged them and
+  /// remembers the hash of the last accepted ciphertext so the next event
+  /// continues the per-device chain without resetting `prevHash` to null.
   Future<void> markAccepted(Iterable<String> ids) async {
     await load();
     if (ids.isEmpty) return;
     final set = ids.toSet();
+    _OutboxEntry? lastAccepted;
+    for (final e in _entries) {
+      if (set.contains(e.id)) lastAccepted = e;
+    }
+    if (lastAccepted != null) {
+      _lastAcceptedHash = Uint8List.fromList(
+        (await Sha256().hash(lastAccepted.ciphertext)).bytes,
+      );
+    }
     _entries.removeWhere((e) => set.contains(e.id));
     await _persist();
     notifyListeners();
   }
 
-  /// Wipes the outbox. Used by the local reset flow and when a new account
-  /// signs in so stale events from a previous owner never leak.
+  /// Wipes the outbox and chain pointer. Used by local reset and sign-out.
   Future<void> clear() async {
     _entries.clear();
+    _lastAcceptedHash = null;
     await _persist();
     notifyListeners();
   }
 
   /// Derives a 32-byte content key from the vault session key using HKDF
-  /// (HMAC-SHA-256) with a stable info string. The caller guarantees that
-  /// [vaultKey] is a 32-byte secret.
+  /// (HMAC-SHA-256) with a stable info string.
   static Future<SecretKey> deriveContentKey(SecretKey vaultKey) async {
     final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
     return hkdf.deriveKey(
@@ -159,13 +169,6 @@ class SyncOutbox extends ChangeNotifier {
     return buf.toString();
   }();
 
-  /// Monotonic-ish event id.
-  ///
-  /// We mix in a per-process random suffix and the device id so two
-  /// outboxes writing at the same millisecond on different installs (or a
-  /// user reinstalling the app) can never collide on the same id — a
-  /// collision would let one device's push silently delete another's row
-  /// at the server.
   static String _ulid(String deviceId) {
     _counter = (_counter + 1) & 0xffff;
     final ms = DateTime.now().millisecondsSinceEpoch;

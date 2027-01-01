@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'core/design.dart';
+import 'data/attachment_store.dart';
 import 'data/attachment_syncer.dart';
 import 'data/credentials_store.dart';
 import 'data/notifications.dart';
@@ -21,48 +21,58 @@ import 'presentation/online_scope.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  // Clean up any leftover decrypted temp previews from a previous run.
+  unawaited(AttachmentStore.cleanupTempPreviews());
+
   final outbox = SyncOutbox();
   final NotificationScheduler scheduler =
       kIsWeb ? NoopNotificationScheduler() : LocalNotificationScheduler();
   final credentials = CredentialsStore();
+  final deviceId = await credentials.getOrCreateDeviceId();
+
   final backendBase = Uri.tryParse(
     const String.fromEnvironment('LONYOGANG_BACKEND_URL', defaultValue: ''),
   );
   final hasBackend = backendBase != null && backendBase.toString().isNotEmpty;
-  final AttachmentSyncer? attachmentSyncer = hasBackend
-      ? AttachmentSyncer(baseUri: backendBase, credentials: credentials)
-      : null;
-  // Build the RemoteSyncService first so the PortfolioStore can mirror
-  // its writes to /resources/:kind/:id as well as the outbox.
+
   RemoteSyncService? remoteSync;
-  PortfolioStore lateStore;
+  AttachmentSyncer? attachmentSyncer;
+  late final PortfolioStore lateStore;
   final reducerHolder = <SyncReducer>[];
+
   if (hasBackend) {
     remoteSync = RemoteSyncService(
       baseUri: backendBase,
       credentialsLoader: credentials.load,
       credentialsSaver: credentials.save,
       outboxLoader: outbox.snapshot,
+      outboxAck: outbox.markAccepted,
       pullHandler: (record) async {
         if (reducerHolder.isNotEmpty) {
           await reducerHolder.first.apply(record);
         }
       },
     );
+    attachmentSyncer = AttachmentSyncer(
+      baseUri: backendBase,
+      credentials: credentials,
+      tokenRefresher: remoteSync.refreshAccessToken,
+    );
   }
+
   lateStore = PortfolioStore(
     outbox: outbox,
     attachmentSyncer: attachmentSyncer,
     resourcePublisher:
         remoteSync == null ? null : ResourcePublisher(remote: remoteSync),
+    deviceId: deviceId,
   );
   final reducer = SyncReducer(lateStore, attachmentSyncer: attachmentSyncer);
   reducerHolder.add(reducer);
-  final store = lateStore;
+
   final SyncService sync = remoteSync ?? NoopSyncService();
   runApp(LonyoGangApp(
-    store: store,
+    store: lateStore,
     scheduler: scheduler,
     sync: sync,
     credentials: credentials,
@@ -71,21 +81,21 @@ Future<void> main() async {
 
 /// Root MaterialApp. Displays [SplashScreen] while the portfolio loads on
 /// first launch; thereafter renders [AppRoot], which gates on vault lock
-/// state and onboarding completion. Tests can inject a pre-loaded store or
-/// shorten the splash via [splashDuration].
+/// state and onboarding completion.
 class LonyoGangApp extends StatefulWidget {
   final PortfolioStore store;
   final NotificationScheduler? scheduler;
   final SyncService? sync;
   final CredentialsStore? credentials;
   final Duration? splashDuration;
-  const LonyoGangApp(
-      {super.key,
-      required this.store,
-      this.scheduler,
-      this.sync,
-      this.credentials,
-      this.splashDuration});
+  const LonyoGangApp({
+    super.key,
+    required this.store,
+    this.scheduler,
+    this.sync,
+    this.credentials,
+    this.splashDuration,
+  });
   @override
   State<LonyoGangApp> createState() => _LonyoGangAppState();
 }
@@ -95,6 +105,12 @@ class _LonyoGangAppState extends State<LonyoGangApp>
   bool _schedulerReady = false;
   Timer? _syncTimer;
   Timer? _syncDebounce;
+  DateTime? _backgroundedAt;
+
+  /// Grace period before locking a passphrase-protected vault after
+  /// backgrounding so brief OS pickers (camera/file picker/authenticator app)
+  /// do not immediately lock the user out while returning from them.
+  static const Duration _autoLockGrace = Duration(seconds: 60);
 
   @override
   void initState() {
@@ -112,6 +128,9 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     widget.store.removeListener(_scheduleRemoteSync);
     _syncTimer?.cancel();
     _syncDebounce?.cancel();
+    final sync = widget.sync;
+    if (sync is RemoteSyncService) sync.close();
+    widget.store.attachmentSyncer?.close();
     super.dispose();
   }
 
@@ -130,22 +149,29 @@ class _LonyoGangAppState extends State<LonyoGangApp>
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        // Pause the sync cadence while we're not visible so the radio
-        // and battery aren't drained by background pulls. The debounce
-        // timer is cancelled too — we'll start a fresh cycle on resume.
+        _backgroundedAt ??= DateTime.now();
         _syncTimer?.cancel();
         _syncTimer = null;
         _syncDebounce?.cancel();
         _syncDebounce = null;
+        unawaited(AttachmentStore.cleanupTempPreviews());
+        if (state == AppLifecycleState.detached &&
+            widget.store.vault.hasPassphrase) {
+          unawaited(widget.store.lockVault());
+        }
         break;
       case AppLifecycleState.resumed:
-        // Fire one immediate sync to catch up on anything missed while
-        // backgrounded, then resume the 2-minute cadence.
+        final pausedAt = _backgroundedAt;
+        _backgroundedAt = null;
+        if (pausedAt != null &&
+            widget.store.vault.hasPassphrase &&
+            DateTime.now().difference(pausedAt) >= _autoLockGrace) {
+          unawaited(widget.store.lockVault());
+        }
         unawaited(_runRemoteSync());
         _startSyncTimer();
         break;
       case AppLifecycleState.inactive:
-        // Brief transition (e.g. phone call overlay) — keep the timer.
         break;
     }
   }
@@ -159,14 +185,10 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     final sync = widget.sync;
     if (sync == null) return;
     try {
-      // Opportunistic attachment upload retry — picks up anything that
-      // was attached while offline so the document rows the outbox has
-      // already pushed get their serverId back-filled on the next tick.
       await widget.store.retryPendingAttachments();
       await sync.sync();
     } catch (_) {
-      // Transient network issues are swallowed; the status surface in
-      // DataSyncStatusScreen renders the resulting state.
+      // Transient network issues are surfaced via sync.status / lastError.
     }
   }
 
@@ -176,9 +198,7 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     try {
       await scheduler.syncWith(
           computeScheduledAlerts(widget.store.state, DateTime.now()));
-    } catch (_) {
-      // Platform channel may not be available (tests, unsupported devices).
-    }
+    } catch (_) {}
   }
 
   Future<void> _primeScheduler() async {
@@ -193,6 +213,23 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     }
   }
 
+  Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+    final name = settings.name ?? '';
+    if (name == '/' || name == '/home') {
+      return MaterialPageRoute<void>(
+          builder: (_) => AppRoot(store: widget.store));
+    }
+    if (name == '/signin') {
+      return MaterialPageRoute<void>(builder: (_) => const SignInScreen());
+    }
+    if (name == '/recover') {
+      return MaterialPageRoute<void>(
+          builder: (_) => const RecoverAccountScreen());
+    }
+    return MaterialPageRoute<void>(
+        builder: (_) => NotFoundScreen(attemptedTarget: settings.name));
+  }
+
   @override
   Widget build(BuildContext context) {
     final syncService = widget.sync;
@@ -203,19 +240,14 @@ class _LonyoGangAppState extends State<LonyoGangApp>
       onSignInSuccess: remote == null
           ? null
           : () async {
-              // Opportunistic hydrate on sign-in: only when the local
-              // store looks essentially empty (fresh-install signal).
-              // A returning user who signs out and back in keeps their
-              // local state and relies on the /sync/events pull to
-              // reconcile — otherwise this would overwrite any edits
-              // that hadn't finished syncing yet.
               final s = widget.store.state;
               final looksEmpty = s.assets.isEmpty &&
                   s.liabilities.isEmpty &&
                   s.events.isEmpty &&
                   s.goals.isEmpty &&
                   s.documents.isEmpty &&
-                  s.scheduled.isEmpty;
+                  s.scheduled.isEmpty &&
+                  s.expenses.isEmpty;
               if (widget.store.isUnlocked &&
                   widget.store.vault.activeKey != null &&
                   looksEmpty) {
@@ -225,13 +257,8 @@ class _LonyoGangAppState extends State<LonyoGangApp>
                     reducer: SyncReducer(widget.store,
                         attachmentSyncer: widget.store.attachmentSyncer),
                   ).hydrate();
-                } catch (_) {
-                  // Hydration is best-effort; fall through to the event stream.
-                }
+                } catch (_) {}
               }
-              // Populate the local ownerName from the server-known
-              // displayName so a fresh install renders "Hi, <name>"
-              // right away instead of the empty-state greeting.
               try {
                 final me = await remote.fetchMe();
                 final name = me['displayName']?.toString().trim();
@@ -240,18 +267,14 @@ class _LonyoGangAppState extends State<LonyoGangApp>
                     widget.store.state.ownerName.isEmpty) {
                   await widget.store.setOwner(name);
                 }
-              } catch (_) {
-                // Profile fetch failed → leave ownerName as-is; the
-                // user can still edit it from Profile.
-              }
-              await remote.sync();
+              } catch (_) {}
+              await remote.sync(force: true);
             },
       child: MaterialApp(
         title: 'LonyoGang Heritage',
         debugShowCheckedModeBanner: false,
         theme: LG.theme,
-        onGenerateRoute: (settings) => MaterialPageRoute<void>(
-            builder: (_) => NotFoundScreen(attemptedTarget: settings.name)),
+        onGenerateRoute: _onGenerateRoute,
         home: widget.store.isLoaded
             ? AppRoot(store: widget.store)
             : SplashScreen(

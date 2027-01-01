@@ -35,7 +35,8 @@ class SyncReducer {
     if (vaultKey == null) return false; // Vault locked; defer until unlock.
     if (record.deviceId == store.deviceId) return true; // Our own write.
 
-    final contentKey = await SyncOutbox.deriveContentKey(vaultKey);
+    final contentKey =
+        store.vault.contentKey ?? await SyncOutbox.deriveContentKey(vaultKey);
     final plain = await _tryDecrypt(record.payload, contentKey);
     if (plain == null) return false; // Not our content key — skip, don't crash.
     final Map<String, dynamic> json;
@@ -55,25 +56,42 @@ class SyncReducer {
       RemoteSyncEventRecord record, Map<String, dynamic> json) async {
     switch (record.payloadType) {
       case 'asset':
-        if (_hasRecentLocalEvent(record)) return false;
-        await store.upsertAsset(WealthAsset.fromJson(json));
-        return true;
+        {
+          if (_hasRecentLocalEvent(record)) return false;
+          final remote = WealthAsset.fromJson(json);
+          final existing = store.state.assets.firstWhere(
+            (a) => a.id == remote.id,
+            orElse: () => remote.copyWith(attachments: const []),
+          );
+          final synced = await _materializeAttachmentList(
+            prefix: 'asset-${remote.id}',
+            remoteList: remote.attachments,
+            localList: existing.attachments,
+          );
+          await store.upsertAsset(remote.copyWith(attachments: synced));
+          return true;
+        }
       case 'liability':
         if (_hasRecentLocalEvent(record)) return false;
         await store.upsertLiability(Liability.fromJson(json));
         return true;
       case 'ledger_event':
         {
-          final event = LedgerEvent.fromJson(json);
+          final rawEvent = LedgerEvent.fromJson(json);
           final existingIdx =
-              store.state.events.indexWhere((e) => e.id == event.id);
+              store.state.events.indexWhere((e) => e.id == rawEvent.id);
+          final localAtt =
+              existingIdx >= 0 ? store.state.events[existingIdx].attachments : const <AttachmentRef>[];
+          final syncedAtt = await _materializeAttachmentList(
+            prefix: 'event-${rawEvent.id}',
+            remoteList: rawEvent.attachments,
+            localList: localAtt,
+          );
+          final event = rawEvent.copyWith(attachments: syncedAtt);
           if (existingIdx < 0) {
             await store.postEvent(event);
             return true;
           }
-          // The event already exists locally: only metadata that is
-          // legal to update (attachments) may have changed. Re-sync
-          // the attachments list so a peer's upload lands here.
           final local = store.state.events[existingIdx];
           if (local.attachments.length != event.attachments.length ||
               !_sameRefs(local.attachments, event.attachments)) {
@@ -107,7 +125,8 @@ class SyncReducer {
             valuation.assetId, valuation.fullValueUgx, valuation.asOf,
             valuation.source,
             notes: valuation.notes,
-            id: valuation.id);
+            id: valuation.id,
+            allowHistorical: true);
         return true;
       case 'document_record':
         final document = DocumentRecord.fromJson(json);
@@ -129,16 +148,7 @@ class SyncReducer {
         return true;
       case 'reminder':
         final reminder = ReminderRecord.fromJson(json);
-        final existingIdx =
-            store.state.reminders.indexWhere((r) => r.id == reminder.id);
-        if (existingIdx >= 0) {
-          final existing = store.state.reminders[existingIdx];
-          if (existing.completed != reminder.completed) {
-            await store.toggleReminder(reminder.id);
-          }
-          return true;
-        }
-        await store.addReminder(reminder);
+        await store.upsertReminder(reminder);
         return true;
       case 'reminder_delete':
         final id = json['id']?.toString() ?? '';
@@ -162,8 +172,23 @@ class SyncReducer {
         await store.upsertFxRate(FxRate.fromJson(json));
         return true;
       case 'expense':
-        await store.upsertExpense(ExpenseRecord.fromJson(json));
-        return true;
+        {
+          final remote = ExpenseRecord.fromJson(json);
+          final existing = store.state.expenses.firstWhere(
+            (e) => e.id == remote.id,
+            orElse: () => remote.copyWith(clearReceipt: true),
+          );
+          final syncedReceipt = await _materializeSingleAttachment(
+            prefix: 'expense-${remote.id}',
+            remote: remote.receipt,
+            existing: existing.receipt,
+          );
+          await store.upsertExpense(remote.copyWith(
+            receipt: syncedReceipt,
+            clearReceipt: syncedReceipt == null,
+          ));
+          return true;
+        }
       case 'expense_delete':
         {
           final id = json['id']?.toString() ?? '';
@@ -245,35 +270,66 @@ class SyncReducer {
     await store.upsertDocument(effective);
   }
 
-  Future<DocumentRecord> _materializeAttachmentIfMissing(
-      DocumentRecord remote, DocumentRecord existing) async {
-    final attachment = remote.attachment;
+  Future<AttachmentRef?> _materializeSingleAttachment({
+    required String prefix,
+    required AttachmentRef? remote,
+    required AttachmentRef? existing,
+  }) async {
     final syncer = attachmentSyncer;
-    if (attachment == null || attachment.serverId == null || syncer == null) {
+    if (remote == null || remote.serverId == null || syncer == null) {
       return remote;
     }
-    // Already materialized on this device under the same serverId: keep
-    // whatever local relativePath we have so previews still open.
-    if (existing.attachment?.serverId == attachment.serverId &&
-        existing.attachment?.relativePath.isNotEmpty == true) {
-      return remote.copyWith(attachment: existing.attachment);
+    if (existing?.serverId == remote.serverId &&
+        existing?.relativePath.isNotEmpty == true) {
+      return existing;
     }
     try {
-      final ciphertext = await syncer.downloadCiphertext(attachment.serverId!);
-      final stored = await store.attachments.writeCiphertext(
-        documentId: remote.id,
+      final ciphertext = await syncer.downloadCiphertext(remote.serverId!);
+      return await store.attachments.writeCiphertext(
+        documentId: prefix,
         ciphertext: ciphertext,
-        filename: attachment.originalFilename,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-        sha256Hex: attachment.sha256Hex,
-        serverId: attachment.serverId!,
+        filename: remote.originalFilename,
+        mimeType: remote.mimeType,
+        sizeBytes: remote.sizeBytes,
+        sha256Hex: remote.sha256Hex,
+        serverId: remote.serverId!,
       );
-      return remote.copyWith(attachment: stored);
     } catch (_) {
-      // Leave the ref untouched so retry on the next sync can pick it up.
       return remote;
     }
+  }
+
+  Future<List<AttachmentRef>> _materializeAttachmentList({
+    required String prefix,
+    required List<AttachmentRef> remoteList,
+    required List<AttachmentRef> localList,
+  }) async {
+    final out = <AttachmentRef>[];
+    for (final ref in remoteList) {
+      final existing = localList
+          .where((l) => ref.serverId != null && l.serverId == ref.serverId)
+          .firstOrNull;
+      final hydrated = await _materializeSingleAttachment(
+        prefix: prefix,
+        remote: ref,
+        existing: existing,
+      );
+      if (hydrated != null) out.add(hydrated);
+    }
+    return out;
+  }
+
+  Future<DocumentRecord> _materializeAttachmentIfMissing(
+      DocumentRecord remote, DocumentRecord existing) async {
+    final hydrated = await _materializeSingleAttachment(
+      prefix: remote.id,
+      remote: remote.attachment,
+      existing: existing.attachment,
+    );
+    return remote.copyWith(
+      attachment: hydrated,
+      clearAttachment: hydrated == null,
+    );
   }
 
   Future<void> _replaceBeneficiaries(List<BeneficiaryRecord> replacement) async {

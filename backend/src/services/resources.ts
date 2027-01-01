@@ -1,6 +1,7 @@
 import type { Db } from '../db.js';
-import { queryMany, queryOne } from '../db.js';
+import { queryMany, queryOne, withTx } from '../db.js';
 import type { AuditService } from './audit.js';
+import { validateIntegrityAssertion } from './sync.js';
 
 export type ResourceKind =
   | 'asset'
@@ -76,15 +77,22 @@ export class ResourcesService {
   async listByKind(
     accountId: string,
     kind: ResourceKind,
-    options: { since?: Date; limit?: number; includeDeleted?: boolean } = {},
+    options: { since?: Date; sinceId?: string; limit?: number; includeDeleted?: boolean } = {},
   ): Promise<ResourceRow[]> {
     const limit = Math.min(Math.max(options.limit ?? 500, 1), 2000);
     const params: unknown[] = [accountId, kind];
     const clauses = ['account_id = $1', 'kind = $2'];
     if (!options.includeDeleted) clauses.push('deleted_at is null');
-    if (options.since) {
+    if (options.since && options.sinceId) {
+      params.push(options.since, options.sinceId);
+      clauses.push(
+        `(date_trunc('milliseconds', updated_at), id) > (date_trunc('milliseconds', $${params.length - 1}::timestamptz), $${params.length}::text)`,
+      );
+    } else if (options.since) {
       params.push(options.since);
-      clauses.push(`updated_at > $${params.length}`);
+      clauses.push(
+        `date_trunc('milliseconds', updated_at) > date_trunc('milliseconds', $${params.length}::timestamptz)`,
+      );
     }
     return queryMany<ResourceRow>(
       this.db,
@@ -94,7 +102,7 @@ export class ResourcesService {
               deleted_at as "deletedAt"
          from resources
         where ${clauses.join(' and ')}
-        order by updated_at asc
+        order by date_trunc('milliseconds', updated_at) asc, id asc
         limit ${limit}`,
       params,
     );
@@ -127,53 +135,66 @@ export class ResourcesService {
     deviceId: string;
     expectedVersion?: number;
   }): Promise<ResourceRow> {
-    // Optimistic-concurrency: when expectedVersion is supplied, the UPDATE
-    // clause rejects the write if the stored row has moved on. The web
-    // client uses this to avoid clobbering a mobile edit.
-    if (input.expectedVersion !== undefined) {
-      const existing = await this.getOne(input.accountId, input.kind, input.id);
-      if (existing && existing.version !== input.expectedVersion) {
-        throw new Error(
-          `version_conflict: stored=${existing.version} expected=${input.expectedVersion}`,
-        );
-      }
+    if (input.integrity !== null) {
+      validateIntegrityAssertion(input.kind, input.integrity);
     }
-    const row = await queryOne<ResourceRow>(
-      this.db,
-      `insert into resources
-         (account_id, kind, id, ciphertext, integrity, prev_hash, device_id, version)
-       values ($1, $2, $3, $4, $5, $6, $7, 1)
-       on conflict (account_id, kind, id) do update
-         set ciphertext = excluded.ciphertext,
-             integrity  = excluded.integrity,
-             prev_hash  = excluded.prev_hash,
-             device_id  = excluded.device_id,
-             version    = resources.version + 1,
-             updated_at = now(),
-             deleted_at = null
-       returning account_id as "accountId", kind, id, ciphertext, integrity,
-                 prev_hash as "prevHash", device_id as "deviceId", version,
-                 created_at as "createdAt", updated_at as "updatedAt",
-                 deleted_at as "deletedAt"`,
-      [
-        input.accountId,
-        input.kind,
-        input.id,
-        input.ciphertext,
-        input.integrity,
-        input.prevHash,
-        input.deviceId,
-      ],
-    );
-    if (!row) throw new Error('Upsert returned no row');
-    await this.audit.record({
-      accountId: input.accountId,
-      actor: { kind: 'user', id: input.accountId },
-      action: 'resource.upserted',
-      resource: `${input.kind}:${input.id}`,
-      context: { version: row.version, kind: input.kind },
+    // Execute optimistic concurrency check + upsert atomically inside a
+    // transaction with row-level locking so concurrent writers cannot race.
+    return withTx(this.db, async (client) => {
+      if (input.expectedVersion !== undefined) {
+        const existing = await client.query<{ version: number }>(
+          `select version from resources
+            where account_id = $1 and kind = $2 and id = $3
+            for update`,
+          [input.accountId, input.kind, input.id],
+        );
+        const stored = existing.rows[0];
+        if (stored && Number(stored.version) !== input.expectedVersion) {
+          throw new Error(
+            `version_conflict: stored=${stored.version} expected=${input.expectedVersion}`,
+          );
+        }
+      }
+      const res = await client.query<ResourceRow>(
+        `insert into resources
+           (account_id, kind, id, ciphertext, integrity, prev_hash, device_id, version)
+         values ($1, $2, $3, $4, $5, $6, $7, 1)
+         on conflict (account_id, kind, id) do update
+           set ciphertext = excluded.ciphertext,
+               integrity  = excluded.integrity,
+               prev_hash  = excluded.prev_hash,
+               device_id  = excluded.device_id,
+               version    = resources.version + 1,
+               updated_at = now(),
+               deleted_at = null
+         returning account_id as "accountId", kind, id, ciphertext, integrity,
+                   prev_hash as "prevHash", device_id as "deviceId", version::int as version,
+                   created_at as "createdAt", updated_at as "updatedAt",
+                   deleted_at as "deletedAt"`,
+        [
+          input.accountId,
+          input.kind,
+          input.id,
+          input.ciphertext,
+          input.integrity,
+          input.prevHash,
+          input.deviceId,
+        ],
+      );
+      const row = res.rows[0];
+      if (!row) throw new Error('Upsert returned no row');
+      await this.audit.record(
+        {
+          accountId: input.accountId,
+          actor: { kind: 'user', id: input.accountId },
+          action: 'resource.upserted',
+          resource: `${input.kind}:${input.id}`,
+          context: { version: row.version, kind: input.kind },
+        },
+        client,
+      );
+      return row;
     });
-    return row;
   }
 
   async deleteResource(
@@ -182,6 +203,9 @@ export class ResourcesService {
     id: string,
     deviceId: string,
   ): Promise<void> {
+    if (kind === 'ledger_event') {
+      throw new Error('append_only_violation: ledger_event records cannot be deleted; append a reversal instead');
+    }
     const result = await this.db.query(
       `update resources
           set deleted_at = now(),
@@ -200,14 +224,14 @@ export class ResourcesService {
     });
   }
 
-  /// Tombstones every live row of one kind for one account. Used by
-  /// bulk operations like "clear all dismissed alerts" where the client
-  /// does not want to walk every id. Returns the count tombstoned.
   async clearKind(
     accountId: string,
     kind: ResourceKind,
     deviceId: string,
   ): Promise<number> {
+    if (kind === 'ledger_event') {
+      throw new Error('append_only_violation: ledger_event records cannot be cleared');
+    }
     const result = await this.db.query(
       `update resources
           set deleted_at = now(),

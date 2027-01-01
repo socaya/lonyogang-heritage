@@ -104,6 +104,9 @@ export class AwsKmsKeyStore implements KeyStore {
   }
 
   private encodeFrame(keyBlob: Buffer, aad: Buffer, nonce: Buffer, tag: Buffer, ct: Buffer): Buffer {
+    if (aad.length > 255) {
+      throw new Error('Envelope AAD exceeds 255 bytes');
+    }
     const keyLen = Buffer.alloc(4);
     keyLen.writeUInt32BE(keyBlob.length, 0);
     const aadLen = Buffer.from([aad.length]);
@@ -120,10 +123,12 @@ export class AwsKmsKeyStore implements KeyStore {
     if (buf.length < 4 + 1 + 12 + 16) throw new Error('Envelope is truncated');
     const keyLen = buf.readUInt32BE(0);
     let offset = 4;
+    if (offset + keyLen + 1 > buf.length) throw new Error('Envelope key length out of bounds');
     const keyBlob = buf.subarray(offset, offset + keyLen);
     offset += keyLen;
     const aadLen = buf.readUInt8(offset);
     offset += 1;
+    if (offset + aadLen + 12 + 16 > buf.length) throw new Error('Envelope AAD/tag out of bounds');
     const aad = buf.subarray(offset, offset + aadLen);
     offset += aadLen;
     const nonce = buf.subarray(offset, offset + 12);
@@ -138,13 +143,16 @@ export class AwsKmsKeyStore implements KeyStore {
 /** Factory used by server.ts to pick an adapter based on configuration. */
 export function createKeyStore(options: {
   provider: 'local' | 'aws';
-  localMasterKeyB64: string;
+  localMasterKeyB64?: string;
   awsKeyId?: string;
   awsRegion?: string;
 }): KeyStore {
   if (options.provider === 'aws') {
     if (!options.awsKeyId) throw new Error('KMS_AWS_KEY_ID must be set when KMS_PROVIDER=aws');
     return new AwsKmsKeyStore(options.awsKeyId, { region: options.awsRegion });
+  }
+  if (!options.localMasterKeyB64) {
+    throw new Error('KMS_MASTER_KEY_B64 must be set when KMS_PROVIDER=local');
   }
   return new LocalKeyStore(new LocalKms(options.localMasterKeyB64));
 }

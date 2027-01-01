@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { Db } from '../../db.js';
 import type { SyncService } from '../../services/sync.js';
-import type { AttachmentService } from '../../services/attachments.js';
+import { AttachmentRejectedError, type AttachmentService } from '../../services/attachments.js';
 import type { IdentityService } from '../../services/identity.js';
 import { requireAuth } from '../auth.js';
 
@@ -12,9 +13,9 @@ const base64Bytes = z
 
 export async function registerSyncRoutes(
   app: FastifyInstance,
-  deps: { sync: SyncService; attachments: AttachmentService; identity: IdentityService },
+  deps: { sync: SyncService; attachments: AttachmentService; identity: IdentityService; db?: Db },
 ): Promise<void> {
-  const auth = requireAuth(deps.identity.tokens);
+  const auth = requireAuth(deps.identity.tokens, deps.db);
 
   app.post('/sync/events', { preHandler: auth }, async (req, reply) => {
     const body = z
@@ -57,6 +58,7 @@ export async function registerSyncRoutes(
     const query = z
       .object({
         since: z.string().datetime().optional(),
+        sinceId: z.string().min(1).max(64).optional(),
         limit: z.coerce.number().int().positive().max(2000).optional(),
       })
       .parse(req.query);
@@ -64,6 +66,7 @@ export async function registerSyncRoutes(
       req.auth!.accountId,
       query.since ? new Date(query.since) : null,
       query.limit,
+      query.sinceId ?? null,
     );
     return {
       events: events.map((e) => ({
@@ -126,6 +129,9 @@ export async function registerSyncRoutes(
       await deps.attachments.commit(req.auth!.accountId, params.id);
       return reply.code(204).send();
     } catch (err) {
+      if (err instanceof AttachmentRejectedError) {
+        return reply.code(422).send({ error: 'attachment_rejected', message: err.message });
+      }
       return reply.code(404).send({ error: 'not_found', message: (err as Error).message });
     }
   });

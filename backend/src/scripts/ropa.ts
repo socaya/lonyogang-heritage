@@ -19,16 +19,17 @@ async function main() {
   const config = loadConfig();
   const pool = createPool(config);
   try {
-    const summary = await pool.query<{ tables: string }>(`
-      select string_agg(table_name, ',' order by table_name) as tables
+    const summary = await pool.query<{ table_name: string }>(`
+      select table_name
         from information_schema.tables
        where table_schema = 'public'
          and table_name not like 'pg_%'
+       order by table_name
     `);
-    const tablesLoaded = summary.rows[0]?.tables ?? '';
+    const tableSet = new Set(summary.rows.map((r) => r.table_name));
     const rows: RopaRow[] = ROPA_ACTIVITIES.map((row) => ({
       ...row,
-      sourceTables: row.sourceTables.filter((t) => tablesLoaded.includes(t)),
+      sourceTables: row.sourceTables.filter((t) => tableSet.has(t)),
     }));
     mkdirSync(path.dirname(target), { recursive: true });
     const header = [

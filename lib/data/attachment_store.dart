@@ -118,15 +118,86 @@ class AttachmentStore {
   /// render it in the same format we persist.
   static String hex(List<int> bytes) => _hex(bytes);
 
+  /// Returns the SHA-256 digest of the stored ciphertext bytes so the
+  /// backend can verify integrity of uploaded ciphertext without ever
+  /// seeing the plaintext hash.
+  Future<List<int>> ciphertextSha256(AttachmentRef ref) async {
+    final ciphertext = await readCiphertext(ref);
+    final hash = await Sha256().hash(ciphertext);
+    return hash.bytes;
+  }
+
+  /// Re-encrypts an existing on-disk attachment when the vault key changes
+  /// (enabling, rotating, or disabling a passphrase). Returns the unchanged
+  /// [AttachmentRef] metadata if successful (plaintext size & SHA-256 remain
+  /// identical while the ciphertext on disk is atomically replaced).
+  Future<AttachmentRef> reencrypt(
+    AttachmentRef ref, {
+    SecretKey? fromKey,
+    SecretKey? toKey,
+  }) async {
+    final plain = await read(ref, key: fromKey);
+    final dir = await _dir();
+    final docId = _documentIdFromPath(ref.relativePath);
+    final nextKey = toKey ?? await _fallbackKey(docId);
+    final blob = await VaultCrypto.encryptBytes(plain, nextKey);
+    final file = File('${dir.path}/${ref.relativePath}');
+    final tmp = File('${dir.path}/${ref.relativePath}.tmp');
+    await tmp.writeAsBytes(blob, flush: true);
+    await tmp.rename(file.path);
+    return ref;
+  }
+
+  /// Sanitizes an attachment filename before writing to a temp directory so
+  /// path separators, drive prefixes, or `..` segments cannot escape [tmp].
+  static String sanitizeFilename(String raw) {
+    final base = raw
+        .replaceAll('\\', '/')
+        .split('/')
+        .last
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+        .trim();
+    if (base.isEmpty || base == '.' || base == '..') {
+      return 'attachment.bin';
+    }
+    return base.replaceAll('..', '_');
+  }
+
   /// Materializes the decrypted bytes into a temporary file so that
-  /// [OpenFilex] (or similar) can hand them to the OS viewer. The caller
-  /// is responsible for best-effort deletion of the returned file.
+  /// [OpenFilex] (or similar) can hand them to the OS viewer. Call
+  /// [cleanupTempPreviews] on startup and vault lock so plaintext copies do
+  /// not linger in the system temp directory.
   Future<File> materialize(AttachmentRef ref, {SecretKey? key}) async {
     final bytes = await read(ref, key: key);
-    final tmp = Directory.systemTemp.createTempSync('lonyogang-attachment');
-    final file = File('${tmp.path}/${ref.originalFilename}');
+    final tmp = Directory.systemTemp.createTempSync('lonyogang-attachment-');
+    final safeName = sanitizeFilename(ref.originalFilename);
+    final file = File('${tmp.path}/$safeName');
     await file.writeAsBytes(bytes, flush: true);
     return file;
+  }
+
+  /// Best-effort deletion of every temporary preview directory created by
+  /// [materialize]. Safe to invoke on app startup, backgrounding, or vault
+  /// lock.
+  static Future<int> cleanupTempPreviews() async {
+    var removed = 0;
+    try {
+      final root = Directory.systemTemp;
+      if (!root.existsSync()) return 0;
+      for (final entity in root.listSync(followLinks: false)) {
+        final name = entity.uri.pathSegments
+                .where((s) => s.isNotEmpty)
+                .lastOrNull ??
+            '';
+        if (name.startsWith('lonyogang-attachment')) {
+          try {
+            entity.deleteSync(recursive: true);
+            removed += 1;
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return removed;
   }
 
   /// Fallback key for attachments created before a passphrase was set. It is
@@ -137,9 +208,12 @@ class AttachmentStore {
     return VaultCrypto.deriveKey(seed, List<int>.filled(16, 7));
   }
 
+  /// Extracts the original documentId from `<documentId>-<micros>.bin`.
+  /// Uses [lastIndexOf] because [documentId] itself contains hyphens
+  /// (e.g. `asset-<id>`, `event-<id>`, `expense-<id>`, or UUID/makeId values).
   String _documentIdFromPath(String relative) {
-    final dash = relative.indexOf('-');
-    return dash < 0 ? relative : relative.substring(0, dash);
+    final dash = relative.lastIndexOf('-');
+    return dash <= 0 ? relative : relative.substring(0, dash);
   }
 
   static String _hex(List<int> bytes) =>

@@ -1,8 +1,7 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PoolClient } from 'pg';
 import pg from 'pg';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import type { StartedTestContainer } from 'testcontainers';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +11,7 @@ import type { VirusScanner } from '../src/services/virus_scanner.js';
 import { loadConfig } from '../src/config.js';
 import { generateMasterKeyBase64 } from '../src/kms.js';
 import { S3Client } from '@aws-sdk/client-s3';
+import { startEphemeralPostgres, type EphemeralPostgres } from './support/pg_test_db.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.resolve(here, '..', 'migrations');
@@ -29,7 +29,10 @@ async function applyMigrations(client: PoolClient) {
 class InMemoryS3 extends S3Client {
   readonly store = new Map<string, Buffer>();
   constructor() {
-    super({ region: 'us-east-1' });
+    super({
+      region: 'us-east-1',
+      credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
+    });
   }
   override async send(command: unknown): Promise<unknown> {
     const name = (command as { constructor: { name: string } }).constructor.name;
@@ -65,18 +68,14 @@ class RejectEveryoneScanner implements VirusScanner {
 }
 
 describe('AttachmentService.commit', () => {
-  let container: StartedTestContainer;
-  let pool: pg.Pool;
+  let db: EphemeralPostgres | undefined;
+  let pool: pg.Pool | undefined;
   let accountId: string;
   const s3Stub = new InMemoryS3();
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:16-alpine')
-      .withDatabase('lonyogang')
-      .withUsername('lonyogang')
-      .withPassword('lonyogang')
-      .start();
-    pool = new pg.Pool({ connectionString: container.getConnectionUri() });
+    db = await startEphemeralPostgres();
+    pool = new pg.Pool({ connectionString: db.connectionUri });
     const client = await pool.connect();
     try {
       await applyMigrations(client);
@@ -92,8 +91,8 @@ describe('AttachmentService.commit', () => {
   }, 120_000);
 
   afterAll(async () => {
-    await pool.end();
-    await container.stop();
+    await pool?.end();
+    await db?.stop();
   });
 
   it('rejects an attachment whose bytes fail the virus scan', async () => {
@@ -101,7 +100,7 @@ describe('AttachmentService.commit', () => {
       NODE_ENV: 'test',
       PORT: '0',
       LOG_LEVEL: 'error',
-      DATABASE_URL: container.getConnectionUri(),
+      DATABASE_URL: db!.connectionUri,
       JWT_PRIVATE_KEY_PEM: '-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----',
       JWT_PUBLIC_KEY_PEM: '-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----',
       PASSWORD_PEPPER: 'test',
@@ -111,26 +110,27 @@ describe('AttachmentService.commit', () => {
       KMS_MASTER_KEY_B64: generateMasterKeyBase64(),
       FX_PROVIDER: 'mock',
     } as NodeJS.ProcessEnv);
-    const audit = new AuditService(pool);
+    const audit = new AuditService(pool!);
     const scanner = new RejectEveryoneScanner();
-    const service = new AttachmentService(pool, config, audit, scanner);
+    const service = new AttachmentService(pool!, config, audit, scanner);
     // Swap in the in-memory S3 stub.
     Object.defineProperty(service, 's3', { value: s3Stub, configurable: true });
 
+    const payload = Buffer.from('hello world');
     const presign = await service.presignUpload({
       accountId,
-      sizeBytes: 11,
-      sha256: Buffer.alloc(32),
+      sizeBytes: payload.length,
+      sha256: createHash('sha256').update(payload).digest(),
       mimeType: 'application/octet-stream',
     });
-    s3Stub.store.set(presign.bucketKey, Buffer.from('hello world'));
+    s3Stub.store.set(presign.bucketKey, payload);
 
     await expect(service.commit(accountId, presign.attachmentId)).rejects.toThrow(
       /rejected by scanner/,
     );
     expect(s3Stub.store.has(presign.bucketKey)).toBe(false);
 
-    const row = await pool.query(
+    const row = await pool!.query(
       `select id from attachment_blobs where id = $1`,
       [presign.attachmentId],
     );

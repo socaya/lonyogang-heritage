@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { Db } from '../../db.js';
 import type { IdentityService } from '../../services/identity.js';
 import type { PasskeyService } from '../../services/passkeys.js';
 import { requireAuth } from '../auth.js';
@@ -24,9 +25,9 @@ const passkeyAuthLimit = { rateLimit: { max: 15, timeWindow: '1 minute' } };
 
 export async function registerIdentityRoutes(
   app: FastifyInstance,
-  deps: { identity: IdentityService; passkeys: PasskeyService },
+  deps: { identity: IdentityService; passkeys: PasskeyService; db?: Db },
 ): Promise<void> {
-  const auth = requireAuth(deps.identity.tokens);
+  const auth = requireAuth(deps.identity.tokens, deps.db);
 
   // ---- Accounts ----
   app.post('/identity/accounts', { config: signUpLimit }, async (req, reply) => {
@@ -131,9 +132,37 @@ export async function registerIdentityRoutes(
   });
 
   // ---- TOTP ----
-  app.post('/identity/totp', { preHandler: auth }, async (req) => {
-    return deps.identity.enrollTotp(req.auth!.accountId);
-  });
+  const totpEnrolLimit = { rateLimit: { max: 10, timeWindow: '1 hour' } };
+  app.post(
+    '/identity/totp',
+    { preHandler: auth, config: totpEnrolLimit },
+    async (req, reply) => {
+      const body = z
+        .object({ password: z.string().min(1).max(1024).optional() })
+        .optional()
+        .parse(req.body);
+      try {
+        return await deps.identity.enrollTotp(req.auth!.accountId, body?.password);
+      } catch (err) {
+        return reply.code(401).send(toError(err));
+      }
+    },
+  );
+
+  const totpConfirmLimit = { rateLimit: { max: 10, timeWindow: '1 minute' } };
+  app.post(
+    '/identity/totp/confirm',
+    { preHandler: auth, config: totpConfirmLimit },
+    async (req, reply) => {
+      const body = z.object({ code: z.string().min(6).max(8) }).parse(req.body);
+      try {
+        await deps.identity.confirmTotp(req.auth!.accountId, body.code);
+        return reply.code(204).send();
+      } catch (err) {
+        return reply.code(401).send(toError(err));
+      }
+    },
+  );
 
   // A stolen access token must not be enough to strip TOTP off the
   // account — the endpoint demands a valid current code. 10/min is
@@ -179,37 +208,57 @@ export async function registerIdentityRoutes(
   });
 
   // ---- Passkeys ----
+  app.get('/identity/passkeys', { preHandler: auth }, async (req) => {
+    const rows = await deps.passkeys.listForAccount(req.auth!.accountId);
+    return {
+      passkeys: rows.map((p) => ({
+        id: p.id,
+        credentialId: p.credential_id.toString('base64url'),
+        friendlyName: p.friendly_name,
+        transports: p.transports,
+        createdAt: p.created_at.toISOString(),
+        lastUsedAt: p.last_used_at?.toISOString() ?? null,
+      })),
+    };
+  });
+
   app.post('/identity/passkeys/registration', { preHandler: auth }, async (req) => {
-    const body = z.object({ friendlyName: z.string().min(1).max(64).optional() }).parse(req.body);
+    const body = z.object({ friendlyName: z.string().min(1).max(64).optional() }).parse(req.body ?? {});
     return deps.passkeys.registrationOptions(req.auth!.accountId, body.friendlyName);
   });
 
-  app.post('/identity/passkeys/registration/verify', { preHandler: auth }, async (req) => {
+  app.post('/identity/passkeys/registration/verify', { preHandler: auth }, async (req, reply) => {
     const body = z
       .object({
-        response: z.any(),
+        response: z.record(z.unknown()),
         friendlyName: z.string().min(1).max(64).optional(),
       })
       .parse(req.body);
-    const result = await deps.passkeys.finishRegistration({
-      accountId: req.auth!.accountId,
-      response: body.response,
-      friendlyName: body.friendlyName,
-    });
-    return result;
+    try {
+      const result = await deps.passkeys.finishRegistration({
+        accountId: req.auth!.accountId,
+        response: body.response as unknown as Parameters<PasskeyService['finishRegistration']>[0]['response'],
+        friendlyName: body.friendlyName,
+      });
+      return reply.send(result);
+    } catch (err) {
+      return reply.code(400).send(toError(err));
+    }
   });
 
   app.post('/identity/passkeys/authentication', { config: passkeyAuthLimit }, async (req) => {
-    const body = z.object({ email: emailSchema.optional() }).parse(req.body);
+    const body = z.object({ email: emailSchema.optional() }).parse(req.body ?? {});
     return deps.passkeys.authenticationOptions(body.email);
   });
 
   app.post('/identity/passkeys/authentication/verify', { config: passkeyAuthLimit }, async (req, reply) => {
     const body = z
-      .object({ response: z.any(), deviceId: z.string().uuid() })
+      .object({ response: z.record(z.unknown()), deviceId: z.string().uuid() })
       .parse(req.body);
     try {
-      const { accountId } = await deps.passkeys.verifyAuthentication({ response: body.response });
+      const { accountId } = await deps.passkeys.verifyAuthentication({
+        response: body.response as unknown as Parameters<PasskeyService['verifyAuthentication']>[0]['response'],
+      });
       const session = await deps.identity.openSession(accountId, body.deviceId, req.headers['user-agent']);
       return reply.send(session);
     } catch (err) {

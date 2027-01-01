@@ -5,6 +5,9 @@ import { assembleServices, buildServer } from './http/server.js';
 
 async function main() {
   const config = loadConfig();
+  if (config.NODE_ENV === 'production' && config.KMS_PROVIDER === 'local') {
+    throw new Error('Refusing to boot NODE_ENV=production with KMS_PROVIDER=local');
+  }
   const db = createPool(config);
   const kms = createKeyStore({
     provider: config.KMS_PROVIDER,
@@ -18,14 +21,28 @@ async function main() {
   });
   const server = await buildServer(config, services, { db, kms });
   await server.listen({ port: config.PORT, host: '0.0.0.0' });
+
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    server.log.info({ signal }, 'shutting down');
-    await server.close();
-    await db.end();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.log.info({ signal }, 'shutting down gracefully');
+    const forceExit = setTimeout(() => {
+      server.log.error('graceful shutdown timed out; forcing exit');
+      process.exit(1);
+    }, 15_000);
+    forceExit.unref();
+    try {
+      await server.close();
+      await db.end();
+      process.exit(0);
+    } catch (err) {
+      server.log.error({ err }, 'error during shutdown');
+      process.exit(1);
+    }
   };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
 main().catch((err) => {

@@ -102,6 +102,6 @@ export class RecoveryService {
   /** For tests: reconstructs the wrap key from any two base64 shares. */
   static combine(shares: string[]): Buffer {
     const bufs = shares.map((s) => Buffer.from(s, 'base64'));
-    return sss.combine(bufs);
+    return Buffer.from(sss.combine(bufs));
   }
 }

@@ -7,9 +7,9 @@ import '../domain/finance.dart';
 import '../domain/models.dart';
 
 /// A dated alert the app wants to surface — either in-app through the
-/// notifications center (today) or via a native scheduled notification (when
-/// the platform permits it). The pure-Dart function [computeScheduledAlerts]
-/// builds these from the active portfolio so that scheduling and UI listing
+/// notifications center or via a native scheduled notification (when the
+/// platform permits it). The pure-Dart function [computeScheduledAlerts]
+/// builds these from the active portfolio so scheduling and UI listing
 /// share one source of truth.
 enum AlertKind { reminder, documentExpiry, scheduledContribution, staleValuation }
 
@@ -45,9 +45,16 @@ List<ScheduledAlert> computeScheduledAlerts(
     Duration staleAfter = const Duration(days: 365)}) {
   final out = <ScheduledAlert>[];
   final opts = state.notificationOptions;
+  final dismissed = state.dismissedAlertKeys;
+
+  bool isDismissed(String source, String sourceId, DateTime occurrence) {
+    final key = '$source:$sourceId:${occurrence.toUtc().toIso8601String()}';
+    return dismissed.contains(key);
+  }
 
   if (opts.upcomingReminders) {
     for (final r in state.reminders.where((x) => !x.completed)) {
+      if (isDismissed('reminder', r.id, r.dueAt)) continue;
       final fire = r.dueAt.subtract(reminderLead);
       if (fire.isAfter(now)) {
         out.add(ScheduledAlert(
@@ -62,7 +69,9 @@ List<ScheduledAlert> computeScheduledAlerts(
   }
 
   if (opts.expiringDocuments) {
-    for (final d in state.documents.where((x) => !x.archived && x.expiresAt != null)) {
+    for (final d
+        in state.documents.where((x) => !x.archived && x.expiresAt != null)) {
+      if (isDismissed('document', d.id, d.expiresAt!)) continue;
       final fire = d.expiresAt!.subtract(documentLead);
       if (fire.isAfter(now)) {
         out.add(ScheduledAlert(
@@ -76,7 +85,9 @@ List<ScheduledAlert> computeScheduledAlerts(
     }
   }
 
-  for (final s in dueSchedules(state.scheduled, now.add(const Duration(days: 30)))) {
+  for (final s
+      in dueSchedules(state.scheduled, now.add(const Duration(days: 30)))) {
+    if (isDismissed('schedule', s.id, s.nextFire)) continue;
     if (s.nextFire.isAfter(now)) {
       out.add(ScheduledAlert(
         id: 'schedule-${s.id}',
@@ -89,13 +100,12 @@ List<ScheduledAlert> computeScheduledAlerts(
   }
 
   if (opts.staleValuations) {
-    // Two complementary cases:
-    //   - still fresh → schedule a reminder for the moment it crosses the
-    //     staleAfter window;
-    //   - already stale → fire a "please re-value" alert right now so the
-    //     user is not left ignorant about a year-old number.
     for (final a in state.assets.where((x) => !x.archived)) {
+      if (isDismissed('stale', a.id, a.valuedAt)) continue;
       final aging = now.difference(a.valuedAt);
+      // Already-stale alerts report fireAt == now in the pure model;
+      // LocalNotificationScheduler.syncWith clamps <= now to now + 1 min
+      // before calling zonedSchedule.
       final fireAt = aging > staleAfter ? now : a.valuedAt.add(staleAfter);
       out.add(ScheduledAlert(
         id: 'stale-${a.id}',
@@ -126,8 +136,7 @@ String _formatAmount(int ugx) {
 }
 
 /// Thin wrapper around `flutter_local_notifications`. All UI code depends on
-/// this abstract contract so widget tests and the SR environment can use a
-/// no-op implementation without pulling in platform channels.
+/// this abstract contract so widget tests can use a no-op implementation.
 abstract class NotificationScheduler {
   Future<void> initialize();
   Future<void> syncWith(List<ScheduledAlert> alerts);
@@ -137,10 +146,14 @@ abstract class NotificationScheduler {
 
 class NoopNotificationScheduler implements NotificationScheduler {
   final Set<int> _ids = <int>{};
-  @override Future<void> initialize() async {}
-  @override Future<void> cancelAll() async => _ids.clear();
-  @override Future<List<int>> listPending() async => _ids.toList();
-  @override Future<void> syncWith(List<ScheduledAlert> alerts) async {
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> cancelAll() async => _ids.clear();
+  @override
+  Future<List<int>> listPending() async => _ids.toList();
+  @override
+  Future<void> syncWith(List<ScheduledAlert> alerts) async {
     _ids
       ..clear()
       ..addAll(alerts.map((a) => a.nativeId));
@@ -154,9 +167,32 @@ class LocalNotificationScheduler implements NotificationScheduler {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
 
-  @override Future<void> initialize() async {
-    if (_initialized) return;
+  /// Resolves a matching IANA timezone from the device's current UTC offset
+  /// (preferring Africa/Kampala for EAT +03:00) so scheduled alerts fire in
+  /// the user's actual local time rather than UTC.
+  static void configureLocalTimezone() {
     tzdata.initializeTimeZones();
+    final now = DateTime.now();
+    final targetOffsetMs = now.timeZoneOffset.inMilliseconds;
+    if (targetOffsetMs == const Duration(hours: 3).inMilliseconds) {
+      try {
+        tz.setLocalLocation(tz.getLocation('Africa/Kampala'));
+        return;
+      } catch (_) {}
+    }
+    for (final loc in tz.timeZoneDatabase.locations.values) {
+      if (loc.currentTimeZone.offset == targetOffsetMs) {
+        tz.setLocalLocation(loc);
+        return;
+      }
+    }
+    tz.setLocalLocation(tz.UTC);
+  }
+
+  @override
+  Future<void> initialize() async {
+    if (_initialized) return;
+    configureLocalTimezone();
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwin = DarwinInitializationSettings(
         requestAlertPermission: true,
@@ -164,17 +200,28 @@ class LocalNotificationScheduler implements NotificationScheduler {
         requestSoundPermission: false);
     await _plugin.initialize(
         const InitializationSettings(android: android, iOS: darwin));
+    try {
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (_) {
+      // Older Android APIs or headless environments do not expose the prompt.
+    }
     _initialized = true;
   }
 
-  @override Future<void> cancelAll() async => _plugin.cancelAll();
+  @override
+  Future<void> cancelAll() async => _plugin.cancelAll();
 
-  @override Future<List<int>> listPending() async {
+  @override
+  Future<List<int>> listPending() async {
     final pending = await _plugin.pendingNotificationRequests();
     return pending.map((p) => p.id).toList();
   }
 
-  @override Future<void> syncWith(List<ScheduledAlert> alerts) async {
+  @override
+  Future<void> syncWith(List<ScheduledAlert> alerts) async {
     if (!_initialized) await initialize();
     await _plugin.cancelAll();
     const details = NotificationDetails(
@@ -186,13 +233,17 @@ class LocalNotificationScheduler implements NotificationScheduler {
           priority: Priority.defaultPriority,
         ),
         iOS: DarwinNotificationDetails());
+    final now = DateTime.now();
     for (final alert in alerts) {
+      final fireAt = alert.fireAt.isAfter(now)
+          ? alert.fireAt
+          : now.add(const Duration(minutes: 1));
       try {
         await _plugin.zonedSchedule(
           alert.nativeId,
           alert.title,
           alert.body,
-          tz.TZDateTime.from(alert.fireAt, tz.local),
+          tz.TZDateTime.from(fireAt, tz.local),
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:

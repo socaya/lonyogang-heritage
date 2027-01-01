@@ -174,20 +174,9 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
         return WealthPage(
             title: 'FX reference rates',
             subtitle: remote == null
-                ? 'Private, user-entered rates used only for display. There is no live FX feed.'
-                : 'Manual entries are kept locally. Tap Refresh from server to fold in the backend\'s signed quotes.',
+                ? 'Private, user-entered rates used only for display. Enter the UGX equivalent of 1 unit of foreign currency with its effective date; older quotes remain auditable.'
+                : 'Manual entries are kept locally. Tap Refresh from server to fold in signed quotes; older quotes remain auditable.',
             children: [
-              const SoftCard(
-                  color: LG.sageSoft,
-                  child: Row(children: [
-                    Icon(Icons.info_outline, color: LG.sage),
-                    SizedBox(width: 12),
-                    Expanded(
-                        child: Text(
-                            'Enter the UGX amount equivalent to one unit of the foreign currency, along with the date the quote applies to. Older quotes are kept so historical values stay auditable.',
-                            style: TextStyle(
-                                color: LG.muted, fontSize: 12, height: 1.5)))
-                  ])),
               if (remote != null) ...[
                 const SizedBox(height: 14),
                 PrimaryCTA(
@@ -257,7 +246,10 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          Text('${r.currency} · UGX ${LG.money(r.ugxPerUnit)}',
+                          Text(
+                              r.ugxPerUnitMicros != null
+                                  ? '${r.currency} · UGX ${r.effectiveRate.toStringAsFixed(2)}'
+                                  : '${r.currency} · ${LG.money(r.ugxPerUnit)}',
                               style: const TextStyle(fontWeight: FontWeight.w800)),
                           Text(
                               '${LG.date(r.asOf)}${r.source.isEmpty ? '' : ' · ${r.source}'}',
@@ -293,9 +285,9 @@ class ScheduledContributionsScreen extends StatelessWidget {
                 ...due.map((s) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: SoftCard(
-                        color: LG.sageSoft,
                         child: Row(children: [
-                          const Icon(Icons.event_available, color: LG.sage),
+                          const Icon(Icons.event_available,
+                              color: LG.navy, size: 20),
                           const SizedBox(width: 10),
                           Expanded(
                               child: Column(
@@ -358,10 +350,6 @@ class ScheduledContributionsScreen extends StatelessWidget {
                       MaterialPageRoute<void>(builder: (_) => ScheduleForm(store: store))),
                   icon: const Icon(Icons.add),
                   label: const Text('New scheduled contribution')),
-              const SizedBox(height: 12),
-              const Text(
-                  'Posting a scheduled entry creates a normal, reversible ledger event and advances the next due date by the chosen frequency.',
-                  style: TextStyle(color: LG.muted, fontSize: 12, height: 1.5)),
             ]);
       });
 }
@@ -745,15 +733,27 @@ class Sparkline extends StatelessWidget {
   final List<double> values;
   final Color lineColor;
   final Color fillColor;
+  final String? semanticsLabel;
   const Sparkline(
       {super.key,
       required this.values,
       this.lineColor = LG.sage,
-      this.fillColor = LG.sageSoft});
+      this.fillColor = LG.sageSoft,
+      this.semanticsLabel});
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(painter: _SparklinePainter(values, lineColor, fillColor),
-          size: Size.infinite);
+  Widget build(BuildContext context) {
+    final label = semanticsLabel ??
+        (values.length < 2
+            ? 'Trend sparkline with insufficient data'
+            : 'Trend sparkline over ${values.length} points, from ${values.first.toStringAsFixed(0)} to ${values.last.toStringAsFixed(0)}');
+    return Semantics(
+      label: label,
+      image: true,
+      child: CustomPaint(
+          painter: _SparklinePainter(values, lineColor, fillColor),
+          size: Size.infinite),
+    );
+  }
 }
 
 class _SparklinePainter extends CustomPainter {

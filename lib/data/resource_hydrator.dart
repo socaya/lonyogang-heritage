@@ -68,11 +68,10 @@ class ResourceHydrator {
       final rows = await remote.listResources(kind, includeDeleted: true);
       for (final row in rows) {
         if (row.isDeleted) {
-          // Translate the server-side tombstone into the matching
-          // *_delete call on the local store. Without this a deletion
-          // made on device A would stay invisible to a device-B fresh
-          // hydrate until the /sync/events pull caught up.
-          if (await _applyDeletion(kind, row.id)) {
+          // Wrap tombstones in applyingRemote so hydrating a deletion from
+          // the server never re-emits a new outbox event or REST DELETE.
+          if (await reducer.store
+              .applyingRemote(() => _applyDeletion(kind, row.id))) {
             applied += 1;
           } else {
             skipped += 1;
@@ -92,10 +91,15 @@ class ResourceHydrator {
           receivedAt: row.updatedAt,
           createdAt: row.createdAt,
         );
-        final applied1 = await reducer.apply(record);
-        if (applied1) {
-          applied += 1;
-        } else {
+        try {
+          final applied1 = await reducer.apply(record);
+          if (applied1) {
+            applied += 1;
+          } else {
+            skipped += 1;
+          }
+        } catch (err) {
+          debugPrint('[resource_hydrator] skipped ${row.kind}/${row.id}: $err');
           skipped += 1;
         }
       }

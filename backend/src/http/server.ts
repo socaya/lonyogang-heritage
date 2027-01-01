@@ -1,8 +1,10 @@
+import { timingSafeEqual } from 'node:crypto';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import sensible from '@fastify/sensible';
 import rateLimit from '@fastify/rate-limit';
+import { ZodError } from 'zod';
 import type { AppConfig } from '../config.js';
 import type { Db } from '../db.js';
 import type { KeyStore } from '../services/keystore.js';
@@ -40,6 +42,7 @@ import { buildOpenApi } from './openapi.js';
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
 
 export interface ServerDependencies {
+  db?: Db;
   identity: IdentityService;
   audit: AuditService;
   passkeys: PasskeyService;
@@ -79,17 +82,29 @@ export function assembleServices(
   const transparency = new TransparencyService(db, audit, notary);
   const account = new AccountService(db, audit, attachments);
   const resources = new ResourcesService(db, audit);
-  const fx = new FxService(db, config.NODE_ENV === 'test' ? new MockFxProvider() : pickProvider(config), config);
+  const fx = new FxService(
+    db,
+    config.NODE_ENV === 'test' ? new MockFxProvider() : pickProvider(config),
+    config,
+  );
   const recovery = new RecoveryService(db, kms, audit);
   const aggregation = new AggregationService(db, kms, audit);
-  aggregation.register(new MockBankProvider());
-  aggregation.register(new StanbicProvider());
-  aggregation.register(new MtnMomoProvider());
+  if (config.NODE_ENV !== 'production') {
+    aggregation.register(new MockBankProvider());
+  }
+  aggregation.register(new StanbicProvider(config.STANBIC_BASE_URL));
+  aggregation.register(
+    new MtnMomoProvider(
+      config.MOMO_BASE_URL,
+      config.MOMO_SUBSCRIPTION_KEY ?? '',
+      config.MOMO_TARGET_ENV,
+    ),
+  );
   const payments = new PaymentsService(db, config, audit);
   const push = new PushService(db, audit);
   if (config.FCM_PROJECT_ID && config.FCM_SERVICE_ACCOUNT_JSON) {
     push.register(new FcmTransport(config.FCM_PROJECT_ID, config.FCM_SERVICE_ACCOUNT_JSON));
-  } else {
+  } else if (config.NODE_ENV !== 'production') {
     push.register(new ConsolePushTransport('fcm'));
   }
   if (config.APNS_TEAM_ID && config.APNS_KEY_ID && config.APNS_PRIVATE_KEY_PEM) {
@@ -101,10 +116,11 @@ export function assembleServices(
         config.APNS_BUNDLE_ID,
       ),
     );
-  } else {
+  } else if (config.NODE_ENV !== 'production') {
     push.register(new ConsolePushTransport('apns'));
   }
   return {
+    db,
     identity,
     audit,
     passkeys,
@@ -157,9 +173,21 @@ function defaultOtpDispatcher(config: AppConfig): OtpDispatcher {
     });
   }
   if (!children.email && !children.sms) {
+    if (config.NODE_ENV === 'production') {
+      throw new Error('Production requires SMTP or Africa\'s Talking OTP dispatcher configuration');
+    }
     return new ConsoleOtpDispatcher();
   }
   return new CompositeOtpDispatcher(children);
+}
+
+function parseCorsOrigin(config: AppConfig): boolean | string[] {
+  if (config.CORS_ORIGINS && config.CORS_ORIGINS.trim().length > 0) {
+    return config.CORS_ORIGINS.split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+  }
+  return config.NODE_ENV === 'production' ? false : true;
 }
 
 export async function buildServer(
@@ -167,20 +195,32 @@ export async function buildServer(
   deps: ServerDependencies,
   options: { db?: Db; kms?: KeyStore } = {},
 ) {
+  const db = options.db ?? deps.db;
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
       redact: {
-        paths: ['req.headers.authorization', 'req.headers.cookie'],
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          '*.password',
+          '*.password_hash',
+          '*.totp_secret',
+          '*.refresh_token',
+          '*.refreshToken',
+          '*.access_token',
+          '*.accessToken',
+          '*.wrapped_content_key',
+          '*.wrappedContentKey',
+        ],
         censor: '[redacted]',
       },
     },
     disableRequestLogging: config.NODE_ENV === 'test',
     bodyLimit: 2 * 1024 * 1024,
-    trustProxy: true,
+    trustProxy: config.TRUST_PROXY ?? (config.NODE_ENV === 'production' ? 1 : true),
   });
 
-  // Collect live route paths so the OpenAPI-drift test can walk them.
   const liveRoutes = new Set<string>();
   app.addHook('onRoute', (routeOptions) => {
     if (routeOptions.url && routeOptions.url !== '*') {
@@ -189,10 +229,7 @@ export async function buildServer(
   });
   (app as unknown as { liveRoutes: Set<string> }).liveRoutes = liveRoutes;
 
-  // Replace Fastify's default JSON parser with one that also keeps the raw
-  // bytes on the request under `rawBody`. Needed for Stripe webhook
-  // signature verification — the stringified representation of the parsed
-  // body is not byte-equivalent to what Stripe signed.
+  // Keep raw JSON bytes for Stripe webhook HMAC verification.
   app.addContentTypeParser(
     'application/json',
     { parseAs: 'buffer' },
@@ -208,37 +245,77 @@ export async function buildServer(
   );
 
   await app.register(helmet, { global: true });
-  await app.register(cors, { origin: true, credentials: true });
+  await app.register(cors, {
+    origin: parseCorsOrigin(config),
+    credentials: true,
+  });
   await app.register(sensible);
   await app.register(rateLimit, {
     global: true,
     max: 180,
     timeWindow: '1 minute',
     allowList: [],
+    // Never key on raw unverified Authorization header (would let an attacker
+    // bypass login/signup rate limits by randomizing a dummy Bearer header).
     keyGenerator: (req) => {
-      const authHeader = req.headers.authorization;
-      return authHeader ? `auth:${authHeader}` : `ip:${req.ip}`;
+      if (req.auth?.accountId) return `acct:${req.auth.accountId}`;
+      return `ip:${req.ip}`;
     },
   });
 
   (app as unknown as { opsSecret?: string }).opsSecret = config.OPS_SHARED_SECRET;
 
+  // Lightweight liveness + DB probe safe for unauthenticated load balancers.
   app.get('/healthz', async (_req, reply) => {
     const checks: Record<string, { status: 'ok' | 'degraded' | 'fail'; latencyMs: number; error?: string }> = {};
     const start = (): [bigint] => [process.hrtime.bigint()];
     const stop = (t: [bigint]) => Number(process.hrtime.bigint() - t[0]) / 1_000_000;
 
-    // Database
     const dbTimer = start();
     try {
-      if (!options.db) throw new Error('no db configured');
-      await options.db.query('select 1');
+      if (!db) throw new Error('no db configured');
+      await db.query('select 1');
+      checks['database'] = { status: 'ok', latencyMs: stop(dbTimer) };
+    } catch (err) {
+      checks['database'] = {
+        status: 'fail',
+        latencyMs: stop(dbTimer),
+        ...(config.NODE_ENV !== 'production' ? { error: (err as Error).message } : {}),
+      };
+    }
+
+    const overall: 'ok' | 'fail' = checks['database']!.status === 'fail' ? 'fail' : 'ok';
+    await reply.code(overall === 'fail' ? 503 : 200).send({
+      status: overall,
+      version: '0.5.0-dev',
+      dpoContact: 'privacy@lonyogang.com',
+      checks,
+    });
+  });
+
+  // Deep readiness check (DB + KMS + S3). Protected by x-ops-token when set.
+  app.get('/healthz/ready', async (req, reply) => {
+    if (config.OPS_SHARED_SECRET) {
+      const presented = String(req.headers['x-ops-token'] ?? '');
+      const expected = Buffer.from(config.OPS_SHARED_SECRET, 'utf8');
+      const supplied = Buffer.from(presented, 'utf8');
+      if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+        return reply.code(401).send({ error: 'unauthorized' });
+      }
+    }
+    const checks: Record<string, { status: 'ok' | 'degraded' | 'fail'; latencyMs: number; error?: string }> = {};
+    const start = (): [bigint] => [process.hrtime.bigint()];
+    const stop = (t: [bigint]) => Number(process.hrtime.bigint() - t[0]) / 1_000_000;
+
+    const dbTimer = start();
+    try {
+      if (!db) throw new Error('no db configured');
+      await db.query('select 1');
       checks['database'] = { status: 'ok', latencyMs: stop(dbTimer) };
     } catch (err) {
       checks['database'] = { status: 'fail', latencyMs: stop(dbTimer), error: (err as Error).message };
     }
 
-    // KMS
     const kmsTimer = start();
     try {
       if (!options.kms) throw new Error('no kms configured');
@@ -249,7 +326,6 @@ export async function buildServer(
       checks['kms'] = { status: 'degraded', latencyMs: stop(kmsTimer), error: (err as Error).message };
     }
 
-    // Object storage (via the attachments service's S3 client).
     const s3Timer = start();
     try {
       await (deps.attachments as unknown as { s3: { send: (c: unknown) => Promise<unknown> } }).s3.send(
@@ -266,31 +342,45 @@ export async function buildServer(
       : statuses.includes('degraded')
         ? 'degraded'
         : 'ok';
-    await reply
-      .code(overall === 'fail' ? 503 : 200)
-      .send({
-        status: overall,
-        version: '0.5.0-dev',
-        dpoContact: 'privacy@lonyogang.com',
-        checks,
-      });
+    await reply.code(overall === 'fail' ? 503 : 200).send({
+      status: overall,
+      version: '0.5.0-dev',
+      dpoContact: 'privacy@lonyogang.com',
+      checks,
+    });
   });
 
   app.get('/openapi.json', async () => buildOpenApi(config));
 
-  await registerIdentityRoutes(app, { identity: deps.identity, passkeys: deps.passkeys });
+  await registerIdentityRoutes(app, { identity: deps.identity, passkeys: deps.passkeys, db });
   await registerSyncRoutes(app, {
     sync: deps.sync,
     attachments: deps.attachments,
     identity: deps.identity,
+    db,
   });
-  await registerMiscRoutes(app, deps);
+  await registerMiscRoutes(app, { ...deps, db });
   await registerResourceRoutes(app, {
     identity: deps.identity,
     resources: deps.resources,
+    db,
   });
 
   app.setErrorHandler(async (err, req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.code(400).send({
+        error: 'validation_error',
+        message: 'Invalid request payload',
+        issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    const statusCode = (err as { statusCode?: number }).statusCode;
+    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send({
+        error: (err as { code?: string }).code ?? 'bad_request',
+        message: err.message,
+      });
+    }
     req.log.error({ err }, 'unhandled request error');
     if (reply.sent) return;
     await reply.code(500).send({ error: 'internal', message: 'Something went wrong' });

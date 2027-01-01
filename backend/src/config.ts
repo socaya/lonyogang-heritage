@@ -5,77 +5,111 @@ const required = (name: string) =>
     .string({ required_error: `${name} is required` })
     .min(1, `${name} cannot be empty`);
 
-const schema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().positive().default(8080),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+/** Explicit env-var boolean parser: avoids `z.coerce.boolean()` treating `"false"` as `true`. */
+const envBool = (defaultValue: boolean) =>
+  z.preprocess((v) => {
+    if (v === undefined || v === null || v === '') return defaultValue;
+    if (typeof v === 'boolean') return v;
+    const s = String(v).trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes') return true;
+    if (s === 'false' || s === '0' || s === 'no') return false;
+    return v;
+  }, z.boolean());
 
-  DATABASE_URL: required('DATABASE_URL'),
+const schema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(0).max(65535).default(8080),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
-  JWT_PRIVATE_KEY_PEM: required('JWT_PRIVATE_KEY_PEM'),
-  JWT_PUBLIC_KEY_PEM: required('JWT_PUBLIC_KEY_PEM'),
-  JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
-  JWT_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(2_592_000),
+    DATABASE_URL: required('DATABASE_URL'),
+    DB_SSL: envBool(false),
 
-  PASSWORD_PEPPER: required('PASSWORD_PEPPER'),
+    JWT_PRIVATE_KEY_PEM: required('JWT_PRIVATE_KEY_PEM'),
+    JWT_PUBLIC_KEY_PEM: required('JWT_PUBLIC_KEY_PEM'),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+    JWT_REFRESH_TTL_SECONDS: z.coerce.number().int().positive().default(2_592_000),
 
-  RP_ID: required('RP_ID'),
-  RP_NAME: required('RP_NAME'),
-  RP_ORIGIN: required('RP_ORIGIN'),
+    PASSWORD_PEPPER: required('PASSWORD_PEPPER'),
 
-  S3_ENDPOINT: z.string().optional(),
-  S3_REGION: z.string().default('us-east-1'),
-  S3_ACCESS_KEY: z.string().optional(),
-  S3_SECRET_KEY: z.string().optional(),
-  S3_BUCKET: z.string().default('lonyogang-attachments'),
+    // Comma-separated allowed CORS origins for production (e.g. https://app.lonyogang.com).
+    CORS_ORIGINS: z.string().optional(),
+    TRUST_PROXY: z.union([z.boolean(), z.string(), z.number()]).optional(),
 
-  KMS_MASTER_KEY_B64: required('KMS_MASTER_KEY_B64'),
+    // WebAuthn relying party (RP_ORIGIN may be comma-separated for Web + Android + iOS).
+    RP_ID: required('RP_ID'),
+    RP_NAME: required('RP_NAME'),
+    RP_ORIGIN: required('RP_ORIGIN'),
 
-  FX_PROVIDER: z.enum(['exchangerate_host', 'bou', 'mock']).default('exchangerate_host'),
-  FX_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+    S3_ENDPOINT: z.string().optional(),
+    S3_REGION: z.string().default('us-east-1'),
+    S3_ACCESS_KEY: z.string().optional(),
+    S3_SECRET_KEY: z.string().optional(),
+    S3_BUCKET: z.string().default('lonyogang-attachments'),
 
-  FLUTTERWAVE_SECRET_HASH: z.string().optional(),
-  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+    KMS_MASTER_KEY_B64: z.string().optional(),
+    KMS_PROVIDER: z.enum(['local', 'aws']).default('local'),
+    KMS_AWS_KEY_ID: z.string().optional(),
+    KMS_AWS_REGION: z.string().optional(),
 
-  FCM_PROJECT_ID: z.string().optional(),
-  FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
-  APNS_TEAM_ID: z.string().optional(),
-  APNS_KEY_ID: z.string().optional(),
-  APNS_PRIVATE_KEY_PEM: z.string().optional(),
-  APNS_BUNDLE_ID: z.string().default('com.lonyogang.heritage'),
+    FX_PROVIDER: z.enum(['exchangerate_host', 'bou', 'mock']).default('exchangerate_host'),
+    FX_API_KEY: z.string().optional(),
+    FX_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
 
-  // Transactional email (SendGrid/SES/Mailgun/anything SMTP).
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.coerce.number().int().positive().default(587),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.string().optional(),
-  SMTP_SECURE: z.coerce.boolean().optional(),
+    STANBIC_BASE_URL: z.string().optional(),
+    MOMO_BASE_URL: z.string().optional(),
+    MOMO_SUBSCRIPTION_KEY: z.string().optional(),
+    MOMO_TARGET_ENV: z.string().default('production'),
 
-  // Africa's Talking SMS gateway.
-  AFRICASTALKING_USERNAME: z.string().optional(),
-  AFRICASTALKING_API_KEY: z.string().optional(),
-  AFRICASTALKING_SENDER_ID: z.string().optional(),
+    FLUTTERWAVE_SECRET_HASH: z.string().optional(),
+    STRIPE_WEBHOOK_SECRET: z.string().optional(),
 
-  // Cloud KMS selection and target key id.
-  KMS_PROVIDER: z.enum(['local', 'aws']).default('local'),
-  KMS_AWS_KEY_ID: z.string().optional(),
-  KMS_AWS_REGION: z.string().optional(),
+    FCM_PROJECT_ID: z.string().optional(),
+    FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
+    APNS_TEAM_ID: z.string().optional(),
+    APNS_KEY_ID: z.string().optional(),
+    APNS_PRIVATE_KEY_PEM: z.string().optional(),
+    APNS_BUNDLE_ID: z.string().default('com.lonyogang.heritage'),
 
-  // ClamAV TCP endpoint for attachment virus scanning. When unset the
-  // commit path uses the Noop scanner.
-  CLAMAV_HOST: z.string().optional(),
-  CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+    // Transactional email (SendGrid/SES/Mailgun/SMTP).
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    SMTP_FROM: z.string().optional(),
+    SMTP_SECURE: envBool(false),
 
-  // Transparency anchor notary. `in_memory` keeps anchors local only;
-  // `opentimestamps` submits each tip hash to the public OTS calendars.
-  TRANSPARENCY_NOTARY: z.enum(['in_memory', 'opentimestamps']).default('in_memory'),
+    // Africa's Talking SMS gateway.
+    AFRICASTALKING_USERNAME: z.string().optional(),
+    AFRICASTALKING_API_KEY: z.string().optional(),
+    AFRICASTALKING_SENDER_ID: z.string().optional(),
 
-  // Shared secret required by /ops/* endpoints (push send, admin tools).
-  // The ops caller presents it in the `x-ops-token` header. Leave blank to
-  // disable the ops surface entirely.
-  OPS_SHARED_SECRET: z.string().optional(),
-});
+    // ClamAV TCP endpoint for attachment virus scanning.
+    CLAMAV_HOST: z.string().optional(),
+    CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+
+    // Transparency anchor notary.
+    TRANSPARENCY_NOTARY: z.enum(['in_memory', 'opentimestamps']).default('in_memory'),
+
+    // Shared secret required by /ops/* and /healthz/ready endpoints.
+    OPS_SHARED_SECRET: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.KMS_PROVIDER === 'local' && (!data.KMS_MASTER_KEY_B64 || data.KMS_MASTER_KEY_B64.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['KMS_MASTER_KEY_B64'],
+        message: 'KMS_MASTER_KEY_B64 is required when KMS_PROVIDER=local',
+      });
+    }
+    if (data.KMS_PROVIDER === 'aws' && (!data.KMS_AWS_KEY_ID || data.KMS_AWS_KEY_ID.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['KMS_AWS_KEY_ID'],
+        message: 'KMS_AWS_KEY_ID is required when KMS_PROVIDER=aws',
+      });
+    }
+  });
 
 export type AppConfig = z.infer<typeof schema>;
 

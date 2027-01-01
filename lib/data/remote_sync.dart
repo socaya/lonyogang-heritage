@@ -6,31 +6,33 @@ import 'package:flutter/foundation.dart';
 
 import 'sync.dart';
 
-/// Minimal credentials + cursor state the remote sync service persists.
-/// Returned by [RemoteSyncService.wipeLocalCredentials] so callers can
-/// decide where to store them (SharedPreferences, secure storage, etc.).
+/// Minimal credentials + keyset cursor state persisted in secure storage.
 class RemoteSyncCredentials {
   final String accessToken;
   final String refreshToken;
   final String deviceId;
   final DateTime? cursor;
+  final String? cursorEventId;
   const RemoteSyncCredentials({
     required this.accessToken,
     required this.refreshToken,
     required this.deviceId,
     this.cursor,
+    this.cursorEventId,
   });
 
   RemoteSyncCredentials copyWith({
     String? accessToken,
     String? refreshToken,
     DateTime? cursor,
+    String? cursorEventId,
   }) =>
       RemoteSyncCredentials(
         accessToken: accessToken ?? this.accessToken,
         refreshToken: refreshToken ?? this.refreshToken,
         deviceId: deviceId,
         cursor: cursor ?? this.cursor,
+        cursorEventId: cursorEventId ?? this.cursorEventId,
       );
 
   Map<String, dynamic> toJson() => {
@@ -38,6 +40,7 @@ class RemoteSyncCredentials {
         'refreshToken': refreshToken,
         'deviceId': deviceId,
         if (cursor != null) 'cursor': cursor!.toIso8601String(),
+        if (cursorEventId != null) 'cursorEventId': cursorEventId,
       };
 
   factory RemoteSyncCredentials.fromJson(Map<String, dynamic> j) =>
@@ -45,7 +48,9 @@ class RemoteSyncCredentials {
         accessToken: j['accessToken'] as String,
         refreshToken: j['refreshToken'] as String,
         deviceId: j['deviceId'] as String,
-        cursor: j['cursor'] == null ? null : DateTime.parse(j['cursor'] as String),
+        cursor:
+            j['cursor'] == null ? null : DateTime.parse(j['cursor'] as String),
+        cursorEventId: j['cursorEventId'] as String?,
       );
 }
 
@@ -109,7 +114,9 @@ class RemoteSyncEventRecord {
       deviceId: j['deviceId'] as String,
       payloadType: j['payloadType'] as String,
       payload: base64Decode(j['payload'] as String),
-      prevHash: j['prevHash'] == null ? null : base64Decode(j['prevHash'] as String),
+      prevHash: j['prevHash'] == null
+          ? null
+          : base64Decode(j['prevHash'] as String),
       hash: base64Decode(j['hash'] as String),
       integrity: j['integrity'] as Map<String, dynamic>?,
       receivedAt: DateTime.parse(j['receivedAt'] as String),
@@ -118,17 +125,14 @@ class RemoteSyncEventRecord {
   }
 }
 
-/// A caller-supplied source of outbound events. The store builds this from
-/// its own outbox; tests can supply a static list.
 typedef OutboxLoader = Future<List<RemoteSyncEvent>> Function();
-
-/// Callback invoked for each pulled event so the store can decrypt and
-/// merge it into local state.
+typedef OutboxAck = Future<void> Function(Iterable<String> ids);
 typedef PullHandler = Future<void> Function(RemoteSyncEventRecord record);
 
-/// Real implementation of [SyncService] that talks to the LonyoGang backend
-/// described in docs/ONLINE_SERVICE_PLAN.md. Posts the outbox, pulls new
-/// events since a server-side cursor, refreshes tokens when they expire.
+/// Real implementation of [SyncService] talking to the LonyoGang backend.
+/// Handles chunked outbox pushing + acknowledgement, keyset-paginated event
+/// pulls, serialized token refresh on HTTP 401, in-flight mutex, backoff,
+/// and all authenticated account/sync/audit/billing/recovery APIs.
 class RemoteSyncService implements SyncService {
   RemoteSyncService({
     required Uri baseUri,
@@ -136,33 +140,49 @@ class RemoteSyncService implements SyncService {
     required this.credentialsSaver,
     required this.outboxLoader,
     required this.pullHandler,
+    this.outboxAck,
     HttpClient? httpClient,
     Duration connectTimeout = const Duration(seconds: 10),
     Duration idleTimeout = const Duration(seconds: 20),
     this.requestDeadline = const Duration(seconds: 30),
-  })  : _baseUri = baseUri,
+  })  : _baseUri = _validateBaseUri(baseUri),
         _http = httpClient ??
             (HttpClient()
               ..connectionTimeout = connectTimeout
               ..idleTimeout = idleTimeout);
 
-  /// Overall deadline applied to each end-to-end HTTP exchange. Wraps
-  /// `request.close()` + body read so a stalled TCP connection or a server
-  /// that accepts the socket but never writes a response can't hang the
-  /// sync forever.
-  final Duration requestDeadline;
+  static Uri _validateBaseUri(Uri uri) {
+    final isLoopback = uri.host == 'localhost' ||
+        uri.host == '127.0.0.1' ||
+        uri.host == '10.0.2.2' ||
+        uri.host == '::1';
+    if (kReleaseMode && uri.scheme != 'https' && !isLoopback) {
+      throw ArgumentError(
+          'Release builds require an https:// LONYOGANG_BACKEND_URL');
+    }
+    return uri;
+  }
 
+  static const int _maxPushBatch = 500;
+
+  final Duration requestDeadline;
   final Uri _baseUri;
   Uri get baseUri => _baseUri;
   final HttpClient _http;
   final Future<RemoteSyncCredentials?> Function() credentialsLoader;
   final Future<void> Function(RemoteSyncCredentials) credentialsSaver;
   final OutboxLoader outboxLoader;
+  final OutboxAck? outboxAck;
   final PullHandler pullHandler;
 
   final ValueNotifier<SyncStatus> _status =
       ValueNotifier<SyncStatus>(SyncStatus.disconnected);
   String? _lastError;
+
+  Future<void>? _inFlightSync;
+  Future<RemoteSyncCredentials>? _inFlightRefresh;
+  int _consecutiveFailures = 0;
+  DateTime? _nextRetryAfter;
 
   @override
   ValueListenable<SyncStatus> get status => _status;
@@ -170,8 +190,24 @@ class RemoteSyncService implements SyncService {
   @override
   String? get lastError => _lastError;
 
+  void close() => _http.close(force: true);
+
   @override
-  Future<void> sync() async {
+  Future<void> sync({bool force = false}) {
+    if (_inFlightSync != null) return _inFlightSync!;
+    if (!force &&
+        _nextRetryAfter != null &&
+        DateTime.now().isBefore(_nextRetryAfter!)) {
+      return Future<void>.value();
+    }
+    final future = _runSync();
+    _inFlightSync = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightSync, future)) _inFlightSync = null;
+    });
+  }
+
+  Future<void> _runSync() async {
     final creds = await credentialsLoader();
     if (creds == null) {
       _status.value = SyncStatus.disconnected;
@@ -179,53 +215,93 @@ class RemoteSyncService implements SyncService {
     }
     _status.value = SyncStatus.syncing;
     try {
-      final after = await _refreshIfNeeded(creds);
       final outbox = await outboxLoader();
       if (outbox.isNotEmpty) {
-        await _postEvents(after, outbox);
+        // Chunk to <= 500 events per request (matching backend `.max(500)`)
+        // and acknowledge each chunk immediately after the server accepts it.
+        for (var i = 0; i < outbox.length; i += _maxPushBatch) {
+          final end =
+              (i + _maxPushBatch < outbox.length) ? i + _maxPushBatch : outbox.length;
+          final chunk = outbox.sublist(i, end);
+          final currentCreds = await credentialsLoader() ?? creds;
+          await _postEvents(currentCreds, chunk);
+          if (outboxAck != null) {
+            await outboxAck!(chunk.map((e) => e.id));
+          }
+        }
       }
-      final latestCursor = await _pullEvents(after);
-      if (latestCursor != null) {
-        await credentialsSaver(after.copyWith(cursor: latestCursor));
+      final currentCreds = await credentialsLoader() ?? creds;
+      final cursorResult = await _pullEvents(currentCreds);
+      if (cursorResult != null) {
+        final refreshedCreds = await credentialsLoader() ?? currentCreds;
+        await credentialsSaver(refreshedCreds.copyWith(
+          cursor: cursorResult.receivedAt,
+          cursorEventId: cursorResult.eventId,
+        ));
       }
+      _consecutiveFailures = 0;
+      _nextRetryAfter = null;
       _lastError = null;
       _status.value = SyncStatus.ready;
     } on SocketException catch (e) {
+      _recordBackoff();
       _lastError = 'Network unavailable: ${e.message}';
       _status.value = SyncStatus.offline;
     } catch (e) {
+      _recordBackoff();
       _lastError = '$e';
       _status.value = SyncStatus.error;
       rethrow;
     }
   }
 
+  void _recordBackoff() {
+    _consecutiveFailures = (_consecutiveFailures + 1).clamp(1, 6);
+    final delaySeconds = 5 * (1 << (_consecutiveFailures - 1));
+    _nextRetryAfter = DateTime.now().add(Duration(seconds: delaySeconds));
+  }
+
   @override
   Future<void> wipeLocalCredentials() async {
+    _consecutiveFailures = 0;
+    _nextRetryAfter = null;
     _status.value = SyncStatus.disconnected;
     _lastError = null;
   }
 
-  Future<DateTime?> _pullEvents(RemoteSyncCredentials creds) async {
+  Future<({DateTime receivedAt, String eventId})?> _pullEvents(
+      RemoteSyncCredentials creds) async {
     DateTime? cursor = creds.cursor;
+    String? cursorId = creds.cursorEventId;
+    var advanced = false;
     while (true) {
       final uri = _baseUri.resolve('/sync/events').replace(queryParameters: {
-        if (cursor != null) 'since': cursor.toIso8601String(),
+        if (cursor != null) 'since': cursor.toUtc().toIso8601String(),
+        if (cursorId != null && cursor != null) 'sinceId': cursorId,
         'limit': '500',
       });
-      final raw = await _request('GET', uri, creds);
+      final active = await credentialsLoader() ?? creds;
+      final raw = await _request('GET', uri, active);
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       final events = (decoded['events'] as List<dynamic>? ?? const [])
           .map((e) => RemoteSyncEventRecord.fromJson(e as Map<String, dynamic>))
           .toList();
       if (events.isEmpty) break;
       for (final event in events) {
-        await pullHandler(event);
+        try {
+          await pullHandler(event);
+        } catch (err) {
+          // Never wedge the sync cursor on a single malformed peer event.
+          debugPrint('[remote_sync] skipped event ${event.id}: $err');
+        }
         cursor = event.receivedAt;
+        cursorId = event.id;
+        advanced = true;
       }
       if (events.length < 500) break;
     }
-    return cursor;
+    if (!advanced || cursor == null || cursorId == null) return null;
+    return (receivedAt: cursor, eventId: cursorId);
   }
 
   Future<void> _postEvents(
@@ -235,11 +311,17 @@ class RemoteSyncService implements SyncService {
     await _request('POST', uri, creds, body: body);
   }
 
-  Future<RemoteSyncCredentials> _refreshIfNeeded(
-      RemoteSyncCredentials creds) async {
-    // Lazy refresh: only refresh when a request returns 401. The first sync
-    // call optimistically uses the current access token. See [_request].
-    return creds;
+  /// Refreshes the stored session credentials. Serialized so concurrent 401
+  /// responses across sync, attachments, and UI screens share one rotation
+  /// rather than racing and invalidating the refresh token.
+  Future<RemoteSyncCredentials> refreshAccessToken(
+      RemoteSyncCredentials creds) {
+    if (_inFlightRefresh != null) return _inFlightRefresh!;
+    final future = _doRefreshTokens(creds);
+    _inFlightRefresh = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightRefresh, future)) _inFlightRefresh = null;
+    });
   }
 
   Future<String> _request(
@@ -251,16 +333,17 @@ class RemoteSyncService implements SyncService {
   }) async {
     final request = await _http.openUrl(method, uri);
     request.headers.set('authorization', 'Bearer ${creds.accessToken}');
-    request.headers.contentType = ContentType.json;
-    if (body != null) request.write(body);
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(body);
+    }
     final response = await request.close().timeout(requestDeadline);
     final text = await response
         .transform(utf8.decoder)
         .join()
         .timeout(requestDeadline);
     if (response.statusCode == 401 && allowRefresh) {
-      final refreshed = await _refreshTokens(creds);
-      await credentialsSaver(refreshed);
+      final refreshed = await refreshAccessToken(creds);
       return _request(method, uri, refreshed, body: body, allowRefresh: false);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -269,7 +352,8 @@ class RemoteSyncService implements SyncService {
     return text;
   }
 
-  Future<RemoteSyncCredentials> _refreshTokens(RemoteSyncCredentials creds) async {
+  Future<RemoteSyncCredentials> _doRefreshTokens(
+      RemoteSyncCredentials creds) async {
     final uri = _baseUri.resolve('/identity/sessions/refresh');
     final request = await _http.postUrl(uri);
     request.headers.contentType = ContentType.json;
@@ -283,14 +367,59 @@ class RemoteSyncService implements SyncService {
       throw HttpException('Refresh failed: $text', uri: uri);
     }
     final decoded = jsonDecode(text) as Map<String, dynamic>;
-    return creds.copyWith(
+    final refreshed = creds.copyWith(
       accessToken: decoded['accessToken'] as String,
       refreshToken: decoded['refreshToken'] as String,
     );
+    await credentialsSaver(refreshed);
+    return refreshed;
   }
 
-  /// Convenience: creates an account on the backend. Intended for the real
-  /// sign-up flow once the UI replaces its design-preview labels.
+  // ---------- Key Envelope (Cross-device E2E sync bootstrap) ----------
+
+  Future<void> putEnvelope({
+    required Uint8List wrappedContentKey,
+    int version = 1,
+  }) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/sync/envelope');
+    await _request(
+      'PUT',
+      uri,
+      creds,
+      body: jsonEncode({
+        'wrappedContentKey': base64Encode(wrappedContentKey),
+        'version': version,
+      }),
+    );
+  }
+
+  Future<({Uint8List wrappedContentKey, int version, DateTime rotatedAt})?>
+      getEnvelope() async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/sync/envelope');
+    try {
+      final text = await _request('GET', uri, creds);
+      final decoded = jsonDecode(text) as Map<String, dynamic>;
+      final b64 = decoded['wrappedContentKey'] as String? ?? '';
+      if (b64.isEmpty) return null;
+      final bytes = base64Decode(b64);
+      if (bytes.isEmpty) return null;
+      return (
+        wrappedContentKey: bytes,
+        version: (decoded['version'] as num?)?.toInt() ?? 1,
+        rotatedAt: DateTime.parse(decoded['rotatedAt'] as String),
+      );
+    } on HttpException catch (e) {
+      if (e.message.contains('HTTP 404')) return null;
+      rethrow;
+    }
+  }
+
+  // ---------- Identity & Account ----------
+
   Future<RemoteSyncAccount> signUp({
     required String email,
     required String password,
@@ -300,26 +429,35 @@ class RemoteSyncService implements SyncService {
     final uri = _baseUri.resolve('/identity/accounts');
     final request = await _http.postUrl(uri);
     request.headers.contentType = ContentType.json;
+    final trimmedPhone = phone?.trim();
+    final trimmedName = displayName?.trim();
     request.write(jsonEncode({
       'email': email,
       'password': password,
-      if (phone != null) 'phone': phone,
-      if (displayName != null) 'displayName': displayName,
+      if (trimmedPhone != null && trimmedPhone.isNotEmpty)
+        'phone': trimmedPhone,
+      if (trimmedName != null && trimmedName.isNotEmpty)
+        'displayName': trimmedName,
     }));
     final response = await request.close().timeout(requestDeadline);
-    final text = await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Sign-up failed: $text', uri: uri);
     }
     final decoded = jsonDecode(text) as Map<String, dynamic>;
+    final dispatched = decoded['dispatched'] as Map<String, dynamic>?;
     return RemoteSyncAccount(
       accountId: decoded['accountId'] as String,
       emailCode: decoded['emailCode'] as String?,
       phoneCode: decoded['phoneCode'] as String?,
+      emailDispatched: dispatched?['email'] == true,
+      phoneDispatched: dispatched?['phone'] == true,
     );
   }
 
-  /// Convenience: verifies an OTP code for the given channel.
   Future<void> verify({
     required String accountId,
     required String channel,
@@ -328,16 +466,18 @@ class RemoteSyncService implements SyncService {
     final uri = _baseUri.resolve('/identity/accounts/verify');
     final request = await _http.postUrl(uri);
     request.headers.contentType = ContentType.json;
-    request.write(jsonEncode({'accountId': accountId, 'channel': channel, 'code': code}));
+    request.write(
+        jsonEncode({'accountId': accountId, 'channel': channel, 'code': code}));
     final response = await request.close().timeout(requestDeadline);
-    final text = await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Verify failed: $text', uri: uri);
     }
   }
 
-  /// Requests a fresh OTP code for a channel while the account is still
-  /// pending verification. The server enforces a 60-second cooldown.
   Future<void> resendOtp({
     required String accountId,
     required String channel,
@@ -347,15 +487,15 @@ class RemoteSyncService implements SyncService {
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode({'accountId': accountId, 'channel': channel}));
     final response = await request.close().timeout(requestDeadline);
-    final text = await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode != 202 && response.statusCode != 200) {
       throw HttpException('Resend failed: $text', uri: uri);
     }
   }
 
-  /// Starts the password reset flow. The server always returns 202 to avoid
-  /// leaking which emails belong to real accounts, so this method succeeds
-  /// silently on both valid and invalid inputs.
   Future<void> beginPasswordReset({required String email}) async {
     final uri = _baseUri.resolve('/identity/password/reset/begin');
     final request = await _http.postUrl(uri);
@@ -363,16 +503,12 @@ class RemoteSyncService implements SyncService {
     request.write(jsonEncode({'email': email}));
     final response = await request.close().timeout(requestDeadline);
     await response.drain<void>().timeout(requestDeadline);
-    // 202 is the documented happy path; 429 means rate-limited (still a
-    // non-leaking response from the user's perspective — same UX, just
-    // without a fresh email). We only raise on genuine server errors.
     if (response.statusCode >= 500) {
-      throw HttpException('Reset begin failed: ${response.statusCode}', uri: uri);
+      throw HttpException('Reset begin failed: ${response.statusCode}',
+          uri: uri);
     }
   }
 
-  /// Completes a password reset. Returns normally on 204; raises on any
-  /// non-success code.
   Future<void> completePasswordReset({
     required String email,
     required String token,
@@ -387,15 +523,15 @@ class RemoteSyncService implements SyncService {
       'newPassword': newPassword,
     }));
     final response = await request.close().timeout(requestDeadline);
-    final text =
-        await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode != 204 && response.statusCode != 200) {
       throw HttpException('Reset complete failed: $text', uri: uri);
     }
   }
 
-  /// Convenience: signs in with email + password (+ optional TOTP) and
-  /// persists the resulting credentials.
   Future<RemoteSyncCredentials> signIn({
     required String email,
     required String password,
@@ -412,7 +548,10 @@ class RemoteSyncService implements SyncService {
       if (totpCode != null) 'totpCode': totpCode,
     }));
     final response = await request.close().timeout(requestDeadline);
-    final text = await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Sign-in failed: $text', uri: uri);
     }
@@ -427,26 +566,152 @@ class RemoteSyncService implements SyncService {
     return creds;
   }
 
-  /// Lists every active + historical session on this account. The server
-  /// marks revoked / expired rows but keeps them around for forensic use.
   Future<List<RemoteSyncSession>> listSessions() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
     final uri = _baseUri.resolve('/identity/sessions');
     final text = await _request('GET', uri, creds);
     final decoded = jsonDecode(text) as Map<String, dynamic>;
-    final rows = (decoded['sessions'] as List<dynamic>? ?? const [])
+    return (decoded['sessions'] as List<dynamic>? ?? const [])
         .map((e) => RemoteSyncSession.fromJson(e as Map<String, dynamic>))
         .toList();
-    return rows;
   }
 
-  /// Returns one page of the current state for one resource kind. Use
-  /// [listAllResources] if the caller wants to drain every page in one
-  /// shot; this method is for pollers that want to paginate manually.
+  Future<int> revokeOtherSessions() async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/identity/sessions/revoke-others');
+    final text = await _request('POST', uri, creds);
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (decoded['revoked'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<void> revokeSession(String sessionId) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/identity/sessions/$sessionId');
+    await _request('DELETE', uri, creds);
+  }
+
+  // ---------- TOTP ----------
+
+  Future<({String secret, String otpauthUrl})> enrollTotp(
+      {String? password}) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/identity/totp');
+    final text = await _request(
+      'POST',
+      uri,
+      creds,
+      body: password == null ? null : jsonEncode({'password': password}),
+    );
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (
+      secret: decoded['secret'] as String,
+      otpauthUrl: decoded['otpauthUrl'] as String,
+    );
+  }
+
+  Future<void> confirmTotp(String code) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/identity/totp/confirm');
+    await _request('POST', uri, creds, body: jsonEncode({'code': code}));
+  }
+
+  Future<void> disableTotp(String code) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/identity/totp');
+    await _request('DELETE', uri, creds, body: jsonEncode({'code': code}));
+  }
+
+  // ---------- DPPA 2019 Data-Subject Rights ----------
+
+  Future<Map<String, dynamic>> fetchMe() async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/me');
+    final text = await _request('GET', uri, creds);
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  Future<void> patchMe({
+    String? displayName,
+    String? phone,
+    bool? marketingConsent,
+  }) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/me');
+    final payload = <String, dynamic>{};
+    if (displayName != null) payload['displayName'] = displayName;
+    if (phone != null) payload['phone'] = phone;
+    if (marketingConsent != null) {
+      payload['marketingConsent'] = marketingConsent;
+    }
+    await _request('PATCH', uri, creds, body: jsonEncode(payload));
+  }
+
+  Future<String> exportMe() async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/me/export');
+    return _request('GET', uri, creds);
+  }
+
+  Future<void> eraseMe({required String password}) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/me');
+    await _request('DELETE', uri, creds,
+        body: jsonEncode({'password': password}));
+  }
+
+  // ---------- Shamir Recovery ----------
+
+  Future<({String deviceShare, String printableShare})> enrollRecovery({
+    required String password,
+  }) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/recovery/enroll');
+    final text = await _request('POST', uri, creds,
+        body: jsonEncode({'password': password}));
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (
+      deviceShare: decoded['deviceShare'] as String,
+      printableShare: decoded['printableShare'] as String,
+    );
+  }
+
+  Future<Uint8List> redeemRecovery({
+    required String printableShare,
+    required String password,
+  }) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/recovery/redeem');
+    final text = await _request(
+      'POST',
+      uri,
+      creds,
+      body: jsonEncode({
+        'printableShare': printableShare,
+        'password': password,
+      }),
+    );
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return base64Decode(decoded['wrapKey'] as String);
+  }
+
+  // ---------- Resources REST Layer ----------
+
   Future<RemoteResourcePage> listResourcesPage(
     String kind, {
     DateTime? since,
+    String? sinceId,
     int limit = 500,
     bool includeDeleted = false,
   }) async {
@@ -456,6 +721,7 @@ class RemoteSyncService implements SyncService {
       'limit': '${limit.clamp(1, 2000)}',
       if (includeDeleted) 'includeDeleted': 'true',
       if (since != null) 'since': since.toUtc().toIso8601String(),
+      if (sinceId != null && since != null) 'sinceId': sinceId,
     };
     final uri =
         _baseUri.resolve('/resources/$kind').replace(queryParameters: query);
@@ -469,13 +735,10 @@ class RemoteSyncService implements SyncService {
       nextSince: decoded['nextSince'] == null
           ? null
           : DateTime.parse(decoded['nextSince'] as String),
+      nextSinceId: decoded['nextSinceId'] as String?,
     );
   }
 
-  /// Convenience: drains every page for a kind by looping on `hasMore`
-  /// and threading `nextSince` forward. The hydrator uses this so large
-  /// accounts (thousands of valuations, hundreds of events) are not
-  /// silently truncated at the server's per-page cap.
   Future<List<RemoteResource>> listResources(
     String kind, {
     DateTime? since,
@@ -484,28 +747,28 @@ class RemoteSyncService implements SyncService {
   }) async {
     final collected = <RemoteResource>[];
     DateTime? cursor = since;
-    // Safety ceiling — a single kind should not produce more than this.
+    String? cursorId;
     for (var i = 0; i < 1000; i += 1) {
       final page = await listResourcesPage(
         kind,
         since: cursor,
+        sinceId: cursorId,
         limit: pageSize,
         includeDeleted: includeDeleted,
       );
       collected.addAll(page.resources);
       if (!page.hasMore || page.nextSince == null) break;
-      if (cursor != null && page.nextSince!.isAtSameMomentAs(cursor)) {
-        // Guard against a server that keeps returning the same cursor.
+      if (cursor != null &&
+          page.nextSince!.isAtSameMomentAs(cursor) &&
+          page.nextSinceId == cursorId) {
         break;
       }
       cursor = page.nextSince;
+      cursorId = page.nextSinceId;
     }
     return collected;
   }
 
-  /// Upserts a single resource ciphertext. Supply [expectedVersion] when
-  /// you have a last-known version and want the server to reject a stale
-  /// write (returns HTTP 409 `version_conflict`).
   Future<RemoteResource> putResource({
     required String kind,
     required String id,
@@ -529,9 +792,6 @@ class RemoteSyncService implements SyncService {
     return RemoteResource.fromJson(jsonDecode(text) as Map<String, dynamic>);
   }
 
-  /// Tombstones every live row of a kind in one call. Returns the count
-  /// cleared. Used for bulk operations (e.g. "clear all alert
-  /// dismissals") where issuing one DELETE per id would be wasteful.
   Future<int> clearResourceKind({
     required String kind,
     required String deviceId,
@@ -539,22 +799,12 @@ class RemoteSyncService implements SyncService {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
     final uri = _baseUri.resolve('/resources/$kind');
-    final request = await _http.openUrl('DELETE', uri);
-    request.headers.set('authorization', 'Bearer ${creds.accessToken}');
-    request.headers.contentType = ContentType.json;
-    request.write(jsonEncode({'deviceId': deviceId}));
-    final response = await request.close().timeout(requestDeadline);
-    final text =
-        await response.transform(utf8.decoder).join().timeout(requestDeadline);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpException('Clear failed: ${response.statusCode}', uri: uri);
-    }
+    final text = await _request('DELETE', uri, creds,
+        body: jsonEncode({'deviceId': deviceId}));
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     return (decoded['cleared'] as num?)?.toInt() ?? 0;
   }
 
-  /// Tombstones a resource server-side. Sync pulls on other devices will
-  /// see `deletedAt` and drop their local copy.
   Future<void> deleteResource({
     required String kind,
     required String id,
@@ -563,18 +813,10 @@ class RemoteSyncService implements SyncService {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
     final uri = _baseUri.resolve('/resources/$kind/$id');
-    final request = await _http.openUrl('DELETE', uri);
-    request.headers.set('authorization', 'Bearer ${creds.accessToken}');
-    request.headers.contentType = ContentType.json;
-    request.write(jsonEncode({'deviceId': deviceId}));
-    final response = await request.close().timeout(requestDeadline);
-    await response.drain<void>().timeout(requestDeadline);
-    if (response.statusCode != 204 && response.statusCode != 200) {
-      throw HttpException('Delete failed: ${response.statusCode}', uri: uri);
-    }
+    await _request('DELETE', uri, creds,
+        body: jsonEncode({'deviceId': deviceId}));
   }
 
-  /// Lightweight dashboard call returning `{kind: count}`.
   Future<Map<String, int>> countResources() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
@@ -585,15 +827,16 @@ class RemoteSyncService implements SyncService {
     return counts.map((k, v) => MapEntry(k, (v as num).toInt()));
   }
 
-  /// Lists the bank aggregation providers the server has registered.
-  /// Public endpoint — no auth needed — so it is safe to call before
-  /// the user has signed in.
+  // ---------- Bank Aggregation ----------
+
   Future<List<String>> listBankProviders() async {
     final uri = _baseUri.resolve('/bank/providers');
     final request = await _http.getUrl(uri);
     final response = await request.close().timeout(requestDeadline);
-    final text =
-        await response.transform(utf8.decoder).join().timeout(requestDeadline);
+    final text = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(requestDeadline);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException('Providers HTTP ${response.statusCode}: $text',
           uri: uri);
@@ -604,43 +847,87 @@ class RemoteSyncService implements SyncService {
         .toList();
   }
 
-  /// Fetches the authenticated account profile. Used by the sign-in
-  /// hook to pull the server-known display name back onto the device
-  /// so a fresh install shows the user's name immediately.
-  Future<Map<String, dynamic>> fetchMe() async {
+  Future<List<Map<String, dynamic>>> listBankConnections() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/me');
+    final uri = _baseUri.resolve('/bank/connections');
     final text = await _request('GET', uri, creds);
-    return jsonDecode(text) as Map<String, dynamic>;
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (decoded['connections'] as List<dynamic>? ?? const [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
   }
 
-  /// Updates subject-controlled fields on the profile — display name,
-  /// phone, marketing consent. Each field is optional; nulls are passed
-  /// through so the caller can clear a value explicitly.
-  Future<void> patchMe({
-    String? displayName,
-    String? phone,
-    bool? marketingConsent,
+  Future<String> linkBankConnection({
+    required String provider,
+    required String providerAccountId,
+    String? providerToken,
+    String? displayLabel,
+    List<String> scopes = const ['accounts:read', 'transactions:read'],
   }) async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/me');
-    final payload = <String, dynamic>{};
-    if (displayName != null) payload['displayName'] = displayName;
-    if (phone != null) payload['phone'] = phone;
-    if (marketingConsent != null) {
-      payload['marketingConsent'] = marketingConsent;
-    }
-    await _request('PATCH', uri, creds, body: jsonEncode(payload));
+    final uri = _baseUri.resolve('/bank/connections');
+    final text = await _request(
+      'POST',
+      uri,
+      creds,
+      body: jsonEncode({
+        'provider': provider,
+        'providerAccountId': providerAccountId,
+        if (providerToken != null && providerToken.isNotEmpty)
+          'providerToken': providerToken,
+        if (displayLabel != null && displayLabel.isNotEmpty)
+          'displayLabel': displayLabel,
+        'scopes': scopes,
+      }),
+    );
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return decoded['connectionId'] as String;
   }
 
-  /// Pulls the N most recent audit entries for this account.
+  Future<int> syncBankConnection(String connectionId) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/bank/connections/$connectionId/sync');
+    final text = await _request('POST', uri, creds);
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (decoded['imported'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<void> revokeBankConnection(String connectionId) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/bank/connections/$connectionId');
+    await _request('DELETE', uri, creds);
+  }
+
+  Future<List<Map<String, dynamic>>> listPendingBankImports() async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/bank/pending-imports');
+    final text = await _request('GET', uri, creds);
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    return (decoded['imports'] as List<dynamic>? ?? const [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> markBankImportDone(String importId, String eventId) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/bank/pending-imports/$importId/imported');
+    await _request('POST', uri, creds, body: jsonEncode({'eventId': eventId}));
+  }
+
+  // ---------- Audit & Transparency ----------
+
   Future<List<RemoteAuditEntry>> listAuditEntries({int limit = 50}) async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/audit/entries').replace(
-        queryParameters: {'limit': '${limit.clamp(1, 500)}'});
+    final uri = _baseUri
+        .resolve('/audit/entries')
+        .replace(queryParameters: {'limit': '${limit.clamp(1, 500)}'});
     final text = await _request('GET', uri, creds);
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     return (decoded['entries'] as List<dynamic>? ?? const [])
@@ -648,9 +935,6 @@ class RemoteSyncService implements SyncService {
         .toList();
   }
 
-  /// Lists transparency anchors this account has accumulated. An anchor
-  /// freezes the chain tip at a point in time and (optionally) carries an
-  /// OpenTimestamps proof linking it to a public commitment.
   Future<List<RemoteAuditAnchor>> listAuditAnchors() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
@@ -662,9 +946,6 @@ class RemoteSyncService implements SyncService {
         .toList();
   }
 
-  /// Triggers an on-demand anchor over the current chain tip. The
-  /// server's cron keeps a regular cadence; this gives the user a
-  /// user-driven safety net before an important event.
   Future<RemoteAuditAnchor?> runAuditAnchor() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
@@ -674,15 +955,12 @@ class RemoteSyncService implements SyncService {
     if (decoded['anchored'] == false) return null;
     return RemoteAuditAnchor.fromJson({
       ...decoded,
-      // The route returns the anchor inline but without id / createdAt — fill
-      // them with best-effort defaults so the model is still consistent.
       'id': decoded['id'] ?? '',
       'createdAt':
           decoded['createdAt'] ?? DateTime.now().toUtc().toIso8601String(),
     });
   }
 
-  /// Returns the end-to-end Merkle verification result over the chain.
   Future<RemoteAuditChain> verifyAuditChain() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
@@ -692,7 +970,8 @@ class RemoteSyncService implements SyncService {
     return RemoteAuditChain.fromJson(decoded);
   }
 
-  /// Fetches the live subscription row for this account.
+  // ---------- Billing ----------
+
   Future<RemoteSubscription> getSubscription() async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
@@ -700,35 +979,6 @@ class RemoteSyncService implements SyncService {
     final text = await _request('GET', uri, creds);
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     return RemoteSubscription.fromJson(decoded);
-  }
-
-  /// Revokes every active session on this account except the one the
-  /// caller is currently using. Fast path for "sign out everywhere
-  /// else". Returns the number of rows revoked so the UI can report
-  /// back accurately.
-  Future<int> revokeOtherSessions() async {
-    final creds = await credentialsLoader();
-    if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/identity/sessions/revoke-others');
-    final text = await _request('POST', uri, creds);
-    final decoded = jsonDecode(text) as Map<String, dynamic>;
-    return (decoded['revoked'] as num?)?.toInt() ?? 0;
-  }
-
-  /// Revokes a single session by id. The caller must not revoke the
-  /// session id currently backing [creds.accessToken] — the UI enforces
-  /// that by comparing against the active session.
-  Future<void> revokeSession(String sessionId) async {
-    final creds = await credentialsLoader();
-    if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/identity/sessions/$sessionId');
-    final request = await _http.openUrl('DELETE', uri);
-    request.headers.set('authorization', 'Bearer ${creds.accessToken}');
-    final response = await request.close().timeout(requestDeadline);
-    await response.drain<void>().timeout(requestDeadline);
-    if (response.statusCode != 204 && response.statusCode != 200) {
-      throw HttpException('Revoke failed: ${response.statusCode}', uri: uri);
-    }
   }
 }
 
@@ -770,20 +1020,19 @@ class RemoteSyncSession {
       );
 }
 
-/// One paginated page returned by `GET /resources/:kind`. Callers loop
-/// by threading `nextSince` forward until `hasMore` is false.
 class RemoteResourcePage {
   final List<RemoteResource> resources;
   final bool hasMore;
   final DateTime? nextSince;
+  final String? nextSinceId;
   const RemoteResourcePage({
     required this.resources,
     required this.hasMore,
     required this.nextSince,
+    this.nextSinceId,
   });
 }
 
-/// A row returned by the per-entity resource REST layer.
 class RemoteResource {
   final String kind;
   final String id;
@@ -826,7 +1075,6 @@ class RemoteResource {
       );
 }
 
-/// A single audit entry returned by `GET /audit/entries`.
 class RemoteAuditEntry {
   final String id;
   final String action;
@@ -856,7 +1104,6 @@ class RemoteAuditEntry {
       );
 }
 
-/// A transparency anchor row.
 class RemoteAuditAnchor {
   final String id;
   final String tipHashBase64;
@@ -886,11 +1133,11 @@ class RemoteAuditAnchor {
         proofBase64: j['proof'] as String?,
         source: j['source'] as String?,
         createdAt: DateTime.parse(
-            (j['createdAt'] ?? DateTime.now().toUtc().toIso8601String()) as String),
+            (j['createdAt'] ?? DateTime.now().toUtc().toIso8601String())
+                as String),
       );
 }
 
-/// Chain-verification result returned by `GET /audit/chain`.
 class RemoteAuditChain {
   final bool verified;
   final int count;
@@ -911,9 +1158,6 @@ class RemoteAuditChain {
       );
 }
 
-/// The subscription row returned by `GET /billing/subscription`. Free
-/// accounts land in the `{tier: 'free', status: 'active'}` state even when
-/// no row is present in the server's subscriptions table.
 class RemoteSubscription {
   final String tier;
   final String status;
@@ -938,15 +1182,17 @@ class RemoteSubscription {
       );
 }
 
-/// Result of [RemoteSyncService.signUp] handed back to the UI so it can
-/// surface the dev-mode OTP codes for the integration tests.
 class RemoteSyncAccount {
   final String accountId;
   final String? emailCode;
   final String? phoneCode;
+  final bool emailDispatched;
+  final bool phoneDispatched;
   const RemoteSyncAccount({
     required this.accountId,
     this.emailCode,
     this.phoneCode,
+    this.emailDispatched = true,
+    this.phoneDispatched = false,
   });
 }

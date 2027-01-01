@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+import '../core/crypto.dart';
 import '../domain/models.dart';
 import '../domain/finance.dart';
 import 'vault.dart';
@@ -56,14 +58,7 @@ class PortfolioStore extends ChangeNotifier {
     }
   }
 
-  static int _deviceIdCounter = 0;
-  static String _newDeviceId() {
-    final ms = DateTime.now().millisecondsSinceEpoch.toString().padLeft(13, '0');
-    final suffix = (_deviceIdCounter++).toString().padLeft(4, '0');
-    // Shape a UUID-like identifier that matches the server's uuid validator.
-    final part = '${ms.substring(0, 8)}-${ms.substring(8, 12)}-4${ms.substring(12).padRight(3, '0').substring(0, 3)}-a$suffix';
-    return '$part-${DateTime.now().microsecondsSinceEpoch.toRadixString(16).padLeft(12, '0').substring(0, 12)}';
-  }
+  static String _newDeviceId() => VaultCrypto.newUuidV4();
 
   Future<void> _recordOutbox({
     required String payloadType,
@@ -83,16 +78,13 @@ class PortfolioStore extends ChangeNotifier {
         payload: payload,
         integrity: integrity,
         vaultKey: key,
+        contentKey: vault.contentKey,
         deviceId: deviceId,
       );
     } catch (_) {
       // Record-on-mutation failures do not break the local write; the next
       // sync run will retry when the vault is available.
     }
-    // Mirror the write to the REST resource layer (if wired). The
-    // publisher is fire-and-forget: the outbox remains the source of
-    // truth for cross-device replay, this is a best-effort push so a
-    // web client can see the row before the next pull cycle.
     final publisher = resourcePublisher;
     if (publisher != null) {
       unawaited(publisher.publish(
@@ -100,6 +92,7 @@ class PortfolioStore extends ChangeNotifier {
         payload: payload,
         integrity: integrity,
         vaultKey: key,
+        contentKey: vault.contentKey,
         deviceId: deviceId,
       ));
     }
@@ -150,11 +143,69 @@ class PortfolioStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> lockVault() async {
+    if (vault.hasPassphrase) {
+      vault.lock();
+    }
+    await AttachmentStore.cleanupTempPreviews();
+  }
+
+  /// Collects every on-disk [AttachmentRef] owned by documents, assets,
+  /// ledger events, and daily expenses so key rotations and local resets
+  /// never miss a file.
+  Iterable<AttachmentRef> _allAttachments() sync* {
+    for (final doc in _state.documents) {
+      if (doc.attachment != null) yield doc.attachment!;
+    }
+    for (final asset in _state.assets) {
+      yield* asset.attachments;
+    }
+    for (final event in _state.events) {
+      yield* event.attachments;
+    }
+    for (final exp in _state.expenses) {
+      if (exp.receipt != null) yield exp.receipt!;
+    }
+  }
+
+  Future<void> _reencryptAllAttachments({
+    required SecretKey? fromKey,
+    required SecretKey? toKey,
+  }) async {
+    for (final ref in _allAttachments()) {
+      try {
+        await attachments.reencrypt(ref, fromKey: fromKey, toKey: toKey);
+      } catch (_) {
+        // File may not exist locally (e.g. not yet downloaded from peer).
+      }
+    }
+  }
+
   Future<void> enablePassphrase(String passphrase) async {
-    await vault.enablePassphrase(passphrase, currentCleartext: _state.encode());
+    final oldKey = vault.activeKey;
+    final newKey = await vault.enablePassphrase(
+      passphrase,
+      currentCleartext: _state.encode(),
+    );
+    await _reencryptAllAttachments(fromKey: oldKey, toKey: newKey);
+  }
+
+  Future<void> changePassphrase({
+    required String currentPassphrase,
+    required String newPassphrase,
+  }) async {
+    final oldKey = vault.activeKey;
+    final newKey = await vault.changePassphrase(
+      currentPassphrase: currentPassphrase,
+      newPassphrase: newPassphrase,
+      currentCleartext: _state.encode(),
+    );
+    await _reencryptAllAttachments(fromKey: oldKey, toKey: newKey);
   }
 
   Future<void> disablePassphrase() async {
+    final oldKey = vault.activeKey;
+    await _reencryptAllAttachments(fromKey: oldKey, toKey: null);
     await vault.disablePassphrase(currentCleartext: _state.encode());
   }
 
@@ -169,20 +220,17 @@ class PortfolioStore extends ChangeNotifier {
     }
   }
 
-  /// Destructive: clear every local portfolio record and tear down the vault
-  /// (encryption off, metadata removed). Used by the Settings → Reset flow.
-  /// Attachments on disk are also removed on a best-effort basis — missing
-  /// files are ignored so a partial failure cannot corrupt the store.
+  /// Destructive: clear every local portfolio record, every attachment
+  /// across documents/assets/events/expenses, the sync outbox, temp previews,
+  /// and vault configuration on this device.
   Future<void> resetLocal() async {
-    for (final doc in _state.documents) {
-      final ref = doc.attachment;
-      if (ref == null) continue;
+    for (final ref in _allAttachments()) {
       try {
         await attachments.delete(ref);
-      } catch (_) {
-        // Attachment file may already be gone or unreadable; move on.
-      }
+      } catch (_) {}
     }
+    await AttachmentStore.cleanupTempPreviews();
+    await outbox?.clear();
     try {
       await vault.disablePassphrase(currentCleartext: '');
     } on StateError {
@@ -214,7 +262,10 @@ class PortfolioStore extends ChangeNotifier {
       list[i] = asset;
     }
     var history = _state.valuations;
-    if (!asset.archived &&
+    // Skip fabricating a fresh local ValuationRecord while replaying a remote
+    // asset event — the authoring device emits its own `valuation` event.
+    if (!_suppressOutbox &&
+        !asset.archived &&
         (i < 0 ||
             list[i].valueUgx != _state.assets[i].valueUgx ||
             list[i].valuedAt != _state.assets[i].valuedAt)) {
@@ -248,17 +299,57 @@ class PortfolioStore extends ChangeNotifier {
     );
   }
 
-  /// Attaches a file to an asset. Bytes are AES-GCM encrypted under
-  /// the vault key and parked beside the asset id so the file can be
-  /// decrypted back into a temp file for preview. The AttachmentRef is
-  /// appended to the asset's attachments list via upsertAsset, which
-  /// handles the outbox + resource publish.
+  void _validateAttachment(List<int> bytes, String mimeType) {
+    if (bytes.isEmpty) {
+      throw ArgumentError('Attachment is empty');
+    }
+    if (bytes.length > maxAttachmentBytes) {
+      throw ArgumentError(
+          'Attachment exceeds the ${maxAttachmentBytes ~/ (1024 * 1024)} MB limit');
+    }
+    final acceptable = allowedMimePrefixes
+        .any((prefix) => mimeType == prefix || mimeType.startsWith(prefix));
+    if (!acceptable) {
+      throw ArgumentError('Attachment type "$mimeType" is not allowed');
+    }
+  }
+
+  Future<AttachmentRef> _uploadAttachmentBestEffort(AttachmentRef ref) async {
+    final syncer = attachmentSyncer;
+    if (syncer == null) return ref;
+    try {
+      final ciphertext = await attachments.readCiphertext(ref);
+      final sha = await attachments.ciphertextSha256(ref);
+      final serverId = await syncer.uploadCiphertext(
+        bytes: ciphertext,
+        sha256: sha,
+        mimeType: ref.mimeType,
+      );
+      return ref.withServerId(serverId);
+    } catch (_) {
+      return ref;
+    }
+  }
+
+  Future<void> _deleteAttachmentRemoteBestEffort(AttachmentRef ref) async {
+    final syncer = attachmentSyncer;
+    final serverId = ref.serverId;
+    if (syncer != null && serverId != null) {
+      try {
+        await syncer.deleteRemote(serverId);
+      } catch (_) {}
+    }
+  }
+
+  /// Attaches a file to an asset, enforcing size/MIME limits, encrypting at
+  /// rest, and uploading to the remote relay when signed in.
   Future<AttachmentRef> addAssetAttachment({
     required String assetId,
     required List<int> bytes,
     required String filename,
     required String mimeType,
   }) async {
+    _validateAttachment(bytes, mimeType);
     final asset = _state.assets.firstWhere((a) => a.id == assetId);
     final ref = await attachments.write(
       documentId: 'asset-$assetId',
@@ -267,13 +358,13 @@ class PortfolioStore extends ChangeNotifier {
       mimeType: mimeType,
       key: vault.activeKey,
     );
+    final effective = await _uploadAttachmentBestEffort(ref);
     await upsertAsset(
-        asset.copyWith(attachments: [...asset.attachments, ref]));
-    return ref;
+        asset.copyWith(attachments: [...asset.attachments, effective]));
+    return effective;
   }
 
-  /// Removes one attachment from an asset by index. Deletes the on-disk
-  /// ciphertext too so the vault doesn't accumulate orphans.
+  /// Removes one attachment from an asset by index (both locally and remotely).
   Future<void> removeAssetAttachment(String assetId, int index) async {
     final asset = _state.assets.firstWhere((a) => a.id == assetId);
     if (index < 0 || index >= asset.attachments.length) return;
@@ -281,18 +372,12 @@ class PortfolioStore extends ChangeNotifier {
     try {
       await attachments.delete(ref);
     } catch (_) {}
+    await _deleteAttachmentRemoteBestEffort(ref);
     final next = [...asset.attachments]..removeAt(index);
     await upsertAsset(asset.copyWith(attachments: next));
   }
 
-  /// Attaches a file to a ledger event. Events are notionally immutable
-  /// (amount / kind / date), but attachments are metadata that can be
-  /// updated — we replace the event in place rather than appending a
-  /// new one. Outbox carries the full payload so peer devices converge.
-  /// Replace an existing ledger event row with [event] (same id).
-  /// Used by the sync reducer when a peer updates metadata that
-  /// is legal to change post-write — today that's the attachments
-  /// list.
+  /// Replaces an existing ledger event row with [event] (same id).
   Future<void> replaceEvent(LedgerEvent event) async {
     final idx = _state.events.indexWhere((e) => e.id == event.id);
     if (idx < 0) return;
@@ -313,6 +398,7 @@ class PortfolioStore extends ChangeNotifier {
     required String filename,
     required String mimeType,
   }) async {
+    _validateAttachment(bytes, mimeType);
     final idx = _state.events.indexWhere((e) => e.id == eventId);
     if (idx < 0) throw ArgumentError('Event not found');
     final ref = await attachments.write(
@@ -322,10 +408,10 @@ class PortfolioStore extends ChangeNotifier {
       mimeType: mimeType,
       key: vault.activeKey,
     );
+    final effective = await _uploadAttachmentBestEffort(ref);
     final event = _state.events[idx];
     final next = [..._state.events];
-    next[idx] =
-        event.copyWith(attachments: [...event.attachments, ref]);
+    next[idx] = event.copyWith(attachments: [...event.attachments, effective]);
     _state = _replace(events: next);
     await _save();
     await _recordOutbox(
@@ -333,7 +419,7 @@ class PortfolioStore extends ChangeNotifier {
       payload: next[idx].toJson(),
       integrity: {'amount_ugx': event.amountUgx},
     );
-    return ref;
+    return effective;
   }
 
   Future<void> removeEventAttachment(String eventId, int index) async {
@@ -341,9 +427,11 @@ class PortfolioStore extends ChangeNotifier {
     if (i < 0) return;
     final event = _state.events[i];
     if (index < 0 || index >= event.attachments.length) return;
+    final ref = event.attachments[index];
     try {
-      await attachments.delete(event.attachments[index]);
+      await attachments.delete(ref);
     } catch (_) {}
+    await _deleteAttachmentRemoteBestEffort(ref);
     final nextAtt = [...event.attachments]..removeAt(index);
     final next = [..._state.events];
     next[i] = event.copyWith(attachments: nextAtt);
@@ -354,6 +442,32 @@ class PortfolioStore extends ChangeNotifier {
       payload: next[i].toJson(),
       integrity: {'amount_ugx': event.amountUgx},
     );
+  }
+
+  /// Writes, validates, and optionally uploads a receipt file for an expense.
+  Future<AttachmentRef> writeExpenseReceipt({
+    required String expenseId,
+    required List<int> bytes,
+    required String filename,
+    required String mimeType,
+  }) async {
+    _validateAttachment(bytes, mimeType);
+    final ref = await attachments.write(
+      documentId: 'expense-$expenseId',
+      bytes: bytes,
+      filename: filename,
+      mimeType: mimeType,
+      key: vault.activeKey,
+    );
+    return _uploadAttachmentBestEffort(ref);
+  }
+
+  /// Deletes a discarded/removed receipt attachment locally and remotely.
+  Future<void> deleteAttachmentRef(AttachmentRef ref) async {
+    try {
+      await attachments.delete(ref);
+    } catch (_) {}
+    await _deleteAttachmentRemoteBestEffort(ref);
   }
 
   Future<void> archiveAsset(WealthAsset asset) async =>
@@ -478,8 +592,21 @@ class PortfolioStore extends ChangeNotifier {
         payloadType: 'trusted_contact_delete', payload: {'id': id});
   }
 
-  Future<void> addReminder(ReminderRecord reminder) async {
-    _state = _replace(reminders: [..._state.reminders, reminder]);
+  Future<void> addReminder(ReminderRecord reminder) async =>
+      upsertReminder(reminder);
+
+  Future<void> upsertReminder(ReminderRecord reminder) async {
+    if (reminder.title.trim().isEmpty) {
+      throw ArgumentError('Reminder title is required');
+    }
+    final list = [..._state.reminders];
+    final i = list.indexWhere((r) => r.id == reminder.id);
+    if (i < 0) {
+      list.add(reminder);
+    } else {
+      list[i] = reminder;
+    }
+    _state = _replace(reminders: list);
     await _save();
     await _recordOutbox(payloadType: 'reminder', payload: reminder.toJson());
   }
@@ -535,9 +662,11 @@ class PortfolioStore extends ChangeNotifier {
   Future<void> restoreDocument(DocumentRecord document) async =>
       upsertDocument(document.copyWith(archived: false));
 
-  /// Upserts an expense. When `assetId` is set, reduce the matching
-  /// asset's current value by the expense amount — mirrors how
-  /// Record-deposit on AssetDetails bumps the value up.
+  /// Upserts an expense. On local writes, reconciles the linked asset's
+  /// current value cleanly across creates, edits (restoring the previous
+  /// amount and applying the new one), and archives. Skips asset drawdown
+  /// during remote sync replay (`_suppressOutbox == true`) so peer devices
+  /// never double-deduct an asset already updated by the authoring device.
   Future<void> upsertExpense(ExpenseRecord expense,
       {int? previousAmountForLinkedAsset}) async {
     if (expense.description.trim().isEmpty || expense.amountUgx < 0) {
@@ -553,24 +682,30 @@ class PortfolioStore extends ChangeNotifier {
     }
     _state = _replace(expenses: list);
     await _save();
-    // Only draw down the linked asset on the first write. Subsequent
-    // edits are treated as corrections of the record itself, not a
-    // second withdrawal — the user can hand-edit the asset value if
-    // they want a more granular reconciliation.
-    if (existing == null && expense.assetId != null && expense.amountUgx > 0) {
-      final idx = _state.assets
-          .indexWhere((a) => a.id == expense.assetId && !a.archived);
-      if (idx >= 0) {
-        final asset = _state.assets[idx];
-        final nextValue = (asset.valueUgx - expense.amountUgx).clamp(0, 1 << 62).toInt();
-        await upsertAsset(asset.copyWith(valueUgx: nextValue));
+
+    if (!_suppressOutbox) {
+      final oldAssetId = existing?.archived == true ? null : existing?.assetId;
+      final oldAmount = existing?.archived == true
+          ? 0
+          : (previousAmountForLinkedAsset ?? existing?.amountUgx ?? 0);
+      final newAssetId = expense.archived ? null : expense.assetId;
+      final newAmount = expense.archived ? 0 : expense.amountUgx;
+
+      if (oldAssetId == newAssetId) {
+        final delta = newAmount - oldAmount;
+        if (newAssetId != null && delta != 0) {
+          await _adjustLinkedAssetValue(newAssetId, -delta);
+        }
+      } else {
+        if (oldAssetId != null && oldAmount > 0) {
+          await _adjustLinkedAssetValue(oldAssetId, oldAmount);
+        }
+        if (newAssetId != null && newAmount > 0) {
+          await _adjustLinkedAssetValue(newAssetId, -newAmount);
+        }
       }
     }
-    // `previousAmountForLinkedAsset` is a hook for a future edit flow
-    // that wants to restore then re-subtract; the no-op reference below
-    // keeps the parameter non-unused while we keep this method's
-    // contract minimal today.
-    previousAmountForLinkedAsset ?? 0;
+
     await _recordOutbox(
       payloadType: 'expense',
       payload: expense.toJson(),
@@ -578,12 +713,39 @@ class PortfolioStore extends ChangeNotifier {
     );
   }
 
+  Future<void> _adjustLinkedAssetValue(String assetId, int deltaUgx) async {
+    final idx =
+        _state.assets.indexWhere((a) => a.id == assetId && !a.archived);
+    if (idx < 0) return;
+    final asset = _state.assets[idx];
+    final nextValue = (asset.valueUgx + deltaUgx).clamp(0, 1 << 62).toInt();
+    if (nextValue != asset.valueUgx) {
+      await upsertAsset(asset.copyWith(valueUgx: nextValue));
+    }
+  }
+
   Future<void> archiveExpense(ExpenseRecord expense) async =>
       upsertExpense(expense.copyWith(archived: true));
+
+  Future<void> restoreExpense(ExpenseRecord expense) async =>
+      upsertExpense(expense.copyWith(archived: false));
+
   Future<void> removeExpense(String id) async {
+    final existing =
+        _state.expenses.where((x) => x.id == id).firstOrNull;
+    if (existing?.receipt != null) {
+      await deleteAttachmentRef(existing!.receipt!);
+    }
     _state = _replace(
         expenses: _state.expenses.where((x) => x.id != id).toList());
     await _save();
+    if (!_suppressOutbox &&
+        existing != null &&
+        !existing.archived &&
+        existing.assetId != null &&
+        existing.amountUgx > 0) {
+      await _adjustLinkedAssetValue(existing.assetId!, existing.amountUgx);
+    }
     await _recordOutbox(
         payloadType: 'expense_delete', payload: {'id': id});
   }
@@ -609,25 +771,9 @@ class PortfolioStore extends ChangeNotifier {
     'application/octet-stream',
   };
 
-  /// Attaches raw [bytes] to [document], encrypts them under the vault key and
-  /// writes the AttachmentRef back into the record. Requires an unlocked vault
-  /// when a passphrase is set; otherwise falls back to an unprotected on-disk
-  /// write but with the same encrypted-at-rest file format (random fingerprint
-  /// key) so file bytes are never readable to other apps.
   Future<DocumentRecord> attachFile(DocumentRecord document, List<int> bytes,
       {required String filename, required String mimeType}) async {
-    if (bytes.isEmpty) {
-      throw ArgumentError('Attachment is empty');
-    }
-    if (bytes.length > maxAttachmentBytes) {
-      throw ArgumentError(
-          'Attachment exceeds the ${maxAttachmentBytes ~/ (1024 * 1024)} MB limit');
-    }
-    final acceptable = allowedMimePrefixes
-        .any((prefix) => mimeType == prefix || mimeType.startsWith(prefix));
-    if (!acceptable) {
-      throw ArgumentError('Attachment type "$mimeType" is not allowed');
-    }
+    _validateAttachment(bytes, mimeType);
     final key = vault.activeKey;
     final ref = await attachments.write(
         documentId: document.id,
@@ -635,55 +781,85 @@ class PortfolioStore extends ChangeNotifier {
         filename: filename,
         mimeType: mimeType,
         key: key);
-    AttachmentRef effective = ref;
-    final syncer = attachmentSyncer;
-    if (syncer != null) {
-      try {
-        final ciphertext = await attachments.readCiphertext(ref);
-        final sha = _hexToBytes(ref.sha256Hex);
-        final serverId = await syncer.uploadCiphertext(
-          bytes: ciphertext,
-          sha256: sha,
-          mimeType: mimeType,
-        );
-        effective = ref.withServerId(serverId);
-      } catch (_) {
-        // Upload failure is tolerated: the local attachment stays usable.
-        // The next sync or a manual retry will carry it to the server.
-      }
-    }
+    final effective = await _uploadAttachmentBestEffort(ref);
     final updated = document.copyWith(attachment: effective);
     await upsertDocument(updated);
     return updated;
   }
 
-  /// Sweeps the document set for attachments that have no serverId —
-  /// typically because an earlier upload failed (offline, flaky
-  /// network, 5xx) — and retries the three-phase presign dance.
-  /// Returns the number of attachments successfully uploaded. Safe
-  /// to call repeatedly; already-synced attachments are skipped.
+  /// Sweeps documents, assets, ledger events, and expenses for attachments
+  /// missing a [serverId] and retries the three-phase presign upload.
   Future<int> retryPendingAttachments() async {
     final syncer = attachmentSyncer;
     if (syncer == null) return 0;
     var retried = 0;
+
     for (final doc in [..._state.documents]) {
       final ref = doc.attachment;
       if (ref == null || ref.serverId != null) continue;
-      try {
-        final ciphertext = await attachments.readCiphertext(ref);
-        final sha = _hexToBytes(ref.sha256Hex);
-        final serverId = await syncer.uploadCiphertext(
-          bytes: ciphertext,
-          sha256: sha,
-          mimeType: ref.mimeType,
-        );
-        final updated = doc.copyWith(attachment: ref.withServerId(serverId));
-        await upsertDocument(updated);
+      final uploaded = await _uploadAttachmentBestEffort(ref);
+      if (uploaded.serverId != null) {
+        await upsertDocument(doc.copyWith(attachment: uploaded));
         retried += 1;
-      } catch (_) {
-        // Leave the doc untouched; the next sweep tries again.
       }
     }
+
+    for (final asset in [..._state.assets]) {
+      var changed = false;
+      final next = <AttachmentRef>[];
+      for (final ref in asset.attachments) {
+        if (ref.serverId != null) {
+          next.add(ref);
+          continue;
+        }
+        final uploaded = await _uploadAttachmentBestEffort(ref);
+        if (uploaded.serverId != null) {
+          changed = true;
+          retried += 1;
+        }
+        next.add(uploaded);
+      }
+      if (changed) {
+        await upsertAsset(asset.copyWith(attachments: next));
+      }
+    }
+
+    for (final event in [..._state.events]) {
+      var changed = false;
+      final next = <AttachmentRef>[];
+      for (final ref in event.attachments) {
+        if (ref.serverId != null) {
+          next.add(ref);
+          continue;
+        }
+        final uploaded = await _uploadAttachmentBestEffort(ref);
+        if (uploaded.serverId != null) {
+          changed = true;
+          retried += 1;
+        }
+        next.add(uploaded);
+      }
+      if (changed) {
+        await replaceEvent(event.copyWith(attachments: next));
+      }
+    }
+
+    for (final exp in [..._state.expenses]) {
+      final ref = exp.receipt;
+      if (ref == null || ref.serverId != null) continue;
+      final uploaded = await _uploadAttachmentBestEffort(ref);
+      if (uploaded.serverId != null) {
+        await applyingRemote(
+            () => upsertExpense(exp.copyWith(receipt: uploaded)));
+        await _recordOutbox(
+          payloadType: 'expense',
+          payload: exp.copyWith(receipt: uploaded).toJson(),
+          integrity: {'amount_ugx': exp.amountUgx},
+        );
+        retried += 1;
+      }
+    }
+
     return retried;
   }
 
@@ -691,25 +867,8 @@ class PortfolioStore extends ChangeNotifier {
     final ref = document.attachment;
     if (ref == null) return;
     await attachments.delete(ref);
-    final syncer = attachmentSyncer;
-    final serverId = ref.serverId;
-    if (syncer != null && serverId != null) {
-      try {
-        await syncer.deleteRemote(serverId);
-      } catch (_) {
-        // Best-effort; the server's unused attachment will be swept by
-        // the operator cleanup job.
-      }
-    }
+    await _deleteAttachmentRemoteBestEffort(ref);
     await upsertDocument(document.copyWith(clearAttachment: true));
-  }
-
-  static List<int> _hexToBytes(String hex) {
-    final out = <int>[];
-    for (var i = 0; i + 1 < hex.length; i += 2) {
-      out.add(int.parse(hex.substring(i, i + 2), radix: 16));
-    }
-    return out;
   }
 
   Future<void> upsertBeneficiary(BeneficiaryRecord person) async {
@@ -757,7 +916,7 @@ class PortfolioStore extends ChangeNotifier {
 
   Future<void> recordValuation(
       String assetId, int fullValueUgx, DateTime asOf, String source,
-      {String notes = '', String? id}) async {
+      {String notes = '', String? id, bool allowHistorical = false}) async {
     if (fullValueUgx < 0 || source.trim().isEmpty) {
       throw ArgumentError('Invalid valuation');
     }
@@ -765,18 +924,23 @@ class PortfolioStore extends ChangeNotifier {
         _state.assets.indexWhere((x) => x.id == assetId && !x.archived);
     if (index < 0) throw ArgumentError('Asset not found');
     final asset = _state.assets[index];
-    if (DateTime(asOf.year, asOf.month, asOf.day).isBefore(
-        DateTime(asset.valuedAt.year, asset.valuedAt.month,
-            asset.valuedAt.day))) {
+    final asOfDay = DateTime(asOf.year, asOf.month, asOf.day);
+    final assetDay =
+        DateTime(asset.valuedAt.year, asset.valuedAt.month, asset.valuedAt.day);
+    final isOlder = asOfDay.isBefore(assetDay);
+    if (isOlder && !allowHistorical) {
       throw ArgumentError(
           'Use a valuation date on or after the current valuation');
     }
     final updated = [..._state.assets];
-    updated[index] = asset.copyWith(
-        valueUgx: fullValueUgx, valuedAt: asOf, status: RecordStatus.userEntered);
-    // The id is passed through from the sync reducer so a cross-device
-    // replay keeps the same primary key; otherwise mint a fresh one so
-    // the local write stays stable.
+    // Only move the asset's current valuation forward when this record is on
+    // or after the latest recorded valuation date.
+    if (!isOlder) {
+      updated[index] = asset.copyWith(
+          valueUgx: fullValueUgx,
+          valuedAt: asOf,
+          status: RecordStatus.userEntered);
+    }
     final record = ValuationRecord(
         id: id ?? makeId(),
         assetId: assetId,
@@ -787,13 +951,12 @@ class PortfolioStore extends ChangeNotifier {
     final history = [..._state.valuations, record];
     _state = _replace(assets: updated, valuations: history);
     await _save();
-    // Push both the asset mutation (new current valuedAt/valueUgx) and
-    // the valuation history row. Without this, a peer device's hydrate
-    // misses every revaluation.
-    await _recordOutbox(
-        payloadType: 'asset', payload: updated[index].toJson(), integrity: {
-      'ownership_bps': updated[index].ownershipBps,
-    });
+    if (!isOlder) {
+      await _recordOutbox(
+          payloadType: 'asset', payload: updated[index].toJson(), integrity: {
+        'ownership_bps': updated[index].ownershipBps,
+      });
+    }
     await _recordOutbox(payloadType: 'valuation', payload: record.toJson());
   }
 
@@ -945,17 +1108,44 @@ class PortfolioStore extends ChangeNotifier {
   Future<void> importJson(String raw) async {
     final parsed = PortfolioState.fromJson(jsonDecode(raw) as Json);
     if (parsed.assets.any((x) =>
-            x.valueUgx < 0 || x.ownershipBps < 0 || x.ownershipBps > 10000) ||
-        parsed.liabilities.any((x) => x.outstandingUgx < 0) ||
+            x.valueUgx < 0 ||
+            x.costUgx < 0 ||
+            x.interestRateBps < 0 ||
+            x.ownershipBps < 0 ||
+            x.ownershipBps > 10000) ||
+        parsed.liabilities.any((x) =>
+            x.outstandingUgx < 0 ||
+            x.principalUgx < 0 ||
+            x.ownershipBps < 0 ||
+            x.ownershipBps > 10000) ||
         parsed.events.any((x) => x.amountUgx < 0) ||
+        parsed.expenses.any((x) => x.amountUgx < 0) ||
+        parsed.goals.any((x) => x.targetUgx <= 0 || x.savedUgx < 0) ||
+        parsed.fxRates
+            .any((x) => x.currency.trim().length != 3 || x.ugxPerUnit <= 0) ||
+        parsed.scheduled.any((x) => x.amountUgx <= 0) ||
         parsed.valuations.any((x) => x.fullValueUgx < 0) ||
         parsed.beneficiaries
                 .fold<int>(0, (n, x) => n + x.intendedShareBps) >
             10000) {
       throw const FormatException('Negative or invalid financial amount');
     }
+    bool hasDupes(Iterable<String> ids) {
+      final seen = <String>{};
+      for (final id in ids) {
+        if (id.isNotEmpty && !seen.add(id)) return true;
+      }
+      return false;
+    }
+    if (hasDupes(parsed.assets.map((e) => e.id)) ||
+        hasDupes(parsed.liabilities.map((e) => e.id)) ||
+        hasDupes(parsed.events.map((e) => e.id)) ||
+        hasDupes(parsed.documents.map((e) => e.id))) {
+      throw const FormatException('Duplicate record IDs in import payload');
+    }
     _state = parsed;
     await _save();
+    await outbox?.clear();
   }
 
   /// Explicit test fixture only; never silently generate fabricated balances.

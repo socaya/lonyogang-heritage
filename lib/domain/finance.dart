@@ -26,7 +26,7 @@ WealthTotals computeTotals(Iterable<WealthAsset> allAssets, Iterable<Liability> 
       case AssetKind.other: other+=v;
     }
   }
-  final debts=allDebts.where((x)=>!x.archived).fold<int>(0,(a,x)=>a+x.outstandingUgx);
+  final debts=allDebts.where((x)=>!x.archived).fold<int>(0,(a,x)=>a+x.attributableUgx);
   return WealthTotals(investments:investments,property:property,savings:savings,other:other,liabilities:debts);
 }
 
@@ -34,7 +34,7 @@ WealthTotals computeTotals(Iterable<WealthAsset> allAssets, Iterable<Liability> 
 /// computeTotals: linked mortgages are already included in allDebts.
 int propertyEquity(WealthAsset property,Iterable<Liability> liabilities) {
   final debt=liabilities.where((x)=>!x.archived && x.propertyId==property.id)
-      .fold<int>(0,(a,x)=>a+x.outstandingUgx);
+      .fold<int>(0,(a,x)=>a+x.attributableUgx);
   return property.attributableUgx - debt;
 }
 
@@ -92,9 +92,15 @@ double? timeWeightedReturn(List<ValuedCashflow> series) {
     if (growth<=0 || growth.isInfinite || growth.isNaN) return null;
     chain *= growth;
   }
-  final years=ordered.last.at.difference(ordered.first.at).inDays/365.25;
-  if (years<=0) return chain-1;
-  return _safePow(chain,1.0/years)-1;
+  final days=ordered.last.at.difference(ordered.first.at).inDays;
+  final years=days/365.25;
+  // Do not extrapolate sub-30-day spans into wildly exaggerated annualized
+  // percentages (e.g. a 1-day +1% tick becoming +3,678%); return the plain
+  // cumulative period return when under 30 days.
+  if (days < 30) return chain-1;
+  final annualized = _safePow(chain,1.0/years)-1;
+  if (annualized.isNaN || annualized.isInfinite) return null;
+  return annualized;
 }
 
 double _safePow(double base,double exponent){
@@ -151,23 +157,57 @@ double? xirr(List<XirrCashflow> cashflows,{double guess=0.1,int maxIter=80,
   if (!hasPositive||!hasNegative) return null;
   final ordered=[...cashflows]..sort((a,b)=>a.at.compareTo(b.at));
   final first=ordered.first.at;
+
+  double npvAt(double r) {
+    var sum = 0.0;
+    for (final c in ordered) {
+      final years = c.at.difference(first).inDays / 365.25;
+      final factor = _safePow(1 + r, years);
+      if (factor.isNaN || factor.isInfinite || factor == 0) return double.nan;
+      sum += c.amount / factor;
+    }
+    return sum;
+  }
+
   double rate=guess;
   for (var i=0;i<maxIter;i++){
     var npv=0.0, dnpv=0.0;
+    var valid=true;
     for (final c in ordered){
       final years=c.at.difference(first).inDays/365.25;
       final factor=_safePow(1+rate,years);
-      if (factor.isNaN||factor.isInfinite||factor==0) return null;
+      if (factor.isNaN||factor.isInfinite||factor==0){valid=false;break;}
       npv+=c.amount/factor;
       dnpv+=-years*c.amount/(factor*(1+rate));
     }
-    if (dnpv==0) return null;
-    final next=rate-npv/dnpv;
+    if (!valid || dnpv==0) break;
+    var next=rate-npv/dnpv;
+    if (next.isNaN||next.isInfinite) break;
+    // Clamp step so 1 + rate never crosses <= 0 (domain of pow).
+    if (next <= -0.9999) next = (rate - 0.9999) / 2;
+    if (next > 100.0) next = (rate + 100.0) / 2;
     if ((next-rate).abs()<tolerance) return next;
-    if (next.isNaN||next.isInfinite) return null;
     rate=next;
   }
-  return null;
+
+  // Bisection fallback across [-0.99, 10.0] if Newton–Raphson failed to converge.
+  double lo = -0.99, hi = 10.0;
+  double fLo = npvAt(lo), fHi = npvAt(hi);
+  if (fLo.isNaN || fHi.isNaN || fLo * fHi > 0) return null;
+  for (var i = 0; i < 100; i++) {
+    final mid = (lo + hi) / 2;
+    final fMid = npvAt(mid);
+    if (fMid.isNaN) return null;
+    if (fMid.abs() < tolerance || (hi - lo) < tolerance) return mid;
+    if (fLo * fMid <= 0) {
+      hi = mid;
+      fHi = fMid;
+    } else {
+      lo = mid;
+      fLo = fMid;
+    }
+  }
+  return (lo + hi) / 2;
 }
 
 /// Converts an amount in [currency] to UGX using the freshest FxRate that is
@@ -180,7 +220,11 @@ int? convertToUgx(int foreignAmount,String currency,DateTime asOf,
     .where((r)=>r.currency==currency.toUpperCase() && !r.asOf.isAfter(asOf))
     .toList()..sort((a,b)=>b.asOf.compareTo(a.asOf));
   if (eligible.isEmpty) return null;
-  return foreignAmount*eligible.first.ugxPerUnit;
+  final best = eligible.first;
+  if (best.ugxPerUnitMicros != null) {
+    return (foreignAmount * best.effectiveRate).round();
+  }
+  return foreignAmount * best.ugxPerUnit;
 }
 
 /// A per-asset drift between recorded weight and the user's target weight.
@@ -256,8 +300,9 @@ ReturnMetrics assetReturns(WealthAsset asset, Iterable<ValuationRecord> valuatio
   final series = <ValuedCashflow>[];
   for (var i = 0; i < history.length; i++) {
     final flow = i == 0 ? 0 : flowBetween(history[i - 1].asOf, history[i].asOf);
+    final ownerVal = (history[i].fullValueUgx * asset.ownershipBps) ~/ 10000;
     series.add(ValuedCashflow(
-        at: history[i].asOf, valueUgx: history[i].fullValueUgx,
+        at: history[i].asOf, valueUgx: ownerVal,
         externalFlowUgx: flow));
   }
   final twr = timeWeightedReturn(series);
@@ -283,7 +328,14 @@ ReturnMetrics assetReturns(WealthAsset asset, Iterable<ValuationRecord> valuatio
         break;
     }
   }
-  cashflows.add(XirrCashflow(now, asset.valueUgx.toDouble()));
+  // Anchor terminal value at the asset's recorded valuation date when it
+  // precedes `now` (avoids diluting annualized return across unvalued gaps),
+  // using owner-attributable value.
+  final terminalAt = asset.valuedAt.isBefore(now) &&
+          (related.isEmpty || !asset.valuedAt.isBefore(related.last.occurredAt))
+      ? asset.valuedAt
+      : now;
+  cashflows.add(XirrCashflow(terminalAt, asset.attributableUgx.toDouble()));
   final rate = xirr(cashflows);
 
   return ReturnMetrics(twr: twr, xirr: rate, sampleCount: history.length);
@@ -335,17 +387,21 @@ List<WealthSnapshot> wealthHistory(
   if (rawDates.length < 2) return const [];
 
   final sortedDates = rawDates.toList()..sort();
-  final debtTotal = activeDebts.fold<int>(0, (s, l) => s + l.outstandingUgx);
+  final debtTotal = activeDebts.fold<int>(0, (s, l) => s + l.attributableUgx);
 
   int valueAt(WealthAsset asset, DateTime date) {
+    // Compare against the end of [date] so valuations recorded at any time
+    // during that calendar day (e.g. DateTime.now()) are included on that
+    // day's snapshot rather than dropped until the next day.
+    final dayEnd = DateTime(date.year, date.month, date.day, 23, 59, 59, 999, 999);
     final history = allValuations
-        .where((v) => v.assetId == asset.id && !v.asOf.isAfter(date))
+        .where((v) => v.assetId == asset.id && !v.asOf.isAfter(dayEnd))
         .toList();
     final lastObservedAt = history.isNotEmpty ? history.last.asOf : null;
     // Use the asset's current value when its own valuedAt is the most
     // recent observation on or before [date] — otherwise fall back to the
     // freshest valuation record.
-    final useCurrent = !asset.valuedAt.isAfter(date) &&
+    final useCurrent = !asset.valuedAt.isAfter(dayEnd) &&
         (lastObservedAt == null || !asset.valuedAt.isBefore(lastObservedAt));
     final int fullValue;
     if (useCurrent) {

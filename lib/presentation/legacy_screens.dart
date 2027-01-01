@@ -31,46 +31,47 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
          d.category.toLowerCase().contains(query.text.toLowerCase()))).toList()
        ..sort((a,b)=>a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     final encryptionOn=widget.store.vault.hasPassphrase;
-    return WealthPage(title:'Documents & records',subtitle:'A private catalog of important financial and property records.',children:[
-      SoftCard(color:LG.sageSoft,child:Row(children:[
-        const Icon(Icons.info_outline,color:LG.sage),const SizedBox(width:12),
-        Expanded(child:Text(encryptionOn
-          ?'Attachments are AES-GCM encrypted on this device under your vault key.'
-          :'Attachments are stored on this device with a per-file key. Enable a passphrase to lock them to your vault.',
-          style:const TextStyle(color:LG.muted,fontSize:12,height:1.5)))])),
-      const SizedBox(height:18),
+    return WealthPage(
+      title:'Documents & records',
+      subtitle:encryptionOn
+        ?'Attachments are AES-GCM encrypted under your vault key on this device.'
+        :'Attachments are encrypted on disk with a per-file key. Enable a vault passphrase in More → Encryption to bind them to your master key.',
+      children:[
       TextField(controller:query,onChanged:(_)=>setState((){}),
-        decoration:const InputDecoration(prefixIcon:Icon(Icons.search,color:LG.sage),hintText:'Find a document record')),
-      const SizedBox(height:14),SizedBox(height:38,child:ListView(scrollDirection:Axis.horizontal,children:[
+        decoration:const InputDecoration(prefixIcon:Icon(Icons.search,color:LG.muted),hintText:'Find a document record')),
+      const SizedBox(height:12),SizedBox(height:38,child:ListView(scrollDirection:Axis.horizontal,children:[
         for(final item in ['All','Property','Investment','Insurance','Identity','Other'])
-          Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(label:Text(item),selected:category==item,
-            onSelected:(_)=>setState(()=>category=item),backgroundColor:LG.white,
-            selectedColor:LG.sageSoft,side:BorderSide.none)),
+          Padding(padding:const EdgeInsets.only(right:8),child:LGFilterChip(label:item,selected:category==item,
+            onTap:()=>setState(()=>category=item))),
       ])),
-      const SizedBox(height:20),
+      const SizedBox(height:16),
       if(docs.isEmpty)const AppEmptyState(title:'No document records',
         detail:'Create a record for a deed, policy, contract or statement.',
         icon:Icons.folder_outlined)
       else ...docs.map((d){
         final overdue=d.expiresAt!=null&&d.expiresAt!.isBefore(DateTime.now());
         final hasFile=d.attachment!=null;
-        return Padding(padding:const EdgeInsets.only(bottom:10),child:SoftCard(
+        return Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
           onTap:()=>openWealthPage(context,DocumentDetailScreen(store:widget.store,document:d)),
           child:Row(children:[
-            Container(width:44,height:44,decoration:BoxDecoration(color:LG.sageSoft,borderRadius:BorderRadius.circular(12)),
-              child:Icon(hasFile?Icons.lock_outline:Icons.description_outlined,color:LG.sage)),
+            Icon(hasFile?Icons.lock_outline:Icons.description_outlined,color:LG.navy,size:20),
             const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Text(d.title,style:const TextStyle(fontWeight:FontWeight.w700)),
-              const SizedBox(height:5),Text(d.expiresAt==null?d.category:'${d.category} · Expires ${LG.date(d.expiresAt!)}',
+              Text(d.title,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14.5)),
+              const SizedBox(height:3),Text(d.expiresAt==null?d.category:'${d.category} · Expires ${LG.date(d.expiresAt!)}',
                 style:TextStyle(color:overdue?LG.negative:LG.muted,fontSize:12)),
-              if(hasFile)const Text('Encrypted file attached',
-                style:TextStyle(color:LG.sage,fontSize:11,fontWeight:FontWeight.w700)),
-            ])),const Icon(Icons.chevron_right,color:LG.muted),
+            ])),const Icon(Icons.chevron_right,color:LG.muted,size:18),
           ])));
       }),
       const SizedBox(height:14),
       ElevatedButton.icon(onPressed:()=>openWealthPage(context,DocumentFormScreen(store:widget.store)),
         icon:const Icon(Icons.add),label:const Text('Add document record')),
+      const SizedBox(height:12),
+      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+        Icon(encryptionOn?Icons.lock_outline:Icons.key_outlined,size:14,color:LG.muted),
+        const SizedBox(width:6),
+        Text(encryptionOn?'Vault-encrypted attachments':'Encrypted with per-file key',
+          style:const TextStyle(color:LG.muted,fontSize:12)),
+      ]),
     ]);
   });
 }
@@ -266,32 +267,39 @@ class BeneficiariesScreen extends StatelessWidget {
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:store,builder:(context,_){
     final people=store.state.beneficiaries;
     final total=people.fold<int>(0,(s,p)=>s+p.intendedShareBps);
-    return WealthPage(title:'Legacy planning',subtitle:'Organise intended beneficiaries and trusted contacts.',children:[
-      const SoftCard(color:LG.sageSoft,child:Row(children:[
-        Icon(Icons.shield_outlined,color:LG.sage,size:26),SizedBox(width:12),
-        Expanded(child:Text('Planning notes only. These records do not grant access, transfer property or replace a valid will or formal beneficiary nomination.',
-          style:TextStyle(color:LG.muted,fontSize:12,height:1.5)))])),
-      const SizedBox(height:22),
+    return WealthPage(
+      title:'Legacy planning',
+      subtitle:'Planning notes only. These records do not grant access, transfer property or replace a valid will or formal beneficiary nomination.',
+      children:[
       SoftCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Text('INTENDED ALLOCATION',style:TextStyle(color:LG.sage,fontWeight:FontWeight.w800,fontSize:11,letterSpacing:1.1)),
+        Row(children:[
+          const Text('INTENDED ALLOCATION',style:TextStyle(color:LG.muted,fontWeight:FontWeight.w700,fontSize:11,letterSpacing:0.9)),
+          const SizedBox(width:4),
+          const InfoHint(
+            title:'Non-binding planning notes',
+            message:'Percentages are non-binding intentions, not a legal division of assets, and do not grant access or replace a valid will.',
+            size:14,
+          ),
+        ]),
         const SizedBox(height:8),Text('${(total/100).toStringAsFixed(0)}% planned',
-          style:Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height:12),LinearProgressIndicator(value:(total/10000).clamp(0.0,1.0).toDouble(),
-          color:LG.gold,backgroundColor:LG.sageSoft,minHeight:8,borderRadius:BorderRadius.circular(8)),
-        const SizedBox(height:8),const Text('Percentages are non-binding intentions, not a legal division of assets.',
-          style:TextStyle(color:LG.muted,fontSize:11)),
-      ])),const SizedBox(height:22),SectionTitle('Beneficiaries (${people.length})'),
-      if(people.isEmpty)const EmptySection(title:'No intended beneficiaries',detail:'Create a planning entry. Avoid sensitive identification numbers in this preview.')
-      else ...people.map((p)=>Padding(padding:const EdgeInsets.only(bottom:9),
+          style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFeatures:LG.tabular)),
+        const SizedBox(height:10),LinearProgressIndicator(value:(total/10000).clamp(0.0,1.0).toDouble(),
+          color:LG.navy,backgroundColor:LG.line,minHeight:5,borderRadius:BorderRadius.circular(3)),
+        const SizedBox(height:8),const Text('Planning notes only — do not grant access',
+          style:TextStyle(color:LG.muted,fontSize:11.5)),
+      ])),const SizedBox(height:20),SectionTitle('Beneficiaries (${people.length})'),
+      if(people.isEmpty)const EmptySection(title:'No intended beneficiaries',detail:'Create a planning entry. Avoid sensitive identification numbers.')
+      else ...people.map((p)=>Padding(padding:const EdgeInsets.only(bottom:8),
         child:SoftCard(onTap:()=>openWealthPage(context,BeneficiaryFormScreen(store:store,existing:p)),child:Row(children:[
-          const CircleAvatar(backgroundColor:LG.sageSoft,child:Icon(Icons.person_outline,color:LG.sage)),
+          const Icon(Icons.person_outline,color:LG.muted,size:20),
           const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(p.name,style:const TextStyle(fontWeight:FontWeight.w800)),
+            Text(p.name,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14.5)),
             Text(p.relationship,style:const TextStyle(color:LG.muted,fontSize:12)),
           ])),
           Text('${(p.intendedShareBps/100).toStringAsFixed(0)}%',
-            style:const TextStyle(color:LG.sage,fontWeight:FontWeight.w800)),
-          const Icon(Icons.chevron_right,color:LG.muted),
+            style:const TextStyle(color:LG.navy,fontWeight:FontWeight.w700,fontFeatures:LG.tabular)),
+          const SizedBox(width:4),
+          const Icon(Icons.chevron_right,color:LG.muted,size:18),
         ])))),
       const SizedBox(height:14),
       ElevatedButton.icon(onPressed:()=>openWealthPage(context,BeneficiaryFormScreen(store:store)),
@@ -478,16 +486,9 @@ class NotificationsCenterScreen extends StatelessWidget {
                               context,
                               NotificationDetailScreen(store: store, alert: a)),
                           child: Row(children: [
-                            Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                    color: a.urgent
-                                        ? const Color(0xFFF8EAE7)
-                                        : LG.sageSoft,
-                                    borderRadius: BorderRadius.circular(12)),
-                                child: Icon(a.icon,
-                                    color: a.urgent ? LG.negative : LG.sage)),
+                            Icon(a.icon,
+                                color: a.urgent ? LG.negative : LG.navy,
+                                size: 20),
                             const SizedBox(width: 12),
                             Expanded(
                                 child: Column(
@@ -496,8 +497,9 @@ class NotificationsCenterScreen extends StatelessWidget {
                                     children: [
                                   Text(a.title,
                                       style: const TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  const SizedBox(height: 4),
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14.5)),
+                                  const SizedBox(height: 3),
                                   Text(a.detail,
                                       style: const TextStyle(
                                           color: LG.muted, fontSize: 12)),
@@ -506,7 +508,7 @@ class NotificationsCenterScreen extends StatelessWidget {
                                 tooltip: 'Dismiss',
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.close_rounded,
-                                    color: LG.muted, size: 20),
+                                    color: LG.muted, size: 18),
                                 onPressed: () async {
                                   final messenger =
                                       ScaffoldMessenger.maybeOf(context);
@@ -515,15 +517,12 @@ class NotificationsCenterScreen extends StatelessWidget {
                                   messenger?.showSnackBar(const SnackBar(
                                       content: Text('Alert dismissed')));
                                 }),
-                            const Icon(Icons.chevron_right, color: LG.muted),
+                            const Icon(Icons.chevron_right,
+                                color: LG.muted, size: 18),
                           ]),
                         ),
                       ),
                     )),
-              const SizedBox(height: 22),
-              const Text(
-                  'Tap an alert to see its origin record. OS-level scheduling is wired via flutter_local_notifications when the platform permits it; this list always stays in sync with your state.',
-                  style: TextStyle(color: LG.muted, fontSize: 12, height: 1.5)),
             ]);
       });
 }
@@ -539,31 +538,24 @@ class NotificationDetailScreen extends StatelessWidget {
         subtitle: alert.title,
         children: [
           SoftCard(
-              color: alert.urgent ? const Color(0xFFF8EAE7) : LG.sageSoft,
               child: Row(children: [
-                Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                        color: LG.white,
-                        borderRadius: BorderRadius.circular(14)),
-                    child: Icon(alert.icon,
-                        color: alert.urgent ? LG.negative : LG.sage)),
-                const SizedBox(width: 12),
+                Icon(alert.icon,
+                    color: alert.urgent ? LG.negative : LG.navy, size: 22),
+                const SizedBox(width: 14),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      Text(_sourceLabel(alert.source),
+                      Text(_sourceLabel(alert.source).toUpperCase(),
                           style: const TextStyle(
-                              color: LG.sage,
-                              fontSize: 11,
-                              letterSpacing: 1.2,
-                              fontWeight: FontWeight.w800)),
+                              color: LG.muted,
+                              fontSize: 10.5,
+                              letterSpacing: 0.9,
+                              fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
                       Text(alert.title,
                           style: const TextStyle(
-                              fontWeight: FontWeight.w800, fontSize: 18)),
+                              fontWeight: FontWeight.w700, fontSize: 17)),
                     ])),
                 StatusChip(
                     label: alert.urgent ? 'Needs attention' : 'Upcoming',
@@ -650,9 +642,20 @@ class NotificationPreferencesScreen extends StatelessWidget {
           value:options.staleValuations,activeTrackColor:LG.sageSoft,
           onChanged:(v)=>store.updateNotificationOptions(options.copyWith(staleValuations:v))),
       ])),const SizedBox(height:18),
-      const SoftCard(color:LG.sageSoft,child:Text(
-        'Preferences apply only to the on-screen notification center. No system notifications, SMS or email are sent.',
-        style:TextStyle(color:LG.muted,fontSize:12,height:1.5))),
+      if(store.state.dismissedAlertKeys.isNotEmpty)...[
+        OutlinedButton.icon(
+          onPressed:()async{
+            await store.clearDismissedAlerts();
+            if(context.mounted){
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content:Text('Dismissed alerts restored')));
+            }
+          },
+          icon:const Icon(Icons.restore_outlined),
+          label:Text('Restore ${store.state.dismissedAlertKeys.length} dismissed alert(s)'),
+        ),
+        const SizedBox(height:14),
+      ],
     ]);
   });
 }
@@ -666,12 +669,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final name=TextEditingController(text:widget.store.state.ownerName);
   final key=GlobalKey<FormState>();
   @override void dispose(){name.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>WealthPage(title:'Portfolio profile',
-    subtitle:'The local profile name shown on your device.',children:[
-    const SoftCard(color:LG.sageSoft,child:Text(
-      'This is not an authenticated online identity. Do not enter official identity numbers or sensitive credentials.',
-      style:TextStyle(color:LG.muted,fontSize:12,height:1.5))),
-    const SizedBox(height:26),Form(key:key,child:Column(children:[
+  @override Widget build(BuildContext context)=>WealthPage(
+    title:'Portfolio profile',
+    subtitle:'Local display name for this device. Do not enter official identity numbers or sensitive credentials here.',
+    children:[
+    Form(key:key,child:Column(children:[
       FormFieldBlock(title:'Portfolio owner / display name',child:TextFormField(controller:name,
         validator:(v)=>v==null||v.trim().length<2?'Enter at least 2 characters':null)),
       const SizedBox(height:8),ElevatedButton(onPressed:()async{
@@ -696,26 +698,28 @@ class SecurityCenterScreen extends StatelessWidget {
     final encryptionOn=store.vault.hasPassphrase;
     final biometricLinked=store.vault.hasBiometricStash;
     return WealthPage(
-      title:'Security & privacy',subtitle:'The protection currently active on this device.',children:[
-      SoftCard(color:encryptionOn?LG.sageSoft:LG.white,child:Row(children:[
-        Icon(encryptionOn?Icons.shield:Icons.shield_outlined,
-          color:encryptionOn?LG.sage:LG.muted,size:30),const SizedBox(width:14),
-        Expanded(child:Text(encryptionOn
-          ?'Your vault is encrypted on this device with AES-GCM 256 under a passphrase-derived key.'
-          :'Your portfolio is stored in cleartext on this device. Enable a passphrase to protect it.',
-          style:const TextStyle(fontSize:12,color:LG.muted,height:1.5)))])),
-      const SizedBox(height:22),const SectionTitle('Security readiness'),
+      title:'Security & privacy',
+      subtitle:encryptionOn
+        ?'Your vault is encrypted on this device with AES-GCM 256 under a passphrase-derived key.'
+        :'Your portfolio is currently stored in cleartext on this device. Enable a passphrase under Encryption to protect it.',
+      children:[
+      const SectionTitle('Security readiness'),
       SoftCard(child:Column(children:[
         InfoLabel(label:'Passphrase lock',
           value:encryptionOn?'Enabled':'Not set',
-          valueColor:encryptionOn?LG.sage:LG.muted),
+          valueColor:encryptionOn?LG.navy:LG.muted),
         InfoLabel(label:'Biometric unlock',
           value:biometricLinked?'Linked':'Not linked',
-          valueColor:biometricLinked?LG.sage:LG.muted),
+          valueColor:biometricLinked?LG.navy:LG.muted),
         const InfoLabel(label:'Encryption algorithm',value:'AES-GCM 256'),
         const InfoLabel(label:'Key derivation',value:'PBKDF2-HMAC-SHA256 · 120,000 rounds'),
-        const InfoLabel(label:'Cloud backup',value:'Not connected'),
-        const InfoLabel(label:'Multi-device sync',value:'Not connected'),
+        Builder(builder:(context){
+          final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
+          return Column(children:[
+            InfoLabel(label:'Cloud backup',value:hasOnline?'Optional E2E sync':'Not connected'),
+            InfoLabel(label:'Multi-device sync',value:hasOnline?'Available':'Not connected'),
+          ]);
+        }),
         const InfoLabel(label:'Data import / export',value:'Manual JSON (unencrypted)'),
       ])),
       const SizedBox(height:18),
@@ -758,17 +762,38 @@ class SecurityCenterScreen extends StatelessWidget {
   });
 }
 
-class SubscriptionScreen extends StatelessWidget {
+class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key});
   @override
+  State<SubscriptionScreen> createState() => _SubscriptionScreenState();
+}
+
+class _SubscriptionScreenState extends State<SubscriptionScreen> {
+  Future<RemoteSubscription>? _future;
+  RemoteSyncService? _remote;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final remote = OnlineScope.maybeOf(context)?.sync;
+    if (!identical(remote, _remote)) {
+      _remote = remote;
+      _future = remote?.getSubscription();
+    }
+  }
+
+  void _reload() {
+    setState(() => _future = _remote?.getSubscription());
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final scope = OnlineScope.maybeOf(context);
-    final remote = scope?.sync;
-    // Backend not configured → show the honest "payments not connected"
-    // panel so the user never thinks a subscription might exist silently.
-    if (remote == null) return const _SubscriptionDesignPreview();
+    final remote = _remote;
+    if (remote == null || _future == null) {
+      return const _SubscriptionDesignPreview();
+    }
     return FutureBuilder<RemoteSubscription>(
-      future: remote.getSubscription(),
+      future: _future,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
           return const WealthPage(
@@ -783,9 +808,7 @@ class SubscriptionScreen extends StatelessWidget {
               children: [
                 ErrorState(
                     message: '${snap.error}',
-                    onRetry: () async {
-                      (context as Element).markNeedsBuild();
-                    }),
+                    onRetry: () async => _reload()),
               ]);
         }
         final sub = snap.data!;
@@ -795,34 +818,37 @@ class SubscriptionScreen extends StatelessWidget {
           children: [
             SoftCard(
               color: sub.status == 'active' ? LG.sageSoft : LG.white,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_tierLabel(sub.tier),
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                Text('Status: ${sub.status}',
-                    style: const TextStyle(color: LG.muted, fontSize: 12)),
-                if (sub.currentPeriodEnd != null) ...[
-                  const SizedBox(height: 4),
-                  Text('Renews ${LG.date(sub.currentPeriodEnd!)}',
-                      style: const TextStyle(color: LG.muted, fontSize: 12)),
-                ],
-                if (sub.provider != null) ...[
-                  const SizedBox(height: 4),
-                  Text('Provider: ${sub.provider}',
-                      style: const TextStyle(color: LG.muted, fontSize: 12)),
-                ],
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_tierLabel(sub.tier),
+                        style: const TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    Text('Status: ${sub.status}',
+                        style:
+                            const TextStyle(color: LG.muted, fontSize: 12)),
+                    if (sub.currentPeriodEnd != null) ...[
+                      const SizedBox(height: 4),
+                      Text('Renews ${LG.date(sub.currentPeriodEnd!)}',
+                          style: const TextStyle(
+                              color: LG.muted, fontSize: 12)),
+                    ],
+                    if (sub.provider != null) ...[
+                      const SizedBox(height: 4),
+                      Text('Provider: ${sub.provider}',
+                          style: const TextStyle(
+                              color: LG.muted, fontSize: 12)),
+                    ],
+                  ]),
             ),
             const SizedBox(height: 22),
             const SectionTitle('What this tier covers'),
             SoftCard(
                 child: Column(children: [
               InfoLabel(
-                  label: 'Attachment quota',
-                  value: _quotaLabel(sub.tier)),
-              const InfoLabel(
-                  label: 'Multi-device sync', value: 'Included'),
+                  label: 'Attachment quota', value: _quotaLabel(sub.tier)),
+              const InfoLabel(label: 'Multi-device sync', value: 'Included'),
               const InfoLabel(
                   label: 'Audit trail + anchors', value: 'Included'),
               InfoLabel(
@@ -832,7 +858,8 @@ class SubscriptionScreen extends StatelessWidget {
             const SizedBox(height: 22),
             const Text(
                 'Changes take effect at the start of the next billing period. Payment provider interactions remain subject to local law.',
-                style: TextStyle(color: LG.muted, fontSize: 12, height: 1.5)),
+                style:
+                    TextStyle(color: LG.muted, fontSize: 12, height: 1.5)),
           ],
         );
       },
@@ -841,6 +868,8 @@ class SubscriptionScreen extends StatelessWidget {
 
   static String _tierLabel(String tier) {
     switch (tier) {
+      case 'family':
+        return 'Family';
       case 'legacy':
         return 'Legacy';
       case 'heritage':
@@ -852,6 +881,7 @@ class SubscriptionScreen extends StatelessWidget {
 
   static String _quotaLabel(String tier) {
     switch (tier) {
+      case 'family':
       case 'legacy':
         return '10 GB';
       case 'heritage':
@@ -919,34 +949,52 @@ class HelpCenterScreen extends StatefulWidget {
   @override State<HelpCenterScreen> createState()=>_HelpCenterScreenState();
 }
 class _HelpCenterScreenState extends State<HelpCenterScreen> {
-  @override Widget build(BuildContext context)=>WealthPage(title:'Help & guidance',
-    subtitle:'Answers to common questions about the portfolio.',children:[
-    SoftCard(child:Column(children:[
-      for(final qa in <(String,String)>[
-        ('How is net worth calculated?','Net worth equals your attributable recorded assets minus all active liabilities, including any linked mortgage just once.'),
-        ('Are property values verified?','No. Values are manually entered and tagged with dates and source information.'),
-        ('Does LonyoGang hold my money?','No. It is a tracking and personal record-keeping application, not a bank or broker.'),
-        ('What does the Stale badge mean on an asset?','The recorded valuation is more than 12 months old. Record a fresh valuation to clear the flag; the old history is kept for TWR and XIRR.'),
-        ('How do TWR and XIRR differ?','Time-weighted return (TWR) uses only your dated valuations, so contributions and withdrawals do not distort it. XIRR folds contributions, distributions and the current value together, giving a money-weighted return. Both appear on the Performance screen for each asset.'),
-        ('What is the target allocation screen for?','Set a target weight for each asset in basis points (100% = 10,000 bps). Drift shows how far actual holdings are from the plan without changing any value.'),
-        ('Can I attach files to a document record?','Yes. Open a document, tap Attach encrypted file. The file is AES-GCM encrypted under your vault key (or a per-file key if you have not set a passphrase) and SHA-256 verified on every read.'),
-        ('What does enabling encryption actually protect?','We derive an AES-GCM 256 key from your passphrase with PBKDF2-HMAC-SHA-256 (120k iterations). The portfolio payload on disk is then ciphertext. Biometric unlock stores a device-scoped wrap of the passphrase for faster entry; it is additive, not a replacement.'),
-        ('What happens if I forget my passphrase?','This preview has no server-side recovery. The encrypted data on this device cannot be unlocked. Keep an unencrypted JSON export (Settings → Export) in a safe place, or use the demo portfolio until you are ready for real values.'),
-        ('How do scheduled contributions work?','Each schedule has a next-fire date and a frequency. Tap Post now to append a normal ledger contribution and advance the next-fire date. Reversals still work on the posted entries.'),
-        ('Can I transfer assets to beneficiaries?','No. Legacy planning entries are non-binding notes and cannot transfer ownership.'),
-        ('How do I start over on this device?','Settings → Reset portfolio wipes every record, deletes encrypted attachments and disables the passphrase. There is no undo, so export first if you want a backup.'),
-      ])ExpansionTile(title:Text(qa.$1,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:14)),
-        iconColor:LG.sage,collapsedIconColor:LG.muted,tilePadding:EdgeInsets.zero,
-        childrenPadding:const EdgeInsets.only(bottom:16),
-        children:[Align(alignment:Alignment.centerLeft,child:Text(qa.$2,
-          style:const TextStyle(color:LG.muted,fontSize:13,height:1.5)))]),
-    ])),const SizedBox(height:20),
-    OutlinedButton.icon(onPressed:()async{
-      await Clipboard.setData(const ClipboardData(text:'LonyoGang Heritage preview feedback'));
-      if(context.mounted){ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content:Text('Feedback subject copied. Use your preferred support channel.')));}
-    },icon:const Icon(Icons.copy_outlined),label:const Text('Copy feedback subject')),
-  ]);
+  final _search = TextEditingController();
+  @override void dispose() { _search.dispose(); super.dispose(); }
+  static const _faqs = <(String,String)>[
+    ('How is net worth calculated?','Net worth equals your attributable recorded assets minus all active liabilities, including any linked mortgage just once.'),
+    ('Are property values verified?','No. Values are manually entered and tagged with dates and source information.'),
+    ('Does LonyoGang hold my money?','No. It is a tracking and personal record-keeping application, not a bank or broker.'),
+    ('What does the Stale badge mean on an asset?','The recorded valuation is more than 12 months old. Record a fresh valuation to clear the flag; the old history is kept for TWR and XIRR.'),
+    ('How do TWR and XIRR differ?','Time-weighted return (TWR) uses only your dated valuations, so contributions and withdrawals do not distort it. XIRR folds contributions, distributions and the current value together, giving a money-weighted return. Both appear on the Performance screen for each asset.'),
+    ('What is the target allocation screen for?','Set a target weight for each asset in basis points (100% = 10,000 bps). Drift shows how far actual holdings are from the plan without changing any value.'),
+    ('Can I attach files to a document record?','Yes. Open a document, asset, transaction, or expense and attach a file or scanned receipt. Files are AES-GCM encrypted under your vault key and SHA-256 verified on every read.'),
+    ('What does enabling encryption actually protect?','We derive an AES-GCM 256 key from your passphrase with PBKDF2-HMAC-SHA-256 (120k iterations). The portfolio payload and all attachments on disk are then ciphertext. Biometric unlock wraps your passphrase under a hardware-backed OS keystore key.'),
+    ('What happens if I forget my passphrase?','Without Shamir recovery enrolled on an online account, encrypted local data cannot be recovered. Keep an unencrypted JSON export (Settings → Export) or your printed Shamir recovery share in a safe physical location.'),
+    ('How do scheduled contributions work?','Each schedule has a next-fire date and a frequency. Tap Post now to append a normal ledger contribution and advance the next-fire date. Reversals still work on the posted entries.'),
+    ('Can I transfer assets to beneficiaries?','No. Legacy planning entries are non-binding notes and cannot transfer ownership.'),
+    ('How do I start over on this device?','Settings → Reset portfolio wipes every record, deletes encrypted attachments and disables the passphrase. There is no undo, so export first if you want a backup.'),
+  ];
+  @override Widget build(BuildContext context){
+    final q = _search.text.trim().toLowerCase();
+    final matched = _faqs.where((qa) => q.isEmpty || qa.$1.toLowerCase().contains(q) || qa.$2.toLowerCase().contains(q)).toList();
+    return WealthPage(title:'Help & guidance',
+      subtitle:'Answers to common questions about the portfolio.',children:[
+      TextField(
+        controller: _search,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.search, color: LG.sage),
+          hintText: 'Search help topics',
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (matched.isEmpty)
+        const EmptySection(title: 'No matching help articles', detail: 'Try a different keyword.')
+      else SoftCard(child:Column(children:[
+        for(final qa in matched)ExpansionTile(title:Text(qa.$1,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:14)),
+          iconColor:LG.sage,collapsedIconColor:LG.muted,tilePadding:EdgeInsets.zero,
+          childrenPadding:const EdgeInsets.only(bottom:16),
+          children:[Align(alignment:Alignment.centerLeft,child:Text(qa.$2,
+            style:const TextStyle(color:LG.muted,fontSize:13,height:1.5)))]),
+      ])),const SizedBox(height:20),
+      OutlinedButton.icon(onPressed:()async{
+        await Clipboard.setData(const ClipboardData(text:'LonyoGang Heritage support'));
+        if(context.mounted){ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content:Text('Feedback subject copied. Use your preferred support channel.')));}
+      },icon:const Icon(Icons.copy_outlined),label:const Text('Copy feedback subject')),
+    ]);
+  }
 }
 
 class AboutScreen extends StatelessWidget {
@@ -960,8 +1008,9 @@ class AboutScreen extends StatelessWidget {
     SizedBox(height:18),SectionTitle('Product purpose'),
     SoftCard(child:Column(children:[
       InfoLabel(label:'Product',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Version',value:'0.3.0 preview'),
+      InfoLabel(label:'Version',value:'0.5.0'),
       InfoLabel(label:'Financial reporting',value:'UGX'),
+      InfoLabel(label:'Data protection officer',value:'privacy@lonyogang.com'),
       InfoLabel(label:'Main use',value:'Personal wealth records'),
     ])),SizedBox(height:18),
     Text('The app does not provide custody, investments, financial advice, property conveyancing or legal estate services.',

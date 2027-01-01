@@ -14,7 +14,8 @@ export function createPool(config: AppConfig): Db {
     max: 20,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
-    // Postgres's default ssl: false is fine for local docker-compose.
+    statement_timeout: 30_000,
+    ssl: config.DB_SSL ? { rejectUnauthorized: true } : undefined,
   });
 }
 

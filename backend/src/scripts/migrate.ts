@@ -26,9 +26,18 @@ async function alreadyApplied(client: pg.PoolClient): Promise<Set<string>> {
 async function main() {
   const reset = process.argv.includes('--reset');
   const config = loadConfig();
-  const pool = new pg.Pool({ connectionString: config.DATABASE_URL });
+  if (reset && config.NODE_ENV === 'production') {
+    throw new Error('Refusing to run --reset against NODE_ENV=production');
+  }
+  const pool = new pg.Pool({
+    connectionString: config.DATABASE_URL,
+    ssl: config.DB_SSL ? { rejectUnauthorized: true } : undefined,
+  });
   const client = await pool.connect();
+  // Serialize concurrent migration runners across rolling deployments.
+  const MIGRATION_LOCK_KEY = 827349182;
   try {
+    await client.query('select pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
     if (reset) {
       await client.query('drop schema public cascade; create schema public;');
     }
@@ -57,6 +66,7 @@ async function main() {
       process.stdout.write('ok\n');
     }
   } finally {
+    await client.query('select pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => undefined);
     client.release();
     await pool.end();
   }

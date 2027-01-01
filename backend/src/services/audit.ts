@@ -1,21 +1,24 @@
 import { createHash } from 'node:crypto';
+import type pg from 'pg';
 import { ulid } from 'ulid';
 import type { Db } from '../db.js';
 import { queryMany, queryOne, withTx } from '../db.js';
 
 /**
- * Deterministic JSON.stringify — sorts object keys so a semantically-equal
- * payload serialises to the same bytes regardless of insertion order. The
- * audit Merkle chain depends on this: a verifier recomputing the hash from
- * row data must land on the same bytes the writer saw.
+ * Deterministic JSON.stringify — sorts object keys and omits undefined
+ * properties (matching JSON.stringify / Postgres jsonb round-trip) so a
+ * verifier recomputing the hash from row data always lands on identical bytes.
  */
 function canonicalJson(value: unknown): string {
-  if (value === null || value === undefined) return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : canonicalJson(v))).join(',')}]`;
   if (typeof value === 'object') {
-    const keys = Object.keys(value as Record<string, unknown>).sort();
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort();
     const body = keys
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
       .join(',');
     return `{${body}}`;
   }
@@ -56,8 +59,14 @@ export interface AuditEntry {
 export class AuditService {
   constructor(private readonly db: Db) {}
 
-  async record(input: AuditRecordInput): Promise<AuditEntry> {
-    return withTx(this.db, async (client) => {
+  async record(input: AuditRecordInput, txClient?: pg.PoolClient): Promise<AuditEntry> {
+    const run = async (client: pg.PoolClient): Promise<AuditEntry> => {
+      // Serialize per-account appends so concurrent writes cannot read the
+      // same prev_hash and fork the Merkle chain.
+      await client.query(
+        `select pg_advisory_xact_lock(hashtext($1))`,
+        [`audit:${input.accountId ?? '__global__'}`],
+      );
       const prev = await client.query<{ hash: Buffer }>(
         `select hash from audit_entries
           where account_id ${input.accountId ? '= $1' : 'is null'}
@@ -107,7 +116,8 @@ export class AuditService {
         hash,
         createdAt: new Date(),
       };
-    });
+    };
+    return txClient ? run(txClient) : withTx(this.db, run);
   }
 
   /** Returns the last N entries for an account, newest first. */
@@ -175,7 +185,12 @@ export class AuditService {
         .update(canonical)
         .digest();
       if (!expected.equals(r.hash)) {
-        return { verified: false, tipHash: last, count: rows.length, brokenAt: r.id };
+        return {
+          verified: false,
+          tipHash: rows[rows.length - 1]?.hash ?? last,
+          count: rows.length,
+          brokenAt: r.id,
+        };
       }
       last = r.hash;
     }

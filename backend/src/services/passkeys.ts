@@ -67,18 +67,38 @@ export class PasskeyService {
     return options;
   }
 
+  private expectedOrigins(): string | string[] {
+    const origins = this.config.RP_ORIGIN.split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    return origins.length === 1 ? origins[0]! : origins;
+  }
+
+  private extractChallengeFromClientData(clientDataJSONB64Url: string): Buffer | null {
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(clientDataJSONB64Url, 'base64url').toString('utf8'),
+      ) as { challenge?: string };
+      if (!parsed.challenge || typeof parsed.challenge !== 'string') return null;
+      return Buffer.from(parsed.challenge, 'base64url');
+    } catch {
+      return null;
+    }
+  }
+
   async finishRegistration(input: {
     accountId: string;
     response: RegistrationResponseJSON;
     friendlyName?: string;
   }): Promise<{ credentialId: string }> {
-    const challenge = await this.consumeChallenge(input.accountId, 'registration');
+    const presented = this.extractChallengeFromClientData(input.response.response.clientDataJSON);
+    const challenge = await this.consumeChallenge(input.accountId, 'registration', presented);
     const verification = await verifyRegistrationResponse({
       response: input.response,
       expectedChallenge: challenge.toString('base64url'),
-      expectedOrigin: this.config.RP_ORIGIN,
+      expectedOrigin: this.expectedOrigins(),
       expectedRPID: this.config.RP_ID,
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (!verification.verified || !verification.registrationInfo) {
       throw new Error('Passkey registration did not verify');
@@ -149,11 +169,28 @@ export class PasskeyService {
       [credentialId],
     );
     if (!passkey) throw new Error('No matching passkey registered');
-    const challenge = await this.consumeChallengeForAccount(passkey.account_id, 'authentication');
+    // Refuse sign-in if the owning account is closed, pending, or locked out.
+    const accountState = await queryOne<{ status: string; locked_until: Date | null }>(
+      this.db,
+      `select status, locked_until from accounts where id = $1`,
+      [passkey.account_id],
+    );
+    if (!accountState || accountState.status !== 'active') {
+      throw new Error('Account is not active');
+    }
+    if (accountState.locked_until && accountState.locked_until.getTime() > Date.now()) {
+      throw new Error('Account is temporarily locked');
+    }
+    const presented = this.extractChallengeFromClientData(input.response.response.clientDataJSON);
+    const challenge = await this.consumeChallengeForAccount(
+      passkey.account_id,
+      'authentication',
+      presented,
+    );
     const verification = await verifyAuthenticationResponse({
       response: input.response,
       expectedChallenge: challenge.toString('base64url'),
-      expectedOrigin: this.config.RP_ORIGIN,
+      expectedOrigin: this.expectedOrigins(),
       expectedRPID: this.config.RP_ID,
       authenticator: {
         credentialID: passkey.credential_id.toString('base64url'),
@@ -161,7 +198,7 @@ export class PasskeyService {
         counter: Number(passkey.counter),
         transports: (passkey.transports as unknown) as AuthenticatorTransportFuture[] | undefined,
       },
-      requireUserVerification: false,
+      requireUserVerification: true,
     } as unknown as Parameters<typeof verifyAuthenticationResponse>[0]);
     if (!verification.verified) throw new Error('Passkey assertion did not verify');
     await this.db.query(
@@ -217,14 +254,22 @@ export class PasskeyService {
   private async consumeChallenge(
     accountId: string,
     kind: 'registration' | 'authentication',
+    expectedChallenge: Buffer | null,
   ): Promise<Buffer> {
     return withTx(this.db, async (client) => {
-      const existing = await client.query<ChallengeRow>(
-        `select id, account_id, challenge, expires_at from webauthn_challenges
-          where account_id = $1 and kind = $2 and expires_at > now()
-          order by created_at desc limit 1 for update skip locked`,
-        [accountId, kind],
-      );
+      const existing = expectedChallenge
+        ? await client.query<ChallengeRow>(
+            `select id, account_id, challenge, expires_at from webauthn_challenges
+              where account_id = $1 and kind = $2 and challenge = $3 and expires_at > now()
+              limit 1 for update skip locked`,
+            [accountId, kind, expectedChallenge],
+          )
+        : await client.query<ChallengeRow>(
+            `select id, account_id, challenge, expires_at from webauthn_challenges
+              where account_id = $1 and kind = $2 and expires_at > now()
+              order by created_at desc limit 1 for update skip locked`,
+            [accountId, kind],
+          );
       if (existing.rowCount === 0) throw new Error('No active WebAuthn challenge');
       const row = existing.rows[0]!;
       await client.query('delete from webauthn_challenges where id = $1', [row.id]);
@@ -235,19 +280,35 @@ export class PasskeyService {
   private async consumeChallengeForAccount(
     accountId: string,
     kind: 'registration' | 'authentication',
+    expectedChallenge: Buffer | null,
   ): Promise<Buffer> {
     return withTx(this.db, async (client) => {
-      const existing = await client.query<ChallengeRow>(
-        `select id, challenge from webauthn_challenges
-          where (account_id = $1 or account_id is null) and kind = $2 and expires_at > now()
-          order by created_at desc limit 1 for update skip locked`,
-        [accountId, kind],
-      );
+      const existing = expectedChallenge
+        ? await client.query<ChallengeRow>(
+            `select id, challenge from webauthn_challenges
+              where (account_id = $1 or account_id is null)
+                and kind = $2
+                and challenge = $3
+                and expires_at > now()
+              limit 1 for update skip locked`,
+            [accountId, kind, expectedChallenge],
+          )
+        : await client.query<ChallengeRow>(
+            `select id, challenge from webauthn_challenges
+              where (account_id = $1 or account_id is null) and kind = $2 and expires_at > now()
+              order by created_at desc limit 1 for update skip locked`,
+            [accountId, kind],
+          );
       if (existing.rowCount === 0) throw new Error('No active WebAuthn challenge');
       const row = existing.rows[0]!;
       await client.query('delete from webauthn_challenges where id = $1', [row.id]);
       return row.challenge;
     });
+  }
+
+  async purgeExpiredChallenges(): Promise<number> {
+    const res = await this.db.query('delete from webauthn_challenges where expires_at <= now()');
+    return res.rowCount ?? 0;
   }
 
   randomChallenge(): Buffer {

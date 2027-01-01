@@ -19,7 +19,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await harness.teardown();
+  await harness?.teardown();
 });
 
 async function authed(email: string) {
@@ -36,6 +36,15 @@ async function authed(email: string) {
       accountId,
       channel: 'email',
       code: harness.otp.latestCode(accountId, 'email'),
+    },
+  });
+  await harness.app.inject({
+    method: 'POST',
+    url: '/identity/accounts/verify',
+    payload: {
+      accountId,
+      channel: 'phone',
+      code: harness.otp.latestCode(accountId, 'phone'),
     },
   });
   const signIn = await harness.app.inject({

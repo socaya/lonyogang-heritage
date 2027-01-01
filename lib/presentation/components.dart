@@ -93,19 +93,14 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
             if (showBrand)
               const Expanded(child: Center(child: BrandMark(height: 28))),
             if (showStep)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: LG.sageSoft,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '${step!.toString().padLeft(2, '0')} / ${totalSteps!.toString().padLeft(2, '0')}',
-                  style: const TextStyle(
-                      color: LG.sage,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                      letterSpacing: 0.5),
+              Text(
+                '${step!.toString().padLeft(2, '0')} / ${totalSteps!.toString().padLeft(2, '0')}',
+                style: const TextStyle(
+                  color: LG.muted,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                  letterSpacing: 0.5,
+                  fontFeatures: LG.tabular,
                 ),
               )
             else
@@ -188,14 +183,14 @@ class PrimaryCTA extends StatelessWidget {
         label: label,
         child: SizedBox(
           width: double.infinity,
-          height: 52,
+          height: 50,
           child: ElevatedButton(
             onPressed:
                 (onPressed == null || loading) ? null : () => onPressed!(),
             child: loading
                 ? const SizedBox(
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     child: CircularProgressIndicator(
                         strokeWidth: 2, color: Colors.white),
                   )
@@ -207,12 +202,12 @@ class PrimaryCTA extends StatelessWidget {
                         child: Text(label,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700)),
+                                fontSize: 15, fontWeight: FontWeight.w600)),
                       ),
                       if (showArrow) ...[
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         const Icon(Icons.arrow_forward_rounded,
-                            size: 18, color: LG.gold),
+                            size: 17, color: Colors.white70),
                       ],
                     ],
                   ),
@@ -221,8 +216,8 @@ class PrimaryCTA extends StatelessWidget {
       );
 }
 
-/// A pale-sage informational panel used for honest privacy/security notes.
-/// Carries a shield icon by default; override for a different semantic.
+/// Compact monochrome notice strip that keeps screens scannable: displays
+/// the concise title inline and reveals the full explanation via [InfoHint].
 class SecurityNotice extends StatelessWidget {
   final String title;
   final String message;
@@ -236,35 +231,31 @@ class SecurityNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: LG.sageSoft,
-          borderRadius: BorderRadius.circular(14),
+          color: LG.white,
+          border: Border.all(color: LG.line, width: 1),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: LG.sage, size: 22),
-            const SizedBox(width: 12),
+            Icon(icon, color: LG.muted, size: 17),
+            const SizedBox(width: 10),
             Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(title,
-                      style: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  Text(message,
-                      style: const TextStyle(
-                          fontSize: 12, color: LG.muted, height: 1.45)),
-                ])),
+              child: Text(
+                title,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600, color: LG.navy),
+              ),
+            ),
+            InfoHint(title: title, message: message, size: 16),
           ],
         ),
       );
 }
 
-/// Semantic pill: estimated, user-entered, stale, overdue, archived. Keeps
-/// color/text coupled so colour-blind users get the same signal.
+/// Restrained monochrome status label — zero pastel colored pills. Semantic
+/// meaning is conveyed through crisp typography and a minimal hairline border.
 enum StatusTone { info, warn, danger, positive, neutral }
 
 class StatusChip extends StatelessWidget {
@@ -274,19 +265,34 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg) = switch (tone) {
-      StatusTone.info => (LG.sageSoft, LG.sage),
-      StatusTone.positive => (LG.sageSoft, LG.sage),
-      StatusTone.warn => (const Color(0xFFFBF3DD), const Color(0xFF8C6A1D)),
-      StatusTone.danger => (const Color(0xFFF8EAE7), LG.negative),
-      StatusTone.neutral => (LG.line, LG.muted),
+    final fg = switch (tone) {
+      StatusTone.danger => LG.negative,
+      StatusTone.positive => LG.navy,
+      StatusTone.info => LG.navy,
+      StatusTone.warn => LG.navy,
+      StatusTone.neutral => LG.muted,
     };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
-      child: Text(label,
-          style: TextStyle(
-              color: fg, fontWeight: FontWeight.w700, fontSize: 11, letterSpacing: 0.2)),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: LG.white,
+        border: Border.all(
+          color: tone == StatusTone.danger
+              ? LG.negative.withValues(alpha: 0.35)
+              : LG.line,
+          width: 1,
+        ),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fg,
+          fontWeight: FontWeight.w600,
+          fontSize: 11,
+          letterSpacing: 0.1,
+        ),
+      ),
     );
   }
 }
@@ -531,22 +537,30 @@ class ErrorState extends StatelessWidget {
     this.retryLabel = 'Try again',
   });
   @override
-  Widget build(BuildContext context) => SoftCard(
-        color: const Color(0xFFF8EAE7),
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: LG.white,
+          border: Border.all(
+              color: LG.negative.withValues(alpha: 0.35), width: 1),
+          borderRadius: BorderRadius.circular(LG.r),
+        ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Row(children: [
-            Icon(Icons.error_outline, color: LG.negative),
-            SizedBox(width: 10),
+            Icon(Icons.error_outline, color: LG.negative, size: 19),
+            SizedBox(width: 8),
             Text('Something went wrong',
-                style: TextStyle(fontWeight: FontWeight.w800)),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           ]),
-          const SizedBox(height: 8),
-          Text(message, style: const TextStyle(color: LG.muted, height: 1.5)),
+          const SizedBox(height: 6),
+          Text(message,
+              style:
+                  const TextStyle(color: LG.muted, fontSize: 13, height: 1.45)),
           if (onRetry != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: () => onRetry!(),
-              icon: const Icon(Icons.refresh, size: 18),
+              icon: const Icon(Icons.refresh, size: 17),
               label: Text(retryLabel),
             ),
           ],

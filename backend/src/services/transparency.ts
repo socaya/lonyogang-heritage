@@ -79,12 +79,16 @@ export class TransparencyService {
         proof ? this.notary.name : null,
       ],
     );
+    // Record the anchoring event on the system-wide audit stream (accountId: null)
+    // so appending `audit.anchored` does not immediately advance the account's
+    // own chain tip past the hash we just anchored.
     await this.audit.record({
-      accountId,
+      accountId: null,
       actor: { kind: 'system' },
       action: 'audit.anchored',
       resource: `account:${accountId}`,
       context: {
+        accountId,
         verified: chain.verified,
         entryCount: chain.count,
         tipHash: chain.tipHash.toString('base64'),
@@ -179,7 +183,8 @@ export class OpenTimestampsNotary implements TransparencyNotary {
 
   async anchor(tipHash: Buffer): Promise<Buffer> {
     if (tipHash.length !== 32) throw new Error('OpenTimestamps expects a SHA-256 digest');
-    const responses = await Promise.all(
+    // Tolerate individual calendar outages (succeed if at least one calendar responds).
+    const settled = await Promise.allSettled(
       this.calendars.map(async (calendar) => {
         const { statusCode, body } = await request(`${calendar}/digest`, {
           method: 'POST',
@@ -188,6 +193,8 @@ export class OpenTimestampsNotary implements TransparencyNotary {
             'content-type': 'application/vnd.opentimestamps.v1',
           },
           body: tipHash,
+          headersTimeout: 10_000,
+          bodyTimeout: 10_000,
         });
         if (statusCode < 200 || statusCode >= 300) {
           throw new Error(`OpenTimestamps ${calendar} returned HTTP ${statusCode}`);
@@ -199,10 +206,20 @@ export class OpenTimestampsNotary implements TransparencyNotary {
         return Buffer.concat(chunks.map((c) => Buffer.from(c)));
       }),
     );
-    // Concatenate every calendar's commitment into a single proof blob. The
-    // consuming side can split on the calendar count header we prepend.
-    const header = Buffer.alloc(1);
-    header.writeUInt8(responses.length, 0);
-    return Buffer.concat([header, ...responses]);
+    const responses: Buffer[] = [];
+    for (const r of settled) {
+      if (r.status === 'fulfilled') responses.push(r.value);
+    }
+    if (responses.length === 0) {
+      throw new Error('All OpenTimestamps calendars failed');
+    }
+    // Length-prefixed framing: [u8 count][u32 len][proof_0]...[u32 len][proof_n].
+    const parts: Buffer[] = [Buffer.from([responses.length])];
+    for (const resp of responses) {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(resp.length, 0);
+      parts.push(len, resp);
+    }
+    return Buffer.concat(parts);
   }
 }

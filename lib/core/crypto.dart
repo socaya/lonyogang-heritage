@@ -23,7 +23,7 @@ class VaultCrypto {
   );
   static final _random = Random.secure();
 
-  static Uint8List _randomBytes(int length) {
+  static Uint8List randomBytes(int length) {
     final out = Uint8List(length);
     for (var i = 0; i < length; i++) {
       out[i] = _random.nextInt(256);
@@ -31,22 +31,45 @@ class VaultCrypto {
     return out;
   }
 
+  /// Generates a cryptographically random RFC 4122 version-4 UUID
+  /// (`8-4-4-4-12`, 36 characters) suitable for backend `z.string().uuid()`.
+  static String newUuidV4() {
+    final b = randomBytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40; // version 4
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    String hex(int from, int to) =>
+        b.sublist(from, to).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
+  }
+
   /// Derives a 256-bit key from the passphrase and a stable per-vault salt.
-  /// Callers MUST reuse the same salt they first generated for a vault.
-  static Future<SecretKey> deriveKey(String passphrase, List<int> salt) async {
+  /// Callers MUST reuse the same salt and iteration count they first generated.
+  static Future<SecretKey> deriveKey(
+    String passphrase,
+    List<int> salt, {
+    int iterations = kdfIterations,
+  }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError('Passphrase cannot be empty');
     }
-    return _pbkdf2.deriveKeyFromPassword(password: passphrase, nonce: salt);
+    if (iterations == kdfIterations) {
+      return _pbkdf2.deriveKeyFromPassword(password: passphrase, nonce: salt);
+    }
+    final pbkdf2 = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: iterations,
+      bits: keyLength * 8,
+    );
+    return pbkdf2.deriveKeyFromPassword(password: passphrase, nonce: salt);
   }
 
-  static List<int> newSalt() => _randomBytes(saltLength);
+  static List<int> newSalt() => randomBytes(saltLength);
 
   /// Encrypts [plaintext] with AES-GCM. Returns a map that can be JSON-encoded
   /// and later decoded with [decryptString]. The nonce is unique per call.
   static Future<Map<String, String>> encryptString(
       String plaintext, SecretKey key) async {
-    final nonce = _randomBytes(nonceLength);
+    final nonce = randomBytes(nonceLength);
     final box = await _aesGcm.encrypt(utf8.encode(plaintext),
         secretKey: key, nonce: nonce);
     return {
@@ -68,7 +91,7 @@ class VaultCrypto {
   /// Encrypts arbitrary bytes (used by the attachment store).
   static Future<Uint8List> encryptBytes(
       List<int> plaintext, SecretKey key) async {
-    final nonce = _randomBytes(nonceLength);
+    final nonce = randomBytes(nonceLength);
     final box = await _aesGcm.encrypt(plaintext,
         secretKey: key, nonce: nonce);
     final mac = box.mac.bytes;

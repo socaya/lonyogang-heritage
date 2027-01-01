@@ -13,9 +13,31 @@ import sys
 
 
 def main() -> int:
-    gradle = pathlib.Path("android/app/build.gradle")
+    kts = pathlib.Path("android/app/build.gradle.kts")
+    groovy = pathlib.Path("android/app/build.gradle")
+    if kts.exists():
+        src = kts.read_text()
+        if "minSdk = maxOf(" not in src:
+            src = re.sub(
+                r"minSdk\s*=\s*(?:flutter\.minSdkVersion|\d+)",
+                "minSdk = maxOf(flutter.minSdkVersion, 23)",
+                src,
+            )
+        if "isCoreLibraryDesugaringEnabled" not in src:
+            src = src.replace(
+                "compileOptions {",
+                "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+                1,
+            )
+        if "com.android.tools:desugar_jdk_libs" not in src:
+            src = src + '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+        kts.write_text(src)
+        print(f"Patched {kts}")
+        return 0
+
+    gradle = groovy
     if not gradle.exists():
-        print("build.gradle not found", file=sys.stderr)
+        print("build.gradle(.kts) not found", file=sys.stderr)
         return 1
     src = gradle.read_text()
 
