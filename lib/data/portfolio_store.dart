@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../core/crypto.dart';
 import '../domain/models.dart';
 import '../domain/finance.dart';
+import '../domain/social_security.dart';
 import 'vault.dart';
 import 'attachment_store.dart';
 import 'attachment_syncer.dart';
@@ -32,13 +33,25 @@ class PortfolioStore extends ChangeNotifier {
   final Vault vault;
   final AttachmentStore attachments;
   final SyncOutbox? outbox;
-  final AttachmentSyncer? attachmentSyncer;
+  AttachmentSyncer? attachmentSyncer;
   /// Optional publisher that mirrors every outbox write to the server's
   /// REST resource layer. When null (no online scope wired, or the user
   /// has not signed in yet), every mutation still goes to the outbox and
   /// the next /sync/events push will carry it across.
-  final ResourcePublisher? resourcePublisher;
+  ResourcePublisher? resourcePublisher;
   final String deviceId;
+
+  /// Re-wires online services at runtime when the user connects or disconnects
+  /// a deployed backend API server from Data & Sync settings.
+  void configureOnlineServices({
+    AttachmentSyncer? attachmentSyncer,
+    ResourcePublisher? resourcePublisher,
+  }) {
+    this.attachmentSyncer?.close();
+    this.attachmentSyncer = attachmentSyncer;
+    this.resourcePublisher = resourcePublisher;
+    notifyListeners();
+  }
 
   /// When true, _recordOutbox is a no-op. Set by the SyncReducer while
   /// replaying a pulled record so the store doesn't re-emit the same
@@ -618,11 +631,15 @@ class PortfolioStore extends ChangeNotifier {
       throw ArgumentError('Invalid transaction');
     }
     if (_state.events.any((x) => x.id == event.id)) return;
-    if (event.kind == EventKind.reversal &&
-        (!_state.events.any(
-                (x) => x.id == event.reversalOf && x.kind != EventKind.reversal) ||
-            _state.events.any((x) => x.reversalOf == event.reversalOf))) {
-      throw ArgumentError('Invalid or duplicate reversal');
+    LedgerEvent? reversedTarget;
+    if (event.kind == EventKind.reversal) {
+      final idx = _state.events.indexWhere(
+          (x) => x.id == event.reversalOf && x.kind != EventKind.reversal);
+      if (idx < 0 ||
+          _state.events.any((x) => x.reversalOf == event.reversalOf)) {
+        throw ArgumentError('Invalid or duplicate reversal');
+      }
+      reversedTarget = _state.events[idx];
     }
     _state = _replace(events: [..._state.events, event]);
     await _save();
@@ -631,6 +648,174 @@ class PortfolioStore extends ChangeNotifier {
       payload: event.toJson(),
       integrity: {'amount_ugx': event.amountUgx},
     );
+
+    // Apply balance capitalization / withdrawal delta on the linked asset for
+    // local writes (remote replay receives the updated asset directly).
+    if (!_suppressOutbox) {
+      if (reversedTarget != null && reversedTarget.adjustAssetBalance) {
+        await _applyEventBalanceDelta(reversedTarget, reverse: true);
+      } else if (event.adjustAssetBalance) {
+        await _applyEventBalanceDelta(event, reverse: false);
+      }
+    }
+  }
+
+  /// Capitalizes retained interest / dividends / contributions into a linked
+  /// asset's balance (or deducts withdrawals) and updates SACCO buckets
+  /// (Savings vs Retained Interest) so total SACCO worth stays exact.
+  Future<void> _applyEventBalanceDelta(
+    LedgerEvent event, {
+    required bool reverse,
+  }) async {
+    final assetId = event.assetId;
+    if (assetId == null || assetId.isEmpty || event.amountUgx <= 0) return;
+    final idx = _state.assets.indexWhere((a) => a.id == assetId && !a.archived);
+    if (idx < 0) return;
+    final asset = _state.assets[idx];
+    final amt = event.amountUgx;
+    final isSacco = asset.hasSaccoBreakdown ||
+        asset.category.toLowerCase().contains('sacco') ||
+        asset.name.toLowerCase().contains('sacco');
+
+    WealthAsset? updated;
+    switch (event.kind) {
+      case EventKind.interest:
+      case EventKind.dividend:
+        if (!reverse) {
+          final nextRetained =
+              isSacco ? (asset.retainedInterestUgx ?? 0) + amt : asset.retainedInterestUgx;
+          final nextValue = isSacco && asset.hasSaccoBreakdown
+              ? (asset.savingsBalanceUgx ?? 0) +
+                  (asset.shareCapitalUgx ?? 0) +
+                  (nextRetained ?? 0) +
+                  (asset.welfareReserveUgx ?? 0)
+              : asset.valueUgx + amt;
+          updated = asset.copyWith(
+            valueUgx: nextValue,
+            retainedInterestUgx: nextRetained,
+            valuedAt: event.occurredAt.isAfter(asset.valuedAt)
+                ? event.occurredAt
+                : asset.valuedAt,
+          );
+        } else {
+          final nextRetained = asset.retainedInterestUgx != null
+              ? (asset.retainedInterestUgx! - amt).clamp(0, 1 << 62)
+              : null;
+          final nextValue = (asset.valueUgx - amt).clamp(0, 1 << 62);
+          updated = asset.copyWith(
+            valueUgx: nextValue,
+            retainedInterestUgx: nextRetained,
+          );
+        }
+      case EventKind.contribution:
+        if (!reverse) {
+          final nextSavings = isSacco && asset.hasSaccoBreakdown
+              ? (asset.savingsBalanceUgx ?? 0) + amt
+              : asset.savingsBalanceUgx;
+          final nextValue = isSacco && asset.hasSaccoBreakdown
+              ? (nextSavings ?? 0) +
+                  (asset.shareCapitalUgx ?? 0) +
+                  (asset.retainedInterestUgx ?? 0) +
+                  (asset.welfareReserveUgx ?? 0)
+              : asset.valueUgx + amt;
+          updated = asset.copyWith(
+            valueUgx: nextValue,
+            savingsBalanceUgx: nextSavings,
+            valuedAt: event.occurredAt.isAfter(asset.valuedAt)
+                ? event.occurredAt
+                : asset.valuedAt,
+          );
+        } else {
+          final nextSavings = asset.savingsBalanceUgx != null
+              ? (asset.savingsBalanceUgx! - amt).clamp(0, 1 << 62)
+              : null;
+          updated = asset.copyWith(
+            valueUgx: (asset.valueUgx - amt).clamp(0, 1 << 62),
+            savingsBalanceUgx: nextSavings,
+          );
+        }
+      case EventKind.withdrawal:
+        if (!reverse) {
+          if (asset.kind == AssetKind.socialSecurity) {
+            final access =
+                evaluateSocialSecurityAccess(asset, asOf: event.occurredAt);
+            var remaining = amt;
+            int? nextVoluntary = asset.voluntaryBalanceUgx;
+            int? nextFixed = asset.smartlifeFixedBalanceUgx;
+            int? nextMidterm = asset.midtermWithdrawnUgx;
+            if (access.voluntaryAvailableUgx > 0) {
+              if ((nextVoluntary ?? 0) > 0 && remaining > 0) {
+                final fromFlexi =
+                    remaining < nextVoluntary! ? remaining : nextVoluntary;
+                nextVoluntary =
+                    (nextVoluntary - fromFlexi).clamp(0, 1 << 62);
+                remaining -= fromFlexi;
+              }
+              if ((nextFixed ?? 0) > 0 && remaining > 0) {
+                final fromFixed =
+                    remaining < nextFixed! ? remaining : nextFixed;
+                nextFixed = (nextFixed - fromFixed).clamp(0, 1 << 62);
+                remaining -= fromFixed;
+              }
+            }
+            if (remaining > 0 &&
+                access.mandatoryAvailableUgx > 0 &&
+                access.mandatoryAvailableUgx < access.mandatoryBalanceUgx) {
+              nextMidterm = (nextMidterm ?? 0) + remaining;
+            }
+            updated = asset.copyWith(
+              valueUgx: (asset.valueUgx - amt).clamp(0, 1 << 62),
+              voluntaryBalanceUgx: nextVoluntary,
+              smartlifeFixedBalanceUgx: nextFixed,
+              midtermWithdrawnUgx: nextMidterm,
+            );
+            break;
+          }
+          int? nextRetained = asset.retainedInterestUgx;
+          int? nextSavings = asset.savingsBalanceUgx;
+          if (asset.hasSaccoBreakdown) {
+            var remaining = amt;
+            if ((nextRetained ?? 0) > 0) {
+              final take = remaining < nextRetained! ? remaining : nextRetained;
+              nextRetained -= take;
+              remaining -= take;
+            }
+            if (remaining > 0 && (nextSavings ?? 0) > 0) {
+              final take = remaining < nextSavings! ? remaining : nextSavings;
+              nextSavings -= take;
+            }
+          }
+          updated = asset.copyWith(
+            valueUgx: (asset.valueUgx - amt).clamp(0, 1 << 62),
+            retainedInterestUgx: nextRetained,
+            savingsBalanceUgx: nextSavings,
+          );
+        } else {
+          if (asset.kind == AssetKind.socialSecurity) {
+            final nextMidterm = (asset.midtermWithdrawnUgx ?? 0) > 0
+                ? (asset.midtermWithdrawnUgx! - amt).clamp(0, 1 << 62)
+                : asset.midtermWithdrawnUgx;
+            updated = asset.copyWith(
+              valueUgx: asset.valueUgx + amt,
+              midtermWithdrawnUgx: nextMidterm,
+            );
+            break;
+          }
+          final nextSavings = asset.savingsBalanceUgx != null
+              ? asset.savingsBalanceUgx! + amt
+              : null;
+          updated = asset.copyWith(
+            valueUgx: asset.valueUgx + amt,
+            savingsBalanceUgx: nextSavings,
+          );
+        }
+      default:
+        break;
+    }
+
+    if (updated != null) {
+      await upsertAsset(updated);
+    }
   }
 
   Future<void> reverseEvent(LedgerEvent event) async => postEvent(LedgerEvent(
@@ -640,7 +825,8 @@ class PortfolioStore extends ChangeNotifier {
       amountUgx: event.amountUgx,
       occurredAt: DateTime.now(),
       assetId: event.assetId,
-      reversalOf: event.id));
+      reversalOf: event.id,
+      adjustAssetBalance: event.adjustAssetBalance));
 
   Future<void> addGoal(WealthGoal goal) async {
     _state = _replace(goals: [..._state.goals, goal]);
@@ -940,8 +1126,20 @@ class PortfolioStore extends ChangeNotifier {
         }
         next.add(uploaded);
       }
+      AttachmentRef? nextLogo = asset.providerLogo;
+      if (nextLogo != null && nextLogo.serverId == null) {
+        final uploadedLogo = await _uploadAttachmentBestEffort(nextLogo);
+        if (uploadedLogo.serverId != null) {
+          nextLogo = uploadedLogo;
+          changed = true;
+          retried += 1;
+        }
+      }
       if (changed) {
-        await upsertAsset(asset.copyWith(attachments: next));
+        await upsertAsset(asset.copyWith(
+          attachments: next,
+          providerLogo: nextLogo,
+        ));
       }
     }
 
@@ -995,6 +1193,54 @@ class PortfolioStore extends ChangeNotifier {
     await upsertDocument(document.copyWith(clearAttachment: true));
   }
 
+  /// Total basis points already assigned for [assetId] across all beneficiaries
+  /// (optionally excluding [excludeBeneficiaryId] when editing that person).
+  int assignedBpsForAsset(
+    String assetId, {
+    String? excludeBeneficiaryId,
+  }) {
+    var sum = 0;
+    for (final b in _state.beneficiaries) {
+      if (excludeBeneficiaryId != null && b.id == excludeBeneficiaryId) {
+        continue;
+      }
+      for (final a in b.assetAssignments) {
+        if (a.assetId == assetId) sum += a.shareBps;
+      }
+    }
+    return sum;
+  }
+
+  void _validateAssetAssignments(List<BeneficiaryRecord> entries) {
+    final perAsset = <String, int>{};
+    for (final person in entries) {
+      final seenInPerson = <String>{};
+      for (final a in person.assetAssignments) {
+        if (a.assetId.trim().isEmpty || a.shareBps <= 0 || a.shareBps > 10000) {
+          throw ArgumentError('Invalid asset assignment percentage');
+        }
+        if (!seenInPerson.add(a.assetId)) {
+          throw ArgumentError(
+              'Duplicate asset assignment for the same beneficiary');
+        }
+        perAsset[a.assetId] = (perAsset[a.assetId] ?? 0) + a.shareBps;
+      }
+    }
+    for (final entry in perAsset.entries) {
+      if (entry.value > 10000) {
+        final assetName = _state.assets
+                .where((a) => a.id == entry.key)
+                .firstOrNull
+                ?.name ??
+            'this asset';
+        throw ArgumentError(
+          'Combined beneficiary assignments for "$assetName" exceed 100% '
+          '(${(entry.value / 100).toStringAsFixed(0)}%)',
+        );
+      }
+    }
+  }
+
   Future<void> upsertBeneficiary(BeneficiaryRecord person) async {
     if (person.name.trim().isEmpty ||
         person.relationship.trim().isEmpty ||
@@ -1013,6 +1259,7 @@ class PortfolioStore extends ChangeNotifier {
     if (total > 10000) {
       throw ArgumentError('Combined planned allocation exceeds 100%');
     }
+    _validateAssetAssignments(entries);
     _state = _replace(beneficiaries: entries);
     await _save();
     await _recordOutbox(

@@ -307,7 +307,7 @@ export async function buildServer(
     const overall: 'ok' | 'fail' = checks['database']!.status === 'fail' ? 'fail' : 'ok';
     await reply.code(overall === 'fail' ? 503 : 200).send({
       status: overall,
-      version: '0.5.0-dev',
+      version: '0.5.6',
       dpoContact: 'privacy@lonyogang.com',
       checks,
     });
@@ -374,7 +374,7 @@ export async function buildServer(
         : 'ok';
     await reply.code(overall === 'fail' ? 503 : 200).send({
       status: overall,
-      version: '0.5.0-dev',
+      version: '0.5.6',
       dpoContact: 'privacy@lonyogang.com',
       checks,
     });

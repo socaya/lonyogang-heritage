@@ -212,9 +212,11 @@ void main() {
     final horizontalScrollable = find.byWidgetPredicate(
       (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
     );
-    await tester.drag(horizontalScrollable, const Offset(-400, 0));
+    await tester.drag(horizontalScrollable, const Offset(-600, 0));
     await tester.pumpAndSettle();
     final chip = find.widgetWithText(LGFilterChip, 'Liabilities');
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
     expect(chip, findsOneWidget);
     await tester.tap(chip);
     await tester.pumpAndSettle();

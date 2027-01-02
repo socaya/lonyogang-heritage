@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'social_security.dart';
 
 /// Financial aggregation is intentionally simple and verifiable. It never
 /// presents invented performance returns or treats an estimate as a cash gain.
@@ -6,12 +7,31 @@ class WealthTotals {
   final int investments;
   final int property;
   final int savings;
+  final int socialSecurity;
   final int other;
   final int liabilities;
-  const WealthTotals({required this.investments,required this.property,required this.savings,
-    required this.other,required this.liabilities});
-  int get grossAssets => investments + property + savings + other;
+  /// Gross assets whose access is restricted under statutory/pension lock-in
+  /// terms (e.g. locked NSSF Uganda mandatory or 12-month Smartlife Flexi
+  /// balances). Kept explicitly separate so restricted retirement funds are
+  /// never confused with available wealth.
+  final int restrictedAssets;
+  const WealthTotals({
+    required this.investments,
+    required this.property,
+    required this.savings,
+    this.socialSecurity = 0,
+    required this.other,
+    required this.liabilities,
+    this.restrictedAssets = 0,
+  });
+  int get grossAssets =>
+      investments + property + savings + socialSecurity + other;
+  /// Portion of gross assets not locked by statutory social security / pension
+  /// withdrawal restrictions.
+  int get availableAssets => (grossAssets - restrictedAssets).clamp(0, grossAssets);
   int get netWorth => grossAssets - liabilities;
+  /// Net worth excluding restricted/locked social security & pension balances.
+  int get accessibleNetWorth => availableAssets - liabilities;
 }
 
 WealthTotals computeTotals(
@@ -26,7 +46,8 @@ WealthTotals computeTotals(
     return convertToUgx(amount, currency, effectiveAt, fxRates) ?? amount;
   }
 
-  var investments = 0, property = 0, savings = 0, other = 0;
+  var investments = 0, property = 0, savings = 0, socialSecurity = 0, other = 0;
+  var restrictedAssets = 0;
   for (final asset in allAssets) {
     if (asset.archived) continue;
     final v = inUgx(asset.attributableUgx, asset.currency);
@@ -37,6 +58,10 @@ WealthTotals computeTotals(
         property += v;
       case AssetKind.savings:
         savings += v;
+      case AssetKind.socialSecurity:
+        socialSecurity += v;
+        final access = evaluateSocialSecurityAccess(asset, asOf: effectiveAt);
+        restrictedAssets += inUgx(access.restrictedUgx, asset.currency);
       case AssetKind.other:
         other += v;
     }
@@ -48,8 +73,10 @@ WealthTotals computeTotals(
       investments: investments,
       property: property,
       savings: savings,
+      socialSecurity: socialSecurity,
       other: other,
-      liabilities: debts);
+      liabilities: debts,
+      restrictedAssets: restrictedAssets);
 }
 
 /// Property equity is a *display subtotal* only. Never pass this subtotal into

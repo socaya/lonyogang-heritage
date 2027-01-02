@@ -146,9 +146,22 @@ class InvestmentOverviewScreen extends StatelessWidget {
     int ugxValue(WealthAsset a) =>
         convertToUgx(a.attributableUgx, a.currency, now, rates) ??
         a.attributableUgx;
-    final assets=store.state.assets.where((x)=>!x.archived&&(x.kind==AssetKind.investment||x.kind==AssetKind.savings)).toList();
-    final invested=assets.where((x)=>x.kind==AssetKind.investment).fold<int>(0,(a,x)=>a+ugxValue(x));
-    final saved=assets.where((x)=>x.kind==AssetKind.savings).fold<int>(0,(a,x)=>a+ugxValue(x));
+    final assets = store.state.assets
+        .where((x) =>
+            !x.archived &&
+            (x.kind == AssetKind.investment ||
+                x.kind == AssetKind.savings ||
+                x.kind == AssetKind.socialSecurity))
+        .toList();
+    final invested = assets
+        .where((x) => x.kind == AssetKind.investment)
+        .fold<int>(0, (a, x) => a + ugxValue(x));
+    final saved = assets
+        .where((x) => x.kind == AssetKind.savings)
+        .fold<int>(0, (a, x) => a + ugxValue(x));
+    final socialSec = assets
+        .where((x) => x.kind == AssetKind.socialSecurity)
+        .fold<int>(0, (a, x) => a + ugxValue(x));
     final projectedAnnualIncome = assets.fold<int>(0, (sum, x) {
       final inc = x.projectedAnnualIncomeUgx;
       if (inc <= 0) return sum;
@@ -164,16 +177,51 @@ class InvestmentOverviewScreen extends StatelessWidget {
           const Text('Savings & SACCO',style:TextStyle(color:LG.muted,fontSize:12)),
           const SizedBox(height:8),FittedBox(child:Text(LG.money(saved,compact:true),style:LG.financialStat(size:20)))]))),
       ]),
+      if (socialSec > 0) ...[
+        const SizedBox(height: 12),
+        SoftCard(
+          bordered: true,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(children: [
+            const LGIconBadge(
+              icon: Icons.verified_user_outlined,
+              iconColor: LG.navy,
+              background: LG.canvas,
+              size: 38,
+              iconSize: 19,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('SOCIAL SECURITY & PENSIONS',
+                      style: TextStyle(
+                          color: LG.muted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7)),
+                  const SizedBox(height: 2),
+                  Text(
+                    LG.money(socialSec),
+                    style: LG.financialStat(color: LG.navy, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ],
       if (projectedAnnualIncome > 0) ...[
         const SizedBox(height: 12),
         SoftCard(
-          color: LG.sageSoft,
+          bordered: true,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(children: [
             const LGIconBadge(
               icon: Icons.auto_graph_rounded,
-              iconColor: LG.positive,
-              background: LG.white,
+              iconColor: LG.goldDeep,
+              background: LG.canvas,
               size: 38,
               iconSize: 19,
             ),
@@ -184,14 +232,14 @@ class InvestmentOverviewScreen extends StatelessWidget {
                 children: [
                   const Text('PROJECTED ANNUAL RETURN',
                       style: TextStyle(
-                          color: LG.positive,
+                          color: LG.muted,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.7)),
                   const SizedBox(height: 2),
                   Text(
                     LG.money(projectedAnnualIncome),
-                    style: LG.financialStat(color: LG.positive, size: 18),
+                    style: LG.financialStat(color: LG.navy, size: 18),
                   ),
                 ],
               ),
@@ -225,6 +273,11 @@ class InvestmentOverviewScreen extends StatelessWidget {
       const SizedBox(height:10),
       OutlinedButton.icon(onPressed:()=>openWealthPage(context,AssetForm(store:store,kind:AssetKind.savings)),
         icon:const Icon(Icons.savings_outlined),label:const Text('Record savings')),
+      const SizedBox(height:10),
+      OutlinedButton.icon(
+        onPressed:()=>openWealthPage(context,AssetForm(store:store,kind:AssetKind.socialSecurity)),
+        icon:const Icon(Icons.verified_user_outlined),
+        label:const Text('Add social security / NSSF')),
     ]);
   });
 }

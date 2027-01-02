@@ -248,7 +248,7 @@ void main() {
 
     expect(find.text('STEPHEN OCAYA · Main'), findsOneWidget);
     expect(find.text('Expected interest & dividends'), findsOneWidget);
-    expect(find.text('SACCO Savings & Share Capital'), findsOneWidget);
+    expect(find.text('SACCO worth breakdown'), findsOneWidget);
     expect(find.text('Sub-accounts (1)'), findsOneWidget);
     expect(find.text('Junior SACCO'), findsOneWidget);
   });

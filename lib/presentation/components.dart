@@ -172,7 +172,7 @@ class StepProgress extends StatelessWidget {
                     height: 3,
                     decoration: BoxDecoration(
                       color: i < currentStep ? LG.gold : LG.line,
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.zero,
                     ),
                   ),
                 ),
@@ -262,13 +262,13 @@ class SecurityNotice extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: LG.sageSoft,
-          border: Border.all(color: LG.sageLine, width: 1),
-          borderRadius: BorderRadius.circular(10),
+          color: LG.white,
+          border: Border.all(color: LG.line, width: 1),
+          borderRadius: BorderRadius.zero,
         ),
         child: Row(
           children: [
-            Icon(icon, color: LG.sage, size: 17),
+            Icon(icon, color: LG.navy, size: 17),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -294,23 +294,19 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (fg, bg, border) = switch (tone) {
-      StatusTone.danger => (
-          LG.negative,
-          LG.negativeSoft,
-          LG.negative.withValues(alpha: 0.3),
-        ),
-      StatusTone.positive => (LG.positive, LG.sageSoft, LG.sageLine),
-      StatusTone.info => (LG.navy, LG.surfaceSubtle, LG.line),
-      StatusTone.warn => (LG.goldDeep, LG.goldSoft, LG.goldLine),
-      StatusTone.neutral => (LG.muted, LG.white, LG.line),
+    final (fg, border) = switch (tone) {
+      StatusTone.danger => (LG.negative, LG.negative.withValues(alpha: 0.35)),
+      StatusTone.positive => (LG.navy, LG.line),
+      StatusTone.info => (LG.navy, LG.line),
+      StatusTone.warn => (LG.goldDeep, LG.goldLine),
+      StatusTone.neutral => (LG.muted, LG.line),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: bg,
+        color: LG.white,
         border: Border.all(color: border, width: 1),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.zero,
       ),
       child: Text(
         label,
@@ -446,7 +442,7 @@ class _PhoneFieldState extends State<PhoneField> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             border: Border.all(color: LG.line),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.zero,
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
@@ -573,7 +569,7 @@ class ErrorState extends StatelessWidget {
           color: LG.white,
           border: Border.all(
               color: LG.negative.withValues(alpha: 0.35), width: 1),
-          borderRadius: BorderRadius.circular(LG.r),
+          borderRadius: BorderRadius.zero,
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Row(children: [

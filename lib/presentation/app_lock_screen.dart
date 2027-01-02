@@ -617,7 +617,7 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: protected ? LG.navy : LG.white,
-                  borderRadius: BorderRadius.circular(LG.r),
+                  borderRadius: BorderRadius.zero,
                   border: protected
                       ? null
                       : Border.all(color: LG.negative, width: 1.2),
@@ -894,7 +894,7 @@ class _PinDots extends StatelessWidget {
               width: 14,
               height: 14,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.zero,
                 color: i < filled
                     ? (hasError ? LG.negative : LG.gold)
                     : Colors.transparent,
@@ -935,11 +935,11 @@ class _PinKeypad extends StatelessWidget {
             child: Material(
               color: LG.white,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.zero,
                 side: const BorderSide(color: LG.line, width: 1),
               ),
               child: InkWell(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.zero,
                 onTap: enabled ? () => onDigit(digit) : null,
                 child: SizedBox(
                   height: 58,
@@ -975,7 +975,7 @@ class _PinKeypad extends StatelessWidget {
                     ? Material(
                         color: Colors.transparent,
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.zero,
                           onTap: enabled ? onBiometric : null,
                           child: const SizedBox(
                             height: 58,
@@ -996,7 +996,7 @@ class _PinKeypad extends StatelessWidget {
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.zero,
                     onTap: enabled ? onBackspace : null,
                     child: const SizedBox(
                       height: 58,

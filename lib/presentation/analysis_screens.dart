@@ -121,8 +121,8 @@ class _AllocationScreenState extends State<AllocationScreen> {
                           value: (d.actualBps / 10000).clamp(0, 1).toDouble(),
                           minHeight: 8,
                           color: LG.sage,
-                          backgroundColor: LG.sageSoft,
-                          borderRadius: BorderRadius.circular(8),
+                          backgroundColor: LG.canvas,
+                          borderRadius: BorderRadius.zero,
                         ),
                         const SizedBox(height: 6),
                         Text(
@@ -912,7 +912,7 @@ class AssetPerformanceScreen extends StatelessWidget {
                                 v.fullValueUgx.toDouble()
                             ],
                             lineColor: LG.sage,
-                            fillColor: LG.sageSoft))),
+                            fillColor: LG.canvas))),
               ],
               const SizedBox(height: 18),
               const SectionTitle('Cashflows feeding XIRR'),
@@ -931,8 +931,8 @@ class AssetPerformanceScreen extends StatelessWidget {
                         width: 36,
                         height: 36,
                         decoration: BoxDecoration(
-                            color: LG.sageSoft,
-                            borderRadius: BorderRadius.circular(10)),
+                            color: LG.canvas,
+                            borderRadius: BorderRadius.zero),
                         child: Icon(_eventIcon(related[i].kind),
                             color: LG.sage, size: 18),
                       ),
@@ -987,7 +987,7 @@ class Sparkline extends StatelessWidget {
       {super.key,
       required this.values,
       this.lineColor = LG.sage,
-      this.fillColor = LG.sageSoft,
+      this.fillColor = LG.canvas,
       this.semanticsLabel});
   @override
   Widget build(BuildContext context) {

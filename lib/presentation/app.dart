@@ -42,7 +42,7 @@ class _AppRootState extends State<AppRoot> {
               width:34,height:28,
               decoration:BoxDecoration(
                 color:LG.gold,
-                borderRadius:BorderRadius.circular(9),
+                borderRadius:BorderRadius.zero,
               ),
               child:const Icon(Icons.add_rounded,color:LG.white,size:20),
             ),
@@ -63,7 +63,7 @@ void openCreateSheet(BuildContext context,PortfolioStore store) {
     backgroundColor: LG.canvas,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: BorderRadius.zero,
     ),
     builder: (sheetContext) => SafeArea(
       child: SingleChildScrollView(
@@ -105,7 +105,7 @@ void openCreateSheet(BuildContext context,PortfolioStore store) {
                       size: 36,
                       iconSize: 18,
                       iconColor: LG.goldDeep,
-                      background: LG.goldSoft,
+                      background: LG.canvas,
                     ),
                     title: Text(item.$2,
                         style: const TextStyle(
@@ -140,6 +140,12 @@ void openCreateSheet(BuildContext context,PortfolioStore store) {
                     Icons.savings_outlined,
                     'Savings & SACCO',
                     () => AssetForm(store: store, kind: AssetKind.savings),
+                  ),
+                  (
+                    Icons.verified_user_outlined,
+                    'Social security & pension',
+                    () =>
+                        AssetForm(store: store, kind: AssetKind.socialSecurity),
                   ),
                   (
                     Icons.home_outlined,

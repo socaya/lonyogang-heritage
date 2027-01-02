@@ -7,6 +7,7 @@ import 'core/design.dart';
 import 'data/app_lock.dart';
 import 'data/attachment_store.dart';
 import 'data/attachment_syncer.dart';
+import 'data/backend_config.dart';
 import 'data/credentials_store.dart';
 import 'data/notifications.dart';
 import 'data/portfolio_store.dart';
@@ -35,9 +36,8 @@ Future<void> main() async {
   final appLock = AppLockService();
   await appLock.load();
 
-  final backendBase = Uri.tryParse(
-    const String.fromEnvironment('LONYOGANG_BACKEND_URL', defaultValue: ''),
-  );
+  final backendConfig = BackendConfigStore();
+  final backendBase = await backendConfig.load();
   final hasBackend = backendBase != null && backendBase.toString().isNotEmpty;
 
   RemoteSyncService? remoteSync;
@@ -82,6 +82,8 @@ Future<void> main() async {
     sync: sync,
     credentials: credentials,
     appLock: appLock,
+    backendConfig: backendConfig,
+    initialBackendUri: backendBase,
   ));
 }
 
@@ -95,6 +97,8 @@ class LonyoGangApp extends StatefulWidget {
   final SyncService? sync;
   final CredentialsStore? credentials;
   final AppLockService? appLock;
+  final BackendConfigStore? backendConfig;
+  final Uri? initialBackendUri;
   final Duration? splashDuration;
   const LonyoGangApp({
     super.key,
@@ -103,6 +107,8 @@ class LonyoGangApp extends StatefulWidget {
     this.sync,
     this.credentials,
     this.appLock,
+    this.backendConfig,
+    this.initialBackendUri,
     this.splashDuration,
   });
   @override
@@ -115,11 +121,70 @@ class _LonyoGangAppState extends State<LonyoGangApp>
   late final bool _ownsAppLock = widget.appLock == null;
   late final CredentialsStore _credentials =
       widget.credentials ?? CredentialsStore();
+  late final BackendConfigStore _backendConfig =
+      widget.backendConfig ?? BackendConfigStore();
+  late SyncService? _activeSync = widget.sync;
+  late Uri? _activeBackendUri = widget.initialBackendUri ??
+      (widget.sync is RemoteSyncService
+          ? (widget.sync as RemoteSyncService).baseUri
+          : null);
   bool _schedulerReady = false;
   Timer? _syncTimer;
   Timer? _syncDebounce;
   Timer? _idleTimer;
   DateTime? _backgroundedAt;
+
+  Future<void> _updateBackendUrl(Uri? nextUri) async {
+    await _backendConfig.save(nextUri);
+    final prev = _activeSync;
+    if (prev is RemoteSyncService) {
+      prev.close();
+    }
+    if (nextUri == null) {
+      widget.store.configureOnlineServices(
+        attachmentSyncer: null,
+        resourcePublisher: null,
+      );
+      if (mounted) {
+        setState(() {
+          _activeSync = NoopSyncService();
+          _activeBackendUri = null;
+        });
+      }
+      return;
+    }
+
+    final outbox = widget.store.outbox;
+    late final SyncReducer reducer;
+    final remote = RemoteSyncService(
+      baseUri: nextUri,
+      credentialsLoader: _credentials.load,
+      credentialsSaver: _credentials.save,
+      outboxLoader: outbox?.snapshot ?? () async => const [],
+      outboxAck: outbox?.markAccepted ?? (_) async {},
+      pullHandler: (record) async {
+        await reducer.apply(record);
+      },
+    );
+    final syncer = AttachmentSyncer(
+      baseUri: nextUri,
+      credentials: _credentials,
+      tokenRefresher: remote.refreshAccessToken,
+    );
+    reducer = SyncReducer(widget.store, attachmentSyncer: syncer);
+    widget.store.configureOnlineServices(
+      attachmentSyncer: syncer,
+      resourcePublisher: ResourcePublisher(remote: remote),
+    );
+    if (mounted) {
+      setState(() {
+        _activeSync = remote;
+        _activeBackendUri = nextUri;
+      });
+    }
+    _startSyncTimer();
+    unawaited(_runRemoteSync());
+  }
 
   @override
   void initState() {
@@ -148,7 +213,7 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     _schedulerDebounce?.cancel();
     _idleTimer?.cancel();
     if (_ownsAppLock) _appLock.dispose();
-    final sync = widget.sync;
+    final sync = _activeSync;
     if (sync is RemoteSyncService) sync.close();
     widget.store.attachmentSyncer?.close();
     super.dispose();
@@ -188,7 +253,7 @@ class _LonyoGangAppState extends State<LonyoGangApp>
         final existing = await _credentials.load();
         if (existing != null) {
           await _credentials.clear();
-          final sync = widget.sync;
+          final sync = _activeSync;
           if (sync is RemoteSyncService) {
             await sync.wipeLocalCredentials();
           }
@@ -283,7 +348,7 @@ class _LonyoGangAppState extends State<LonyoGangApp>
   }
 
   Future<void> _runRemoteSync() async {
-    final sync = widget.sync;
+    final sync = _activeSync;
     if (sync == null) return;
     if (!widget.store.isUnlocked || widget.store.vault.activeKey == null) {
       return;
@@ -343,7 +408,7 @@ class _LonyoGangAppState extends State<LonyoGangApp>
 
   @override
   Widget build(BuildContext context) {
-    final syncService = widget.sync;
+    final syncService = _activeSync;
     final remote = syncService is RemoteSyncService ? syncService : null;
     return AppLockScope(
       service: _appLock,
@@ -351,6 +416,8 @@ class _LonyoGangAppState extends State<LonyoGangApp>
       child: OnlineScope(
         sync: remote,
         credentials: _credentials,
+        backendBaseUri: _activeBackendUri,
+        onUpdateBackendUrl: _updateBackendUrl,
         onSignInSuccess: remote == null
             ? null
             : () async {

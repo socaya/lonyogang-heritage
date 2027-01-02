@@ -3,7 +3,7 @@ import 'dart:math';
 
 /// Values are stored in integer UGX units: never binary floating-point currency.
 /// Native-currency holdings require a separately implemented sourced FX policy.
-enum AssetKind { investment, property, savings, other }
+enum AssetKind { investment, property, savings, socialSecurity, other }
 enum RecordStatus { estimated, userEntered, verified, stale }
 enum EventKind { contribution, withdrawal, dividend, interest, rent, expense, fee, tax, transfer, adjustment, reversal }
 enum InterestFrequency { none, daily, weekly, monthly, quarterly, semiAnnual, annual }
@@ -90,7 +90,10 @@ class WealthAsset {
   final int? shareCapitalUgx; // Dividend-bearing share capital / equity shares.
   final double? shareCount; // Optional number of SACCO shares held.
   final int? shareParValueUgx; // Optional par value per SACCO share.
+  final int? retainedInterestUgx; // Credited/retained interest & dividends (not withdrawn) included in SACCO worth.
   final int? welfareReserveUgx; // Optional welfare / benevolent / special deposit.
+  final bool rateDeclaredByBoard; // True when interest/dividend rates are board-declared (e.g. SACCO AGM).
+  final int? rateDeclarationYear; // Financial year for which the board declared the rate (e.g. 2025).
 
   // ── Common institutional / heritage attributes ───────────────────────────
   final DateTime? acquiredAt; // Purchase / acquisition date.
@@ -129,6 +132,24 @@ class WealthAsset {
   final String condition; // New, Excellent, Good, Fair, Needs repair.
   final int depreciationRateBps; // Optional annual depreciation rate in bps.
 
+  // ── Social Security & Pension attributes (NSSF Uganda, URBRA, Pensions) ──
+  final String socialSecurityScheme; // 'nssf_mandatory', 'nssf_smartlife', 'occupational_pension', 'public_service_pension', 'private_retirement'
+  final DateTime? contributionStartDate; // First contribution date (tracks 10-year / 120-month rule).
+  final int? contributionMonths; // Verified number of monthly contributions (overrides date estimate).
+  final int? voluntaryBalanceUgx; // Voluntary / NSSF Smartlife Flexi balance (Unit Trust style, withdrawable).
+  final int? smartlifeFixedBalanceUgx; // NSSF Smartlife Fixed balance (Fixed-term Unit Trust style, withdrawable).
+  final DateTime? voluntaryLockInStartDate; // Start date of Smartlife Flexi/Fixed term.
+  final int? employeeContributionMonthlyUgx; // Monthly employee contribution (e.g. 5% NSSF).
+  final int? employerContributionMonthlyUgx; // Monthly employer contribution (e.g. 10% NSSF).
+  final int? midtermWithdrawnUgx; // Cumulative amount already withdrawn under NSSF Midterm Access.
+  final bool hasCertifiedDisability; // Certified by National Council for Persons with Disabilities Uganda.
+  final DateTime? outOfEmploymentSince; // Date left regular employment (12 mo Age 50 Withdrawal; 3 mo Emigration).
+  final bool isPermanentlyEmigrating; // Permanently exiting Uganda (Emigration Grant).
+  final bool isExemptedEmployment; // Joined UPDF, Police, Prisons, Civil Service, or approved exempt scheme.
+  final bool isInvalidityCertified; // Permanent incapacity certified by NSSF-designated doctor.
+  final bool isSurvivorsClaimActive; // Legal dependents claim active (Survivors' Benefit).
+  final int? pensionRetirementAge; // Statutory/scheme retirement age (55 NSSF Uganda; 55/60 other pensions).
+
   const WealthAsset({
     required this.id,
     required this.name,
@@ -161,7 +182,10 @@ class WealthAsset {
     this.shareCapitalUgx,
     this.shareCount,
     this.shareParValueUgx,
+    this.retainedInterestUgx,
     this.welfareReserveUgx,
+    this.rateDeclaredByBoard = false,
+    this.rateDeclarationYear,
     this.acquiredAt,
     this.coOwners = '',
     this.liquidity = '',
@@ -189,6 +213,22 @@ class WealthAsset {
     this.makeModelYear = '',
     this.condition = '',
     this.depreciationRateBps = 0,
+    this.socialSecurityScheme = '',
+    this.contributionStartDate,
+    this.contributionMonths,
+    this.voluntaryBalanceUgx,
+    this.smartlifeFixedBalanceUgx,
+    this.voluntaryLockInStartDate,
+    this.employeeContributionMonthlyUgx,
+    this.employerContributionMonthlyUgx,
+    this.midtermWithdrawnUgx,
+    this.hasCertifiedDisability = false,
+    this.outOfEmploymentSince,
+    this.isPermanentlyEmigrating = false,
+    this.isExemptedEmployment = false,
+    this.isInvalidityCertified = false,
+    this.isSurvivorsClaimActive = false,
+    this.pensionRetirementAge,
   });
 
   int get attributableUgx => (valueUgx * ownershipBps) ~/ 10000;
@@ -222,7 +262,15 @@ class WealthAsset {
   bool get hasSaccoBreakdown =>
       (savingsBalanceUgx ?? 0) > 0 ||
       (shareCapitalUgx ?? 0) > 0 ||
+      (retainedInterestUgx ?? 0) > 0 ||
       (welfareReserveUgx ?? 0) > 0;
+
+  /// Combined SACCO worth across Savings + Share Capital + Retained Interest/Dividends + Welfare.
+  int get saccoTotalWorthUgx =>
+      (savingsBalanceUgx ?? 0) +
+      (shareCapitalUgx ?? 0) +
+      (retainedInterestUgx ?? 0) +
+      (welfareReserveUgx ?? 0);
 
   /// Formatted account identity label (e.g. "STEPHEN OCAYA · SUB ACCOUNT 001").
   String get accountDisplayTag {
@@ -289,11 +337,14 @@ class WealthAsset {
         InterestFrequency.none => 0,
       };
 
-  /// Principal base that earns interest (for SACCOs with breakdown, only the
-  /// Savings balance earns interest while Share Capital earns dividends).
+  /// Principal base that earns interest (for SACCOs with breakdown, Savings
+  /// plus any unwithdrawn retained interest earn interest while Share Capital
+  /// earns board-declared dividends).
   int get interestBearingPrincipalUgx {
-    if (hasSaccoBreakdown && (savingsBalanceUgx ?? 0) > 0) {
-      return ((savingsBalanceUgx!) * ownershipBps) ~/ 10000;
+    if (hasSaccoBreakdown &&
+        ((savingsBalanceUgx ?? 0) > 0 || (retainedInterestUgx ?? 0) > 0)) {
+      final base = (savingsBalanceUgx ?? 0) + (retainedInterestUgx ?? 0);
+      return (base * ownershipBps) ~/ 10000;
     }
     return attributableUgx;
   }
@@ -385,8 +436,13 @@ class WealthAsset {
         if (shareCount != null && shareCount! > 0) 'shareCount': shareCount,
         if (shareParValueUgx != null && shareParValueUgx! > 0)
           'shareParValueUgx': shareParValueUgx,
+        if (retainedInterestUgx != null && retainedInterestUgx! > 0)
+          'retainedInterestUgx': retainedInterestUgx,
         if (welfareReserveUgx != null && welfareReserveUgx! > 0)
           'welfareReserveUgx': welfareReserveUgx,
+        if (rateDeclaredByBoard) 'rateDeclaredByBoard': true,
+        if (rateDeclarationYear != null)
+          'rateDeclarationYear': rateDeclarationYear,
         if (acquiredAt != null) 'acquiredAt': acquiredAt!.toIso8601String(),
         if (coOwners.isNotEmpty) 'coOwners': coOwners,
         if (liquidity.isNotEmpty) 'liquidity': liquidity,
@@ -422,6 +478,36 @@ class WealthAsset {
         if (makeModelYear.isNotEmpty) 'makeModelYear': makeModelYear,
         if (condition.isNotEmpty) 'condition': condition,
         if (depreciationRateBps > 0) 'depreciationRateBps': depreciationRateBps,
+        if (socialSecurityScheme.isNotEmpty)
+          'socialSecurityScheme': socialSecurityScheme,
+        if (contributionStartDate != null)
+          'contributionStartDate': contributionStartDate!.toIso8601String(),
+        if (contributionMonths != null && contributionMonths! > 0)
+          'contributionMonths': contributionMonths,
+        if (voluntaryBalanceUgx != null && voluntaryBalanceUgx! > 0)
+          'voluntaryBalanceUgx': voluntaryBalanceUgx,
+        if (smartlifeFixedBalanceUgx != null && smartlifeFixedBalanceUgx! > 0)
+          'smartlifeFixedBalanceUgx': smartlifeFixedBalanceUgx,
+        if (voluntaryLockInStartDate != null)
+          'voluntaryLockInStartDate':
+              voluntaryLockInStartDate!.toIso8601String(),
+        if (employeeContributionMonthlyUgx != null &&
+            employeeContributionMonthlyUgx! > 0)
+          'employeeContributionMonthlyUgx': employeeContributionMonthlyUgx,
+        if (employerContributionMonthlyUgx != null &&
+            employerContributionMonthlyUgx! > 0)
+          'employerContributionMonthlyUgx': employerContributionMonthlyUgx,
+        if (midtermWithdrawnUgx != null && midtermWithdrawnUgx! > 0)
+          'midtermWithdrawnUgx': midtermWithdrawnUgx,
+        if (hasCertifiedDisability) 'hasCertifiedDisability': true,
+        if (outOfEmploymentSince != null)
+          'outOfEmploymentSince': outOfEmploymentSince!.toIso8601String(),
+        if (isPermanentlyEmigrating) 'isPermanentlyEmigrating': true,
+        if (isExemptedEmployment) 'isExemptedEmployment': true,
+        if (isInvalidityCertified) 'isInvalidityCertified': true,
+        if (isSurvivorsClaimActive) 'isSurvivorsClaimActive': true,
+        if (pensionRetirementAge != null)
+          'pensionRetirementAge': pensionRetirementAge,
       };
 
   factory WealthAsset.fromJson(Json j) => WealthAsset(
@@ -479,9 +565,16 @@ class WealthAsset {
         shareParValueUgx: j['shareParValueUgx'] == null
             ? null
             : asInt(j['shareParValueUgx']),
+        retainedInterestUgx: j['retainedInterestUgx'] == null
+            ? null
+            : asInt(j['retainedInterestUgx']),
         welfareReserveUgx: j['welfareReserveUgx'] == null
             ? null
             : asInt(j['welfareReserveUgx']),
+        rateDeclaredByBoard: j['rateDeclaredByBoard'] == true,
+        rateDeclarationYear: j['rateDeclarationYear'] == null
+            ? null
+            : asInt(j['rateDeclarationYear']),
         acquiredAt: j['acquiredAt'] == null ? null : readDate(j['acquiredAt']),
         coOwners: asString(j['coOwners']),
         liquidity: asString(j['liquidity']),
@@ -521,6 +614,44 @@ class WealthAsset {
         makeModelYear: asString(j['makeModelYear']),
         condition: asString(j['condition']),
         depreciationRateBps: asInt(j['depreciationRateBps']),
+        socialSecurityScheme: asString(j['socialSecurityScheme']),
+        contributionStartDate: j['contributionStartDate'] == null
+            ? null
+            : readDate(j['contributionStartDate']),
+        contributionMonths: j['contributionMonths'] == null
+            ? null
+            : asInt(j['contributionMonths']),
+        voluntaryBalanceUgx: j['voluntaryBalanceUgx'] == null
+            ? null
+            : asInt(j['voluntaryBalanceUgx']),
+        smartlifeFixedBalanceUgx: j['smartlifeFixedBalanceUgx'] == null
+            ? null
+            : asInt(j['smartlifeFixedBalanceUgx']),
+        voluntaryLockInStartDate: j['voluntaryLockInStartDate'] == null
+            ? null
+            : readDate(j['voluntaryLockInStartDate']),
+        employeeContributionMonthlyUgx:
+            j['employeeContributionMonthlyUgx'] == null
+                ? null
+                : asInt(j['employeeContributionMonthlyUgx']),
+        employerContributionMonthlyUgx:
+            j['employerContributionMonthlyUgx'] == null
+                ? null
+                : asInt(j['employerContributionMonthlyUgx']),
+        midtermWithdrawnUgx: j['midtermWithdrawnUgx'] == null
+            ? null
+            : asInt(j['midtermWithdrawnUgx']),
+        hasCertifiedDisability: j['hasCertifiedDisability'] == true,
+        outOfEmploymentSince: j['outOfEmploymentSince'] == null
+            ? null
+            : readDate(j['outOfEmploymentSince']),
+        isPermanentlyEmigrating: j['isPermanentlyEmigrating'] == true,
+        isExemptedEmployment: j['isExemptedEmployment'] == true,
+        isInvalidityCertified: j['isInvalidityCertified'] == true,
+        isSurvivorsClaimActive: j['isSurvivorsClaimActive'] == true,
+        pensionRetirementAge: j['pensionRetirementAge'] == null
+            ? null
+            : asInt(j['pensionRetirementAge']),
       );
 
   WealthAsset copyWith({
@@ -550,7 +681,10 @@ class WealthAsset {
     int? shareCapitalUgx,
     double? shareCount,
     int? shareParValueUgx,
+    int? retainedInterestUgx,
     int? welfareReserveUgx,
+    bool? rateDeclaredByBoard,
+    int? rateDeclarationYear,
     DateTime? acquiredAt,
     String? coOwners,
     String? liquidity,
@@ -578,6 +712,23 @@ class WealthAsset {
     String? makeModelYear,
     String? condition,
     int? depreciationRateBps,
+    String? socialSecurityScheme,
+    DateTime? contributionStartDate,
+    int? contributionMonths,
+    int? voluntaryBalanceUgx,
+    int? smartlifeFixedBalanceUgx,
+    DateTime? voluntaryLockInStartDate,
+    int? employeeContributionMonthlyUgx,
+    int? employerContributionMonthlyUgx,
+    int? midtermWithdrawnUgx,
+    bool? hasCertifiedDisability,
+    DateTime? outOfEmploymentSince,
+    bool clearOutOfEmploymentSince = false,
+    bool? isPermanentlyEmigrating,
+    bool? isExemptedEmployment,
+    bool? isInvalidityCertified,
+    bool? isSurvivorsClaimActive,
+    int? pensionRetirementAge,
   }) =>
       WealthAsset(
         id: id,
@@ -613,7 +764,10 @@ class WealthAsset {
         shareCapitalUgx: shareCapitalUgx ?? this.shareCapitalUgx,
         shareCount: shareCount ?? this.shareCount,
         shareParValueUgx: shareParValueUgx ?? this.shareParValueUgx,
+        retainedInterestUgx: retainedInterestUgx ?? this.retainedInterestUgx,
         welfareReserveUgx: welfareReserveUgx ?? this.welfareReserveUgx,
+        rateDeclaredByBoard: rateDeclaredByBoard ?? this.rateDeclaredByBoard,
+        rateDeclarationYear: rateDeclarationYear ?? this.rateDeclarationYear,
         acquiredAt: acquiredAt ?? this.acquiredAt,
         coOwners: coOwners ?? this.coOwners,
         liquidity: liquidity ?? this.liquidity,
@@ -641,6 +795,34 @@ class WealthAsset {
         makeModelYear: makeModelYear ?? this.makeModelYear,
         condition: condition ?? this.condition,
         depreciationRateBps: depreciationRateBps ?? this.depreciationRateBps,
+        socialSecurityScheme: socialSecurityScheme ?? this.socialSecurityScheme,
+        contributionStartDate:
+            contributionStartDate ?? this.contributionStartDate,
+        contributionMonths: contributionMonths ?? this.contributionMonths,
+        voluntaryBalanceUgx: voluntaryBalanceUgx ?? this.voluntaryBalanceUgx,
+        smartlifeFixedBalanceUgx:
+            smartlifeFixedBalanceUgx ?? this.smartlifeFixedBalanceUgx,
+        voluntaryLockInStartDate:
+            voluntaryLockInStartDate ?? this.voluntaryLockInStartDate,
+        employeeContributionMonthlyUgx: employeeContributionMonthlyUgx ??
+            this.employeeContributionMonthlyUgx,
+        employerContributionMonthlyUgx: employerContributionMonthlyUgx ??
+            this.employerContributionMonthlyUgx,
+        midtermWithdrawnUgx: midtermWithdrawnUgx ?? this.midtermWithdrawnUgx,
+        hasCertifiedDisability:
+            hasCertifiedDisability ?? this.hasCertifiedDisability,
+        outOfEmploymentSince: clearOutOfEmploymentSince
+            ? null
+            : (outOfEmploymentSince ?? this.outOfEmploymentSince),
+        isPermanentlyEmigrating:
+            isPermanentlyEmigrating ?? this.isPermanentlyEmigrating,
+        isExemptedEmployment:
+            isExemptedEmployment ?? this.isExemptedEmployment,
+        isInvalidityCertified:
+            isInvalidityCertified ?? this.isInvalidityCertified,
+        isSurvivorsClaimActive:
+            isSurvivorsClaimActive ?? this.isSurvivorsClaimActive,
+        pensionRetirementAge: pensionRetirementAge ?? this.pensionRetirementAge,
       );
 }
 
@@ -798,6 +980,10 @@ class LedgerEvent {
   /// Receipts, statements, invoices related to this transaction. Stored
   /// encrypted on-device the same way DocumentRecord attachments are.
   final List<AttachmentRef> attachments;
+  /// When true, posting this event capitalized/adjusted the linked asset's
+  /// balance (e.g. unwithdrawn SACCO interest, dividend, contribution, or
+  /// withdrawal) and reversing this event will reverse that adjustment.
+  final bool adjustAssetBalance;
   const LedgerEvent({
     required this.id,
     required this.description,
@@ -808,6 +994,7 @@ class LedgerEvent {
     this.reversalOf,
     this.notes = '',
     this.attachments = const [],
+    this.adjustAssetBalance = false,
   });
   Json toJson() => {
         'id': id,
@@ -819,6 +1006,7 @@ class LedgerEvent {
         'reversalOf': reversalOf,
         'notes': notes,
         'attachments': attachments.map((a) => a.toJson()).toList(),
+        if (adjustAssetBalance) 'adjustAssetBalance': true,
       };
   factory LedgerEvent.fromJson(Json j) => LedgerEvent(
         id: asString(j['id']),
@@ -833,8 +1021,13 @@ class LedgerEvent {
         attachments: (j['attachments'] as List<dynamic>? ?? const [])
             .map((e) => AttachmentRef.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
+        adjustAssetBalance: j['adjustAssetBalance'] == true,
       );
-  LedgerEvent copyWith({List<AttachmentRef>? attachments}) => LedgerEvent(
+  LedgerEvent copyWith({
+    List<AttachmentRef>? attachments,
+    bool? adjustAssetBalance,
+  }) =>
+      LedgerEvent(
         id: id,
         description: description,
         kind: kind,
@@ -844,6 +1037,7 @@ class LedgerEvent {
         reversalOf: reversalOf,
         notes: notes,
         attachments: attachments ?? this.attachments,
+        adjustAssetBalance: adjustAssetBalance ?? this.adjustAssetBalance,
       );
 }
 
@@ -1497,20 +1691,139 @@ class ExpenseRecord {
 }
 
 /// A planning note, NOT a registered beneficiary nomination or legal instrument.
+/// Specific portfolio asset assignment to a beneficiary with share percentage
+/// (in basis points, 10,000 = 100%), optional vesting/release age, and
+/// protective legacy Terms & Conditions (e.g. No Sale, No Litigation, Creditor Shield).
+class AssetAssignment {
+  final String assetId;
+  final int shareBps; // 0..10000 (10000 = 100.00% of this asset)
+  final List<String> termsAndConditions;
+  final String customTerms;
+  final int? releaseAge;
+
+  const AssetAssignment({
+    required this.assetId,
+    required this.shareBps,
+    this.termsAndConditions = const [],
+    this.customTerms = '',
+    this.releaseAge,
+  });
+
+  double get sharePct => shareBps / 100.0;
+
+  List<String> get allTerms => [
+        ...termsAndConditions,
+        if (customTerms.trim().isNotEmpty) customTerms.trim(),
+      ];
+
+  Json toJson() => {
+        'assetId': assetId,
+        'shareBps': shareBps,
+        if (termsAndConditions.isNotEmpty)
+          'termsAndConditions': termsAndConditions,
+        if (customTerms.trim().isNotEmpty) 'customTerms': customTerms.trim(),
+        if (releaseAge != null) 'releaseAge': releaseAge,
+      };
+
+  factory AssetAssignment.fromJson(Json j) => AssetAssignment(
+        assetId: asString(j['assetId']),
+        shareBps: asInt(j['shareBps']).clamp(0, 10000).toInt(),
+        termsAndConditions: (j['termsAndConditions'] as List<dynamic>? ??
+                const [])
+            .map((e) => e.toString())
+            .where((s) => s.trim().isNotEmpty)
+            .toList(),
+        customTerms: asString(j['customTerms']),
+        releaseAge: j['releaseAge'] == null ? null : asInt(j['releaseAge']),
+      );
+
+  AssetAssignment copyWith({
+    String? assetId,
+    int? shareBps,
+    List<String>? termsAndConditions,
+    String? customTerms,
+    int? releaseAge,
+    bool clearReleaseAge = false,
+  }) =>
+      AssetAssignment(
+        assetId: assetId ?? this.assetId,
+        shareBps: shareBps ?? this.shareBps,
+        termsAndConditions: termsAndConditions ?? this.termsAndConditions,
+        customTerms: customTerms ?? this.customTerms,
+        releaseAge: clearReleaseAge ? null : (releaseAge ?? this.releaseAge),
+      );
+}
+
 class BeneficiaryRecord {
   final String id;
   final String name;
   final String relationship;
   final int intendedShareBps;
   final String notes;
-  const BeneficiaryRecord({required this.id,required this.name,required this.relationship,
-    this.intendedShareBps=0,this.notes=''});
-  Json toJson()=>{'id':id,'name':name,'relationship':relationship,
-    'intendedShareBps':intendedShareBps,'notes':notes};
-  factory BeneficiaryRecord.fromJson(Json j)=>BeneficiaryRecord(id:asString(j['id']),
-    name:asString(j['name']),relationship:asString(j['relationship']),
-    intendedShareBps:asInt(j['intendedShareBps']).clamp(0,10000).toInt(),
-    notes:asString(j['notes']));
+  /// Specific portfolio assets assigned to this beneficiary with per-asset
+  /// percentage splits and protective legacy terms & conditions.
+  final List<AssetAssignment> assetAssignments;
+  /// General protective legacy Terms & Conditions applying across this
+  /// beneficiary's allocation (e.g. No Sale, No Litigation, Creditor Shield).
+  final List<String> legacyTerms;
+
+  const BeneficiaryRecord({
+    required this.id,
+    required this.name,
+    required this.relationship,
+    this.intendedShareBps = 0,
+    this.notes = '',
+    this.assetAssignments = const [],
+    this.legacyTerms = const [],
+  });
+
+  Json toJson() => {
+        'id': id,
+        'name': name,
+        'relationship': relationship,
+        'intendedShareBps': intendedShareBps,
+        'notes': notes,
+        if (assetAssignments.isNotEmpty)
+          'assetAssignments': assetAssignments.map((a) => a.toJson()).toList(),
+        if (legacyTerms.isNotEmpty) 'legacyTerms': legacyTerms,
+      };
+
+  factory BeneficiaryRecord.fromJson(Json j) => BeneficiaryRecord(
+        id: asString(j['id']),
+        name: asString(j['name']),
+        relationship: asString(j['relationship']),
+        intendedShareBps: asInt(j['intendedShareBps']).clamp(0, 10000).toInt(),
+        notes: asString(j['notes']),
+        assetAssignments:
+            (j['assetAssignments'] as List<dynamic>? ?? const [])
+                .whereType<Map>()
+                .map((m) =>
+                    AssetAssignment.fromJson(Map<String, dynamic>.from(m)))
+                .where((a) => a.assetId.isNotEmpty && a.shareBps > 0)
+                .toList(),
+        legacyTerms: (j['legacyTerms'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .where((s) => s.trim().isNotEmpty)
+            .toList(),
+      );
+
+  BeneficiaryRecord copyWith({
+    String? name,
+    String? relationship,
+    int? intendedShareBps,
+    String? notes,
+    List<AssetAssignment>? assetAssignments,
+    List<String>? legacyTerms,
+  }) =>
+      BeneficiaryRecord(
+        id: id,
+        name: name ?? this.name,
+        relationship: relationship ?? this.relationship,
+        intendedShareBps: intendedShareBps ?? this.intendedShareBps,
+        notes: notes ?? this.notes,
+        assetAssignments: assetAssignments ?? this.assetAssignments,
+        legacyTerms: legacyTerms ?? this.legacyTerms,
+      );
 }
 
 class ValuationRecord {

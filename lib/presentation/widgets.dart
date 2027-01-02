@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/design.dart';
 import '../data/portfolio_store.dart';
 import '../domain/models.dart';
+import '../domain/social_security.dart';
 import 'form_options.dart';
 import 'provider_logos.dart';
 
@@ -416,7 +417,7 @@ class InfoHint extends StatelessWidget {
           message: message,
           child: InkWell(
             onTap: () => _open(context),
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.zero,
             child: Padding(
               padding: const EdgeInsets.all(4),
               child: Icon(Icons.info_outline_rounded, size: size, color: color),
@@ -503,7 +504,7 @@ class SoftCard extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(LG.r),
+        borderRadius: BorderRadius.zero,
         border: bordered && !isDark
             ? Border.all(color: LG.line, width: 0.9)
             : null,
@@ -511,7 +512,7 @@ class SoftCard extends StatelessWidget {
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(LG.r),
+        borderRadius: BorderRadius.zero,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -535,7 +536,7 @@ class LGIconBadge extends StatelessWidget {
     super.key,
     required this.icon,
     this.iconColor = LG.navy,
-    this.background = LG.navySoft,
+    this.background = LG.canvas,
     this.size = 40,
     this.iconSize = 20,
   });
@@ -544,8 +545,8 @@ class LGIconBadge extends StatelessWidget {
     if (asset.isChildAccount && asset.isSubAccount) {
       return LGIconBadge(
         icon: Icons.child_care_rounded,
-        iconColor: asset.isDueForGraduation() ? LG.warning : LG.goldDeep,
-        background: LG.goldSoft,
+        iconColor: asset.isDueForGraduation() ? LG.goldDeep : LG.navy,
+        background: LG.canvas,
         size: size,
       );
     }
@@ -553,7 +554,7 @@ class LGIconBadge extends StatelessWidget {
       return LGIconBadge(
         icon: Icons.account_tree_outlined,
         iconColor: LG.goldDeep,
-        background: LG.goldSoft,
+        background: LG.canvas,
         size: size,
       );
     }
@@ -561,25 +562,31 @@ class LGIconBadge extends StatelessWidget {
       AssetKind.investment => LGIconBadge(
           icon: Icons.stacked_line_chart_rounded,
           iconColor: LG.navy,
-          background: LG.navySoft,
+          background: LG.canvas,
           size: size,
         ),
       AssetKind.property => LGIconBadge(
           icon: Icons.home_work_outlined,
           iconColor: LG.goldDeep,
-          background: LG.goldSoft,
+          background: LG.canvas,
           size: size,
         ),
       AssetKind.savings => LGIconBadge(
           icon: Icons.savings_outlined,
-          iconColor: LG.sage,
-          background: LG.sageSoft,
+          iconColor: LG.navy,
+          background: LG.canvas,
+          size: size,
+        ),
+      AssetKind.socialSecurity => LGIconBadge(
+          icon: Icons.verified_user_outlined,
+          iconColor: LG.navy,
+          background: LG.canvas,
           size: size,
         ),
       AssetKind.other => LGIconBadge(
           icon: Icons.inventory_2_outlined,
           iconColor: LG.muted,
-          background: LG.surfaceSubtle,
+          background: LG.canvas,
           size: size,
         ),
     };
@@ -591,7 +598,8 @@ class LGIconBadge extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(13),
+          borderRadius: BorderRadius.zero,
+          border: Border.all(color: LG.line, width: 0.8),
         ),
         child: Icon(icon, color: iconColor, size: iconSize),
       );
@@ -708,13 +716,13 @@ class LGFilterChip extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.zero,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
             decoration: BoxDecoration(
               color: selected ? LG.navy : LG.surfaceSubtle,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.zero,
             ),
             child: Center(
               widthFactor: 1.0,
@@ -738,7 +746,8 @@ class LGFilterChip extends StatelessWidget {
       );
 }
 
-/// Restrained calm tonal label — soft surface tint without harsh borders.
+/// Minimal monochrome outline label — crisp white/transparent surface with
+/// hairline border and zero pastel color-filled AI chip backgrounds.
 class Pill extends StatelessWidget {
   final String label;
   final Color color;
@@ -746,43 +755,57 @@ class Pill extends StatelessWidget {
   const Pill(
     this.label, {
     super.key,
-    this.color = LG.surfaceSubtle,
+    this.color = LG.white,
     this.textColor,
   });
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: color == Colors.transparent ? LG.surfaceSubtle : color,
-          borderRadius: BorderRadius.circular(LG.rTag),
+  Widget build(BuildContext context) {
+    final isOnDark = color != LG.white &&
+        color != LG.canvas &&
+        color != LG.surfaceSubtle &&
+        color != Colors.transparent &&
+        color.a < 0.5;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isOnDark ? color : LG.white,
+        borderRadius: BorderRadius.zero,
+        border: Border.all(
+          color: isOnDark ? LG.white.withValues(alpha: 0.25) : LG.line,
+          width: 0.9,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: textColor ?? LG.muted,
-            fontWeight: FontWeight.w600,
-            fontSize: 11,
-          ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: textColor ?? LG.navy,
+          fontWeight: FontWeight.w600,
+          fontSize: 11,
         ),
-      );
+      ),
+    );
+  }
 }
 
 IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.investment => Icons.stacked_line_chart_rounded,
       AssetKind.property => Icons.home_outlined,
       AssetKind.savings => Icons.savings_outlined,
+      AssetKind.socialSecurity => Icons.verified_user_outlined,
       AssetKind.other => Icons.inventory_2_outlined,
     };
 Color assetIconColor(AssetKind kind) => switch (kind) {
       AssetKind.investment => LG.navy,
       AssetKind.property => LG.goldDeep,
       AssetKind.savings => LG.sage,
+      AssetKind.socialSecurity => LG.navy,
       AssetKind.other => LG.muted,
     };
 String assetTitle(AssetKind kind) => switch (kind) {
       AssetKind.investment => 'Investments',
       AssetKind.property => 'Properties',
       AssetKind.savings => 'Savings',
+      AssetKind.socialSecurity => 'Social security',
       AssetKind.other => 'Other assets',
     };
 
@@ -807,11 +830,19 @@ class AssetTile extends StatelessWidget {
   /// instrument reference) in place of valuation dates.
   String get _portfolioRefLabel {
     final acct = asset.accountNumber.trim();
-    if (acct.isNotEmpty) return 'Portfolio # $acct';
+    if (acct.isNotEmpty) {
+      if (asset.kind == AssetKind.socialSecurity) {
+        final isNssf = asset.institution.toLowerCase().contains('nssf') ||
+            asset.socialSecurityScheme.startsWith('nssf');
+        return isNssf ? 'NSSF # $acct' : 'Member # $acct';
+      }
+      return 'Portfolio # $acct';
+    }
     final primary = asset.primaryIdentifier;
     if (primary.isNotEmpty) {
       return switch (asset.kind) {
         AssetKind.property => 'Title # $primary',
+        AssetKind.socialSecurity => 'Member # $primary',
         AssetKind.other => 'Ref # $primary',
         _ => 'Portfolio # $primary',
       };
@@ -886,43 +917,46 @@ class AssetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final childAge = asset.holderAgeYears();
     final providerLine = _providerLine;
-    final tags = <Widget>[
-      if (asset.isDueForGraduation())
-        const Pill(
-          'Graduate',
-          color: LG.goldSoft,
-          textColor: LG.goldDeep,
-        )
-      else if (asset.isChildAccount && childAge != null)
-        Pill(
-          'Child · Age $childAge/${asset.effectiveGraduationAge}',
-          color: LG.goldSoft,
-          textColor: LG.goldDeep,
+    final ssAccess = asset.kind == AssetKind.socialSecurity
+        ? evaluateSocialSecurityAccess(asset)
+        : null;
+    final metaEntries = <(String, Color)>[
+      if (ssAccess != null) ...[
+        (
+          'Available ${LG.moneyIn(ssAccess.availableUgx, asset.currency, true)}',
+          ssAccess.availableUgx > 0 ? LG.positive : LG.muted,
         ),
+        (
+          'Restricted ${LG.moneyIn(ssAccess.restrictedUgx, asset.currency, true)}',
+          ssAccess.restrictedUgx > 0 ? LG.goldDeep : LG.muted,
+        ),
+      ],
+      if (asset.isDueForGraduation())
+        ('Graduate', LG.goldDeep)
+      else if (asset.isChildAccount && childAge != null)
+        ('Child · Age $childAge/${asset.effectiveGraduationAge}', LG.goldDeep),
       if (subAccountCount > 0)
-        Pill(
+        (
           '$subAccountCount ${subAccountCount == 1 ? 'sub-account' : 'sub-accounts'}',
-          color: LG.navySoft,
-          textColor: LG.navy,
+          LG.navy,
         ),
       if (asset.hasSaccoBreakdown)
-        const Pill(
-          'Savings + Shares',
-          color: LG.sageSoft,
-          textColor: LG.sage,
+        (
+          (asset.retainedInterestUgx ?? 0) > 0
+              ? 'Savings + Shares + Interest'
+              : 'Savings + Shares',
+          LG.navy,
         ),
       if (_hasInterest)
-        Pill(
-          _interestLabel,
-          color: LG.sageSoft,
-          textColor: LG.positive,
+        (
+          asset.rateDeclaredByBoard
+              ? (asset.kind == AssetKind.socialSecurity
+                  ? 'Declared $_interestLabel'
+                  : 'Board $_interestLabel')
+              : _interestLabel,
+          LG.goldDeep,
         ),
-      if (_isStale)
-        const Pill(
-          'Stale',
-          color: LG.negativeSoft,
-          textColor: LG.negative,
-        ),
+      if (_isStale) ('Stale', LG.negative),
     ];
 
     return Semantics(
@@ -931,7 +965,8 @@ class AssetTile extends StatelessWidget {
       label: _semanticLabel,
       child: SoftCard(
         onTap: onTap,
-        padding: const EdgeInsets.fromLTRB(16, 15, 14, 14),
+        bordered: true,
+        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final isVeryNarrow = constraints.maxWidth < 290;
@@ -943,20 +978,39 @@ class AssetTile extends StatelessWidget {
                 Text(
                   LG.moneyIn(asset.attributableUgx, asset.currency, true),
                   style: const TextStyle(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                     fontSize: 15.5,
-                    letterSpacing: -0.2,
+                    letterSpacing: -0.25,
                     color: LG.navy,
                     fontFeatures: LG.tabular,
                   ),
                 ),
-                if (asset.projectedAnnualIncomeUgx > 0) ...[
+                if (ssAccess != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    ssAccess.isFullyAccessible
+                        ? 'Fully accessible'
+                        : (ssAccess.isPartiallyAccessible
+                            ? '${(ssAccess.availableRatio * 100).round()}% accessible'
+                            : 'Restricted access'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: ssAccess.isFullyAccessible
+                          ? LG.positive
+                          : (ssAccess.isPartiallyAccessible
+                              ? LG.goldDeep
+                              : LG.negative),
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: LG.tabular,
+                    ),
+                  ),
+                ] else if (asset.projectedAnnualIncomeUgx > 0) ...[
                   const SizedBox(height: 2),
                   Text(
                     '+${LG.moneyIn(asset.projectedAnnualIncomeUgx, asset.currency, true)}/yr',
                     style: const TextStyle(
                       fontSize: 11.5,
-                      color: LG.positive,
+                      color: LG.goldDeep,
                       fontWeight: FontWeight.w600,
                       fontFeatures: LG.tabular,
                     ),
@@ -978,7 +1032,7 @@ class AssetTile extends StatelessWidget {
                   _portfolioRefLabel,
                   softWrap: true,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: LG.goldDeep,
                     fontFeatures: LG.tabular,
@@ -1003,65 +1057,100 @@ class AssetTile extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Top row: Provider icon logo + FULL unwrapped holding name
+                // Balanced 2-column executive holding row: Logo left, full title + aligned ledger right
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ProviderLogoAvatar(
-                      asset: asset,
-                      store: store,
-                      size: 44,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: ProviderLogoAvatar(
+                        asset: asset,
+                        store: store,
+                        size: 42,
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 1),
-                        child: Text(
-                          asset.name,
-                          softWrap: true,
-                          style: const TextStyle(
-                            fontFamily: LG.displayFont,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.15,
-                            height: 1.28,
-                            color: LG.navy,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  asset.name,
+                                  softWrap: true,
+                                  style: const TextStyle(
+                                    fontFamily: LG.displayFont,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.15,
+                                    height: 1.26,
+                                    color: LG.navy,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Padding(
+                                padding: EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: LG.subtle,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 19,
-                        color: LG.subtle,
+                          const SizedBox(height: 7),
+                          if (isVeryNarrow) ...[
+                            portfolioInfo,
+                            const SizedBox(height: 6),
+                            valueBlock,
+                          ] else
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(child: portfolioInfo),
+                                const SizedBox(width: 12),
+                                valueBlock,
+                              ],
+                            ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 11),
-                // Bottom row: Portfolio Number & Provider on left, Value on right
-                if (isVeryNarrow) ...[
-                  portfolioInfo,
-                  const SizedBox(height: 8),
-                  valueBlock,
-                ] else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(child: portfolioInfo),
-                      const SizedBox(width: 12),
-                      valueBlock,
-                    ],
-                  ),
-                if (tags.isNotEmpty) ...[
+                if (metaEntries.isNotEmpty) ...[
                   const SizedBox(height: 10),
+                  Container(height: 1, color: LG.line),
+                  const SizedBox(height: 8),
                   Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: tags,
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (var i = 0; i < metaEntries.length; i++) ...[
+                        Text(
+                          metaEntries[i].$1,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: metaEntries[i].$2,
+                            fontFeatures: LG.tabular,
+                          ),
+                        ),
+                        if (i < metaEntries.length - 1)
+                          const Text(
+                            '·',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: LG.subtle,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                      ],
+                    ],
                   ),
                 ],
               ],
@@ -1082,7 +1171,7 @@ class WealthBreakdown extends StatelessWidget {
     final total = values.values.fold<int>(0, (a, b) => a + b);
     return Column(children: [
       ClipRRect(
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.zero,
         child: Row(children: [
           for (var i = 0; i < values.length; i++)
             Expanded(
@@ -1106,7 +1195,7 @@ class WealthBreakdown extends StatelessWidget {
               height: 8,
               decoration: BoxDecoration(
                 color: colors[i % colors.length],
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.zero,
               ),
             ),
             const SizedBox(width: 9),
@@ -1275,7 +1364,7 @@ class LGSelectField<T> extends StatelessWidget {
       showDragHandle: true,
       backgroundColor: LG.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.zero,
       ),
       builder: (ctx) => _SelectSheet<T>(
         title: sheetTitle,
@@ -1311,7 +1400,7 @@ class LGSelectField<T> extends StatelessWidget {
           children: [
             InkWell(
               onTap: () => _openPicker(context, state),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.zero,
               child: InputDecorator(
                 isEmpty: selected == null,
                 decoration: InputDecoration(
@@ -1455,7 +1544,7 @@ class _SelectSheetState<T> extends State<_SelectSheet<T>> {
                     if (widget.allowClear && q.isEmpty)
                       ListTile(
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.zero,
                         ),
                         title: Text(
                           widget.clearLabel,
@@ -1486,10 +1575,10 @@ class _SelectSheetState<T> extends State<_SelectSheet<T>> {
                       for (final opt in filtered)
                         ListTile(
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.zero,
                           ),
                           selected: opt.value == widget.currentValue,
-                          selectedTileColor: LG.navySoft,
+                          selectedTileColor: LG.canvas,
                           leading: opt.leading,
                           title: Text(
                             opt.label,
@@ -1684,14 +1773,14 @@ class PrivacyBanner extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: LG.sageSoft,
-          border: Border.all(color: LG.sageLine, width: 1),
-          borderRadius: BorderRadius.circular(10),
+          color: LG.white,
+          border: Border.all(color: LG.line, width: 1),
+          borderRadius: BorderRadius.zero,
         ),
         child: const Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.shield_outlined, color: LG.sage, size: 15),
+            Icon(Icons.shield_outlined, color: LG.navy, size: 15),
             SizedBox(width: 6),
             Text(
               'AES-GCM local encryption',

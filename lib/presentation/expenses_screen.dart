@@ -197,7 +197,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               foregroundColor: LG.white,
               elevation: 0,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
+                  borderRadius: BorderRadius.zero),
               icon: const Icon(Icons.add),
               label: const Text('New expense'),
             ),
@@ -373,7 +373,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             ]),
                             const SizedBox(height: 5),
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(3),
+                              borderRadius: BorderRadius.zero,
                               child: LinearProgressIndicator(
                                 value: periodTotal <= 0
                                     ? 0
@@ -593,7 +593,7 @@ class ExpenseDetailScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
                       color: LG.navy,
-                      borderRadius: BorderRadius.circular(LG.r),
+                      borderRadius: BorderRadius.zero,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -912,14 +912,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
       text: widget.existing == null
           ? ''
           : widget.existing!.amountUgx.toString());
-  late final quantityCtrl = TextEditingController(
-      text: widget.existing?.quantity == null
-          ? ''
-          : ExpenseRecord.formatQty(widget.existing!.quantity!));
-  late final unitCostCtrl = TextEditingController(
-      text: widget.existing?.unitCostUgx == null
-          ? ''
-          : widget.existing!.unitCostUgx.toString());
   late final discountCtrl = TextEditingController(
       text: (widget.existing?.discountUgx ?? 0) > 0
           ? widget.existing!.discountUgx.toString()
@@ -938,18 +930,35 @@ class _ExpenseFormState extends State<ExpenseForm> {
       TextEditingController(text: widget.existing?.notes ?? '');
 
   late String category = _initialCategoryChoice();
-  late String unit = widget.existing?.unit.isNotEmpty == true &&
-          _kUnits.contains(widget.existing!.unit)
-      ? widget.existing!.unit
-      : 'pcs';
   late String paymentMethod = widget.existing?.paymentMethod.isNotEmpty == true
       ? widget.existing!.paymentMethod
       : 'Cash';
   late String? assetId = widget.existing?.assetId;
   late DateTime date = widget.existing?.occurredAt ?? DateTime.now();
   late AttachmentRef? receipt = widget.existing?.receipt;
-  late final List<ExpenseLineItem> _items =
-      List<ExpenseLineItem>.from(widget.existing?.items ?? const []);
+  late final List<ExpenseLineItem> _items = _initialLineItems();
+
+  List<ExpenseLineItem> _initialLineItems() {
+    final existing = widget.existing;
+    if (existing == null) return [];
+    if (existing.items.isNotEmpty) {
+      return List<ExpenseLineItem>.from(existing.items);
+    }
+    if (existing.unitCostUgx != null && existing.unitCostUgx! > 0) {
+      return [
+        ExpenseLineItem(
+          id: makeId(),
+          name: existing.description.isNotEmpty ? existing.description : 'Item',
+          quantity: (existing.quantity != null && existing.quantity! > 0)
+              ? existing.quantity!
+              : 1,
+          unit: existing.unit.isNotEmpty ? existing.unit : 'pcs',
+          unitCostUgx: existing.unitCostUgx!,
+        ),
+      ];
+    }
+    return [];
+  }
 
   final List<AttachmentRef> _pendingReceipts = [];
   OcrScanResult? _ocrResult;
@@ -993,8 +1002,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
     description.dispose();
     merchant.dispose();
     amount.dispose();
-    quantityCtrl.dispose();
-    unitCostCtrl.dispose();
     discountCtrl.dispose();
     taxCtrl.dispose();
     receiptNumberCtrl.dispose();
@@ -1003,8 +1010,8 @@ class _ExpenseFormState extends State<ExpenseForm> {
     super.dispose();
   }
 
-  /// Automatically recalculates total amount when line items or quantity × unit
-  /// cost − discount + tax are edited.
+  /// Automatically recalculates total amount when line items, discount, or tax
+  /// are edited.
   void _recalculateTotal() {
     final discount = parseDecimalAmount(discountCtrl.text) ?? 0;
     final tax = parseDecimalAmount(taxCtrl.text) ?? 0;
@@ -1012,34 +1019,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
       final sub = _items.fold<int>(0, (s, item) => s + item.lineTotalUgx);
       final afterDisc = (sub - discount).clamp(0, sub);
       amount.text = (afterDisc + tax).toString();
-      return;
-    }
-    final q = double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
-    final u = parseDecimalAmount(unitCostCtrl.text);
-    if (q != null && q > 0 && u != null && u >= 0) {
-      final gross = (q * u).round();
-      final afterDisc = (gross - discount).clamp(0, gross);
-      amount.text = (afterDisc + tax).toString();
-    }
-  }
-
-  /// Promotes an already-entered single item into Item #1 when the user taps
-  /// "Add item" to convert a single purchase into a multi-item receipt.
-  void _promoteSingleEntryToFirstItemIfNeeded() {
-    if (_items.isNotEmpty) return;
-    final name = description.text.trim();
-    final q = double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
-    final u = parseDecimalAmount(unitCostCtrl.text);
-    if (name.isNotEmpty && u != null && u > 0) {
-      _items.add(ExpenseLineItem(
-        id: makeId(),
-        name: name,
-        quantity: (q != null && q > 0) ? q : 1,
-        unit: unit,
-        unitCostUgx: u,
-      ));
-      quantityCtrl.clear();
-      unitCostCtrl.clear();
     }
   }
 
@@ -1048,7 +1027,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
       if (index != null) {
         _items[index] = savedItem;
       } else {
-        _promoteSingleEntryToFirstItemIfNeeded();
         _items.add(savedItem);
       }
       if (description.text.trim().isEmpty ||
@@ -1192,77 +1170,41 @@ class _ExpenseFormState extends State<ExpenseForm> {
                 onSelectedChanged: (v) => setState(() => category = v),
               ),
 
-              // Quantity, Unit, and Unit Cost breakdown (auto-computes total)
-              if (_items.isEmpty) ...[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: FormFieldBlock(
-                        title: 'Quantity',
-                        child: TextFormField(
-                          controller: quantityCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                          ],
-                          decoration: const InputDecoration(hintText: '1'),
-                          onChanged: (_) => setState(_recalculateTotal),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: FormFieldBlock(
-                        title: 'Unit',
-                        child: LGSelectField<String>(
-                          value: unit,
-                          sheetTitle: 'Unit',
-                          searchable: false,
-                          options: _kUnits
-                              .map((u) =>
-                                  LGSelectOption<String>(value: u, label: u))
-                              .toList(),
-                          onChanged: (v) => setState(() => unit = v ?? unit),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 3,
-                      child: FormFieldBlock(
-                        title: 'Unit cost (UGX)',
-                        child: TextFormField(
-                          controller: unitCostCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                                RegExp(r'[\d.,]')),
-                          ],
-                          decoration: const InputDecoration(hintText: '0'),
-                          onChanged: (_) => setState(_recalculateTotal),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-
-              // Itemized multi-line receipt section
+              // Itemized line items section (single source of truth for item
+              // quantities, units, and unit costs — populated manually or via OCR)
               SectionTitle(
                 'Line items (${_items.length})',
                 hint:
-                    'Add every purchased item that shares this receipt — each with its own quantity, unit cost, optional category, and discount.',
+                    'Add items purchased on this receipt with quantities & unit costs, or scan a receipt with OCR to populate automatically.',
                 action: TextButton.icon(
                   onPressed: () => _openLineItemSheet(),
                   icon: const Icon(Icons.add, size: 17),
                   label: const Text('Add item'),
                 ),
               ),
+              if (_items.isEmpty) ...[
+                SoftCard(
+                  bordered: true,
+                  onTap: () => _openLineItemSheet(),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: const Row(children: [
+                    Icon(Icons.playlist_add_rounded, color: LG.navy, size: 19),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Tap to add purchased items with quantities & unit costs, or scan a receipt above with OCR.',
+                        style: TextStyle(
+                            fontSize: 12.5, color: LG.muted, height: 1.35),
+                      ),
+                    ),
+                    SizedBox(width: 6),
+                    Icon(Icons.chevron_right_rounded,
+                        color: LG.subtle, size: 18),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (_items.isNotEmpty) ...[
                 SoftCard(
                   padding:
@@ -1679,31 +1621,12 @@ class _ExpenseFormState extends State<ExpenseForm> {
   }
 
   void _applyOcrValues(OcrScanResult ocr, {required bool overwrite}) {
-    // Allocate decoded line items (multi-item receipts populate Line items;
-    // single-item receipts populate Quantity × Unit cost).
-    if (ocr.items.length >= 2) {
+    // Allocate all decoded items directly into Line items (whether 1 or many).
+    if (ocr.items.isNotEmpty) {
       if (overwrite || _items.isEmpty) {
         _items
           ..clear()
           ..addAll(ocr.items);
-        quantityCtrl.clear();
-        unitCostCtrl.clear();
-      }
-    } else if (ocr.items.length == 1) {
-      final item = ocr.items.first;
-      if (_items.isNotEmpty && overwrite) {
-        _items
-          ..clear()
-          ..add(item);
-      } else if (_items.isEmpty &&
-          (overwrite ||
-              (quantityCtrl.text.trim().isEmpty &&
-                  unitCostCtrl.text.trim().isEmpty))) {
-        quantityCtrl.text = ExpenseRecord.formatQty(item.quantity);
-        if (_kUnits.contains(item.unit)) {
-          unit = item.unit;
-        }
-        unitCostCtrl.text = item.unitCostUgx.toString();
       }
     }
 
@@ -1780,11 +1703,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
       final resolvedCategory = category == kOtherSentinel
           ? customCategory.text.trim()
           : category;
-      final parsedQty = _items.isNotEmpty
-          ? null
-          : double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
-      final parsedUnitCost =
-          _items.isNotEmpty ? null : parseDecimalAmount(unitCostCtrl.text);
       final parsedDiscount = parseDecimalAmount(discountCtrl.text) ?? 0;
       final parsedTax = parseDecimalAmount(taxCtrl.text) ?? 0;
 
@@ -1794,9 +1712,6 @@ class _ExpenseFormState extends State<ExpenseForm> {
         category: resolvedCategory,
         merchant: merchant.text.trim(),
         amountUgx: parseDecimalAmount(amount.text) ?? 0,
-        quantity: parsedQty != null && parsedQty > 0 ? parsedQty : null,
-        unit: parsedQty != null && parsedQty > 0 ? unit : '',
-        unitCostUgx: parsedUnitCost,
         discountUgx: parsedDiscount > 0 ? parsedDiscount : 0,
         taxUgx: parsedTax > 0 ? parsedTax : 0,
         receiptNumber: receiptNumberCtrl.text.trim(),

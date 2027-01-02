@@ -13,6 +13,7 @@ import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
+import '../domain/social_security.dart';
 import 'account_screens.dart';
 import 'attachments_block.dart';
 import 'bank_providers_screen.dart';
@@ -129,6 +130,15 @@ const Map<AssetKind, List<String>> _kCategoryOptions = {
     'Fixed deposit',
     'SACCO savings',
     'Mobile money',
+  ],
+  AssetKind.socialSecurity: [
+    'NSSF Uganda (Mandatory 15%)',
+    'NSSF Smartlife Flexi (Voluntary)',
+    'NSSF Smartlife Fixed (Fixed Term)',
+    'Occupational / Employer Pension (URBRA)',
+    'Public Service / Government Pension',
+    'Private / Umbrella Retirement Scheme',
+    'Foreign Social Security / Pension',
   ],
   AssetKind.property: [
     'Residential',
@@ -262,10 +272,68 @@ class _AssetFormState extends State<AssetForm> {
       text: (widget.existing?.shareParValueUgx ?? 0) > 0
           ? widget.existing!.shareParValueUgx.toString()
           : '');
+  late final retainedInterestCtrl = TextEditingController(
+      text: (widget.existing?.retainedInterestUgx ?? 0) > 0
+          ? widget.existing!.retainedInterestUgx.toString()
+          : '');
   late final welfareReserveCtrl = TextEditingController(
       text: (widget.existing?.welfareReserveUgx ?? 0) > 0
           ? widget.existing!.welfareReserveUgx.toString()
           : '');
+  late bool rateDeclaredByBoard = widget.existing?.rateDeclaredByBoard ??
+      (widget.kind == AssetKind.socialSecurity);
+  late int? rateDeclarationYear = widget.existing?.rateDeclarationYear ??
+      (widget.kind == AssetKind.socialSecurity ? DateTime.now().year - 1 : null);
+
+  // Social Security & Pension controllers (NSSF Uganda / Smartlife / Pensions)
+  late SocialSecurityScheme socialSecurityScheme = widget.existing != null
+      ? parseSocialSecurityScheme(
+          widget.existing!.socialSecurityScheme,
+          category: widget.existing!.category,
+          institution: widget.existing!.institution,
+        )
+      : (widget.initialParentAsset?.kind == AssetKind.socialSecurity
+          ? SocialSecurityScheme.nssfSmartlife
+          : SocialSecurityScheme.nssfMandatory);
+  late DateTime? contributionStartDate = widget.existing?.contributionStartDate;
+  late final contributionMonthsCtrl = TextEditingController(
+      text: (widget.existing?.contributionMonths ?? 0) > 0
+          ? widget.existing!.contributionMonths.toString()
+          : '');
+  late final voluntaryBalanceCtrl = TextEditingController(
+      text: (widget.existing?.voluntaryBalanceUgx ?? 0) > 0
+          ? widget.existing!.voluntaryBalanceUgx.toString()
+          : '');
+  late final smartlifeFixedBalanceCtrl = TextEditingController(
+      text: (widget.existing?.smartlifeFixedBalanceUgx ?? 0) > 0
+          ? widget.existing!.smartlifeFixedBalanceUgx.toString()
+          : '');
+  late DateTime? voluntaryLockInStartDate =
+      widget.existing?.voluntaryLockInStartDate;
+  late final employeeContribCtrl = TextEditingController(
+      text: (widget.existing?.employeeContributionMonthlyUgx ?? 0) > 0
+          ? widget.existing!.employeeContributionMonthlyUgx.toString()
+          : '');
+  late final employerContribCtrl = TextEditingController(
+      text: (widget.existing?.employerContributionMonthlyUgx ?? 0) > 0
+          ? widget.existing!.employerContributionMonthlyUgx.toString()
+          : '');
+  late final midtermWithdrawnCtrl = TextEditingController(
+      text: (widget.existing?.midtermWithdrawnUgx ?? 0) > 0
+          ? widget.existing!.midtermWithdrawnUgx.toString()
+          : '');
+  late bool hasCertifiedDisability =
+      widget.existing?.hasCertifiedDisability ?? false;
+  late DateTime? outOfEmploymentSince = widget.existing?.outOfEmploymentSince;
+  late bool isPermanentlyEmigrating =
+      widget.existing?.isPermanentlyEmigrating ?? false;
+  late bool isExemptedEmployment =
+      widget.existing?.isExemptedEmployment ?? false;
+  late bool isInvalidityCertified =
+      widget.existing?.isInvalidityCertified ?? false;
+  late bool isSurvivorsClaimActive =
+      widget.existing?.isSurvivorsClaimActive ?? false;
+  late int pensionRetirementAge = widget.existing?.pensionRetirementAge ?? 55;
 
   late final location =
       TextEditingController(text: widget.existing?.location ?? '');
@@ -276,8 +344,10 @@ class _AssetFormState extends State<AssetForm> {
   late DateTime date = widget.existing?.valuedAt ?? DateTime.now();
   late RecordStatus status =
       widget.existing?.status ?? RecordStatus.userEntered;
-  late InterestFrequency interestFrequency =
-      widget.existing?.interestFrequency ?? InterestFrequency.none;
+  late InterestFrequency interestFrequency = widget.existing?.interestFrequency ??
+      (widget.kind == AssetKind.socialSecurity
+          ? InterestFrequency.annual
+          : InterestFrequency.none);
   late final interestRate = TextEditingController(
       text: widget.existing == null || widget.existing!.interestRateBps == 0
           ? ''
@@ -294,7 +364,11 @@ class _AssetFormState extends State<AssetForm> {
       TextEditingController(text: widget.existing?.coOwners ?? '');
   late String liquidity = _kLiquidityOptions.contains(widget.existing?.liquidity)
       ? widget.existing!.liquidity
-      : '';
+      : (widget.existing == null && widget.kind == AssetKind.socialSecurity
+          ? (widget.initialParentAsset?.kind == AssetKind.socialSecurity
+              ? 'Liquid'
+              : 'Locked-in')
+          : '');
   late final custodianContact =
       TextEditingController(text: widget.existing?.custodianContact ?? '');
   late final insuredValue = TextEditingController(
@@ -471,8 +545,9 @@ class _AssetFormState extends State<AssetForm> {
   void _syncValueFromSaccoBreakdown() {
     final sav = parseDecimalAmount(savingsBalanceCtrl.text) ?? 0;
     final cap = parseDecimalAmount(shareCapitalCtrl.text) ?? 0;
+    final ret = parseDecimalAmount(retainedInterestCtrl.text) ?? 0;
     final wel = parseDecimalAmount(welfareReserveCtrl.text) ?? 0;
-    final total = sav + cap + wel;
+    final total = sav + cap + ret + wel;
     if (total > 0) {
       amount.text = total.toString();
     }
@@ -507,7 +582,34 @@ class _AssetFormState extends State<AssetForm> {
       dividendYieldBps: (div.clamp(0, 1000) * 100).round(),
       savingsBalanceUgx: parseDecimalAmount(savingsBalanceCtrl.text),
       shareCapitalUgx: parseDecimalAmount(shareCapitalCtrl.text),
+      retainedInterestUgx: parseDecimalAmount(retainedInterestCtrl.text),
       welfareReserveUgx: parseDecimalAmount(welfareReserveCtrl.text),
+      rateDeclaredByBoard: rateDeclaredByBoard,
+      rateDeclarationYear: rateDeclaredByBoard ? rateDeclarationYear : null,
+      holderDateOfBirth: holderDateOfBirth,
+      socialSecurityScheme: widget.kind == AssetKind.socialSecurity
+          ? socialSecuritySchemeCode(socialSecurityScheme)
+          : '',
+      contributionStartDate: contributionStartDate,
+      contributionMonths: int.tryParse(contributionMonthsCtrl.text.trim()),
+      voluntaryBalanceUgx: parseDecimalAmount(voluntaryBalanceCtrl.text),
+      smartlifeFixedBalanceUgx:
+          parseDecimalAmount(smartlifeFixedBalanceCtrl.text),
+      voluntaryLockInStartDate: voluntaryLockInStartDate,
+      maturityDate: maturityDate,
+      employeeContributionMonthlyUgx:
+          parseDecimalAmount(employeeContribCtrl.text),
+      employerContributionMonthlyUgx:
+          parseDecimalAmount(employerContribCtrl.text),
+      midtermWithdrawnUgx: parseDecimalAmount(midtermWithdrawnCtrl.text),
+      hasCertifiedDisability: hasCertifiedDisability,
+      outOfEmploymentSince: outOfEmploymentSince,
+      isPermanentlyEmigrating: isPermanentlyEmigrating,
+      isExemptedEmployment: isExemptedEmployment,
+      isInvalidityCertified: isInvalidityCertified,
+      isSurvivorsClaimActive: isSurvivorsClaimActive,
+      pensionRetirementAge: pensionRetirementAge,
+      acquiredAt: acquiredAt,
     );
   }
 
@@ -537,7 +639,12 @@ class _AssetFormState extends State<AssetForm> {
   String _initialInstitutionChoice() {
     final existing =
         widget.existing?.institution ?? widget.initialParentAsset?.institution ?? '';
-    if (existing.isEmpty) return '';
+    if (existing.isEmpty) {
+      if (widget.kind == AssetKind.socialSecurity) {
+        return 'NSSF Uganda';
+      }
+      return '';
+    }
     final known = {
       ..._kDefaultInstitutions,
       ...widget.store.state.knownInstitutions,
@@ -562,6 +669,7 @@ class _AssetFormState extends State<AssetForm> {
       shareCapitalCtrl,
       shareCountCtrl,
       shareParValueCtrl,
+      retainedInterestCtrl,
       welfareReserveCtrl,
       location,
       notes,
@@ -584,6 +692,12 @@ class _AssetFormState extends State<AssetForm> {
       serialOrRegNumber,
       makeModelYear,
       depreciationRateCtrl,
+      contributionMonthsCtrl,
+      voluntaryBalanceCtrl,
+      smartlifeFixedBalanceCtrl,
+      employeeContribCtrl,
+      employerContribCtrl,
+      midtermWithdrawnCtrl,
     ]) {
       c.dispose();
     }
@@ -607,7 +721,8 @@ class _AssetFormState extends State<AssetForm> {
       ..sort();
     final showInstitution = widget.kind != AssetKind.property;
     final showAccountNumber = widget.kind == AssetKind.investment ||
-        widget.kind == AssetKind.savings;
+        widget.kind == AssetKind.savings ||
+        widget.kind == AssetKind.socialSecurity;
     final showSaccoBreakdown = widget.kind == AssetKind.savings ||
         (widget.kind == AssetKind.investment &&
             (category.toLowerCase().contains('sacco') ||
@@ -618,7 +733,9 @@ class _AssetFormState extends State<AssetForm> {
             !a.archived &&
             a.id != widget.existing?.id &&
             !a.isSubAccount &&
-            (a.kind == AssetKind.investment || a.kind == AssetKind.savings))
+            (a.kind == AssetKind.investment ||
+                a.kind == AssetKind.savings ||
+                a.kind == AssetKind.socialSecurity))
         .toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final projection = computeExpectedYield(_draftForProjection());
@@ -667,7 +784,7 @@ class _AssetFormState extends State<AssetForm> {
                 children: [
                   if (widget.initialParentAsset != null) ...[
                     SoftCard(
-                      color: LG.goldSoft,
+                      bordered: true,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                       child: Row(children: [
@@ -689,21 +806,27 @@ class _AssetFormState extends State<AssetForm> {
                     const SizedBox(height: 16),
                   ],
               FormFieldBlock(
-                title: widget.kind == AssetKind.investment ||
-                        widget.kind == AssetKind.savings
-                    ? 'Portfolio / account name'
-                    : 'Asset name',
+                title: widget.kind == AssetKind.socialSecurity
+                    ? 'Social security / pension account name'
+                    : (widget.kind == AssetKind.investment ||
+                            widget.kind == AssetKind.savings
+                        ? 'Portfolio / account name'
+                        : 'Asset name'),
                 required: true,
-                help: widget.kind == AssetKind.investment ||
-                        widget.kind == AssetKind.savings
-                    ? 'The name of this fund, SACCO, or account (e.g. Sanlam Unit Trust, Stanbic SACCO, or Child Education Fund).'
-                    : null,
+                help: widget.kind == AssetKind.socialSecurity
+                    ? 'e.g. NSSF Uganda Mandatory Savings, NSSF Smartlife Flexi, or Employer Pension.'
+                    : (widget.kind == AssetKind.investment ||
+                            widget.kind == AssetKind.savings
+                        ? 'The name of this fund, SACCO, or account (e.g. Sanlam Unit Trust, Stanbic SACCO, or Child Education Fund).'
+                        : null),
                 child: TextFormField(
                   controller: name,
                   decoration: InputDecoration(
                       hintText: widget.initialParentAsset != null
                           ? 'e.g. ${widget.initialParentAsset!.name} — Sub Account 001'
-                          : 'e.g. Unit trust / SACCO / Rental house'),
+                          : (widget.kind == AssetKind.socialSecurity
+                              ? 'e.g. NSSF Uganda Retirement Savings'
+                              : 'e.g. Unit trust / SACCO / Rental house')),
                   validator: (v) => v == null || v.trim().isEmpty
                       ? 'Required'
                       : null,
@@ -721,7 +844,18 @@ class _AssetFormState extends State<AssetForm> {
                     const DropdownMenuItem(
                         value: kOtherSentinel, child: Text('Other…')),
                   ],
-                  onChanged: (v) => setState(() => category = v ?? ''),
+                  onChanged: (v) => setState(() {
+                    category = v ?? '';
+                    if (widget.kind == AssetKind.socialSecurity &&
+                        category.isNotEmpty &&
+                        category != kOtherSentinel) {
+                      socialSecurityScheme = parseSocialSecurityScheme(
+                        '',
+                        category: category,
+                        institution: _resolvedInstitutionPreview,
+                      );
+                    }
+                  }),
                   validator: (v) =>
                       v == null || v.isEmpty ? 'Pick a category' : null,
                 ),
@@ -1051,6 +1185,392 @@ class _AssetFormState extends State<AssetForm> {
                   ),
                 ),
                 const SizedBox(height: 14),
+              ],
+              if (widget.kind == AssetKind.socialSecurity) ...[
+                const SectionTitle(
+                  'Social security & withdrawal terms',
+                  hint:
+                      'Tracks NSSF Uganda statutory withdrawal rules (nssfug.org) and pension preservation so available amounts are never confused with restricted funds.',
+                ),
+                FormFieldBlock(
+                  title: 'Scheme & statutory ruleset',
+                  required: true,
+                  child: LGSelectField<SocialSecurityScheme>(
+                    value: socialSecurityScheme,
+                    sheetTitle: 'Social security / pension scheme',
+                    searchable: false,
+                    options: SocialSecurityScheme.values
+                        .map((s) => LGSelectOption<SocialSecurityScheme>(
+                              value: s,
+                              label: socialSecuritySchemeLabel(s),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        socialSecurityScheme = v;
+                        if (v == SocialSecurityScheme.publicServicePension &&
+                            pensionRetirementAge == 55) {
+                          pensionRetirementAge = 60;
+                        } else if (v == SocialSecurityScheme.nssfMandatory) {
+                          pensionRetirementAge = 55;
+                        }
+                      });
+                    },
+                  ),
+                ),
+                _optionalDatePickerBlock(
+                  title: 'Member date of birth (drives Age 40 / 45 / 50 / 55 rules)',
+                  value: holderDateOfBirth,
+                  firstDate: DateTime(1930),
+                  lastDate: DateTime.now(),
+                  onChanged: (d) => setState(() => holderDateOfBirth = d),
+                ),
+                if (socialSecurityScheme == SocialSecurityScheme.nssfSmartlife) ...[
+                  _optionalDatePickerBlock(
+                    title:
+                        'Smartlife Flexi start date (12-mo penalty-free milestone)',
+                    value: voluntaryLockInStartDate ?? contributionStartDate,
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime.now(),
+                    onChanged: (d) => setState(() {
+                      voluntaryLockInStartDate = d;
+                      contributionStartDate ??= d;
+                    }),
+                  ),
+                ] else if (socialSecurityScheme ==
+                    SocialSecurityScheme.nssfSmartlifeFixed) ...[
+                  _optionalDatePickerBlock(
+                    title: 'Smartlife Fixed start date',
+                    value: voluntaryLockInStartDate ?? contributionStartDate,
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime.now(),
+                    onChanged: (d) => setState(() {
+                      voluntaryLockInStartDate = d;
+                      contributionStartDate ??= d;
+                    }),
+                  ),
+                  _optionalDatePickerBlock(
+                    title: 'Smartlife Fixed maturity date',
+                    value: maturityDate,
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime(2100),
+                    onChanged: (d) => setState(() => maturityDate = d),
+                  ),
+                ] else ...[
+                  _optionalDatePickerBlock(
+                    title: 'First contribution date (tracks 10-yr / 120-mo rule)',
+                    value: contributionStartDate,
+                    firstDate: DateTime(1970),
+                    lastDate: DateTime.now(),
+                    onChanged: (d) => setState(() => contributionStartDate = d),
+                  ),
+                  ResponsiveFormRow(
+                    first: FormFieldBlock(
+                      title: 'Verified contribution months',
+                      help:
+                          'Optional exact count of months contributed from your NSSF statement (120 months = 10 years for Midterm Access). Overrides date estimate.',
+                      child: TextFormField(
+                        controller: contributionMonthsCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration:
+                            const InputDecoration(hintText: 'e.g. 120'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    second: FormFieldBlock(
+                      title: 'Midterm already withdrawn ($currency)',
+                      help:
+                          'Deducted from your 20% / 50% Midterm Access quota so previously drawn funds are not double-counted.',
+                      child: TextFormField(
+                        controller: midtermWithdrawnCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ),
+                  ResponsiveFormRow(
+                    first: FormFieldBlock(
+                      title: 'Monthly employee (5%) ($currency)',
+                      child: TextFormField(
+                        controller: employeeContribCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                      ),
+                    ),
+                    second: FormFieldBlock(
+                      title: 'Monthly employer (10%) ($currency)',
+                      child: TextFormField(
+                        controller: employerContribCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                      ),
+                    ),
+                  ),
+                  ResponsiveFormRow(
+                    first: FormFieldBlock(
+                      title: 'Smartlife Flexi portion ($currency)',
+                      help:
+                          'Voluntary Smartlife Flexi balance under your main NSSF account (Unit Trust style — withdrawable).',
+                      child: TextFormField(
+                        controller: voluntaryBalanceCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    second: socialSecurityScheme ==
+                            SocialSecurityScheme.nssfMandatory
+                        ? FormFieldBlock(
+                            title: 'Smartlife Fixed portion ($currency)',
+                            help:
+                                'Fixed-term Smartlife Fixed balance under your main NSSF account (Unit Trust style — withdrawable).',
+                            child: TextFormField(
+                              controller: smartlifeFixedBalanceCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                    RegExp(r'[\d.,]')),
+                              ],
+                              decoration: const InputDecoration(hintText: '0'),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          )
+                        : FormFieldBlock(
+                            title: 'Scheme retirement age',
+                            child: LGSelectField<int>(
+                              value: pensionRetirementAge,
+                              sheetTitle: 'Scheme retirement age',
+                              searchable: false,
+                              options: const [50, 55, 60, 62, 65]
+                                  .map((a) => LGSelectOption<int>(
+                                      value: a, label: '$a years'))
+                                  .toList(),
+                              onChanged: (v) => setState(() =>
+                                  pensionRetirementAge =
+                                      v ?? pensionRetirementAge),
+                            ),
+                          ),
+                  ),
+                  if (socialSecurityScheme == SocialSecurityScheme.nssfMandatory)
+                    ResponsiveFormRow(
+                      first: _optionalDatePickerBlock(
+                        title: 'Smartlife Flexi start date',
+                        value: voluntaryLockInStartDate,
+                        firstDate: DateTime(2015),
+                        lastDate: DateTime.now(),
+                        onChanged: (d) =>
+                            setState(() => voluntaryLockInStartDate = d),
+                      ),
+                      second: _optionalDatePickerBlock(
+                        title: 'Smartlife Fixed maturity',
+                        value: maturityDate,
+                        firstDate: DateTime(2015),
+                        lastDate: DateTime(2100),
+                        onChanged: (d) => setState(() => maturityDate = d),
+                      ),
+                    ),
+                  LGCollapsibleSection(
+                    title: 'Qualifying NSSF / pension access events',
+                    subtitle:
+                        'Disability (50% @ 40), Unemployment (12 mo @ 50), Emigration, Exempted Service, Invalidity',
+                    icon: Icons.gavel_outlined,
+                    initiallyExpanded: hasCertifiedDisability ||
+                        outOfEmploymentSince != null ||
+                        isPermanentlyEmigrating ||
+                        isExemptedEmployment ||
+                        isInvalidityCertified ||
+                        isSurvivorsClaimActive,
+                    children: [
+                      _optionalDatePickerBlock(
+                        title:
+                            'Out of regular employment since (12 mo Age 50 Withdrawal · 3 mo Emigration)',
+                        value: outOfEmploymentSince,
+                        firstDate: DateTime(1990),
+                        lastDate: DateTime.now(),
+                        onChanged: (d) =>
+                            setState(() => outOfEmploymentSince = d),
+                      ),
+                      SoftCard(
+                        bordered: true,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 4),
+                        child: Column(children: [
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Certified person with disability (NCPD Uganda)',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: LG.navy),
+                            ),
+                            subtitle: const Text(
+                              'Unlocks 50% Midterm Access at Age 40+ with ≥ 10 years contributions',
+                              style:
+                                  TextStyle(fontSize: 11.5, color: LG.muted),
+                            ),
+                            value: hasCertifiedDisability,
+                            onChanged: (v) =>
+                                setState(() => hasCertifiedDisability = v),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Permanently emigrating from Uganda',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: LG.navy),
+                            ),
+                            subtitle: const Text(
+                              'Emigration Grant (100% once ≥ 3 months out of employment)',
+                              style:
+                                  TextStyle(fontSize: 11.5, color: LG.muted),
+                            ),
+                            value: isPermanentlyEmigrating,
+                            onChanged: (v) =>
+                                setState(() => isPermanentlyEmigrating = v),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Transitioned to exempted employment',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: LG.navy),
+                            ),
+                            subtitle: const Text(
+                              'UPDF, Police, Prisons, Civil Service, Govt Teaching, or approved scheme (100%)',
+                              style:
+                                  TextStyle(fontSize: 11.5, color: LG.muted),
+                            ),
+                            value: isExemptedEmployment,
+                            onChanged: (v) =>
+                                setState(() => isExemptedEmployment = v),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Invalidity certified by NSSF doctor',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: LG.navy),
+                            ),
+                            subtitle: const Text(
+                              'Permanent incapacity causing loss of earning capacity (100%)',
+                              style:
+                                  TextStyle(fontSize: 11.5, color: LG.muted),
+                            ),
+                            value: isInvalidityCertified,
+                            onChanged: (v) =>
+                                setState(() => isInvalidityCertified = v),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              "Survivors' benefit claim active",
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: LG.navy),
+                            ),
+                            subtitle: const Text(
+                              '100% payable to verified legal dependents (spouse, children, dependent parents)',
+                              style:
+                                  TextStyle(fontSize: 11.5, color: LG.muted),
+                            ),
+                            value: isSurvivorsClaimActive,
+                            onChanged: (v) =>
+                                setState(() => isSurvivorsClaimActive = v),
+                          ),
+                        ]),
+                      ),
+                    ],
+                  ),
+                ],
+                Builder(builder: (_) {
+                  final draft = _draftForProjection();
+                  if (draft.valueUgx <= 0) return const SizedBox.shrink();
+                  final preview = evaluateSocialSecurityAccess(draft);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: SoftCard(
+                      bordered: true,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            const Icon(Icons.verified_user_outlined,
+                                color: LG.navy, size: 17),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'LIVE ACCESS SPLIT · ${preview.activeRuleLabel.toUpperCase()}',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.6,
+                                  color: LG.navy,
+                                ),
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 8),
+                          InfoLabel(
+                            label: 'Available for withdrawal now',
+                            value: LG.moneyIn(preview.availableUgx, currency),
+                            valueColor: preview.availableUgx > 0
+                                ? LG.positive
+                                : LG.muted,
+                          ),
+                          InfoLabel(
+                            label: 'Restricted / locked balance',
+                            value: LG.moneyIn(preview.restrictedUgx, currency),
+                            valueColor: preview.restrictedUgx > 0
+                                ? LG.goldDeep
+                                : LG.muted,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            preview.nextUnlockHeadline,
+                            style: const TextStyle(
+                                fontSize: 12, color: LG.muted, height: 1.35),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
               ],
               if (widget.kind == AssetKind.other) ...[
                 const SectionTitle('Asset specifications',
@@ -1397,7 +1917,7 @@ class _AssetFormState extends State<AssetForm> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 14),
                         child: SoftCard(
-                          color: reached ? LG.goldSoft : LG.surfaceSubtle,
+                          bordered: true,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 10),
                           child: Row(children: [
@@ -1503,58 +2023,139 @@ class _AssetFormState extends State<AssetForm> {
                     ),
                   ),
                 ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: FormFieldBlock(
-                        title: 'Welfare / reserve ($currency)',
-                        child: TextFormField(
-                          controller: welfareReserveCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                                RegExp(r'[\d.,]')),
-                          ],
-                          decoration: const InputDecoration(hintText: '0'),
-                          onChanged: (_) =>
-                              setState(_syncValueFromSaccoBreakdown),
-                        ),
+                ResponsiveFormRow(
+                  first: FormFieldBlock(
+                    title: 'Retained interest / dividends ($currency)',
+                    help:
+                        'Credited interest & dividends kept in the SACCO (not withdrawn). Included in Total SACCO worth.',
+                    child: TextFormField(
+                      controller: retainedInterestCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                            RegExp(r'[\d.,]')),
+                      ],
+                      decoration: const InputDecoration(hintText: '0'),
+                      onChanged: (_) =>
+                          setState(_syncValueFromSaccoBreakdown),
+                    ),
+                  ),
+                  second: FormFieldBlock(
+                    title: 'Welfare / reserve ($currency)',
+                    child: TextFormField(
+                      controller: welfareReserveCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                            RegExp(r'[\d.,]')),
+                      ],
+                      decoration: const InputDecoration(hintText: '0'),
+                      onChanged: (_) =>
+                          setState(_syncValueFromSaccoBreakdown),
+                    ),
+                  ),
+                ),
+                if (widget.kind == AssetKind.savings)
+                  FormFieldBlock(
+                    title: rateDeclaredByBoard
+                        ? 'Board-declared dividend rate (% p.a.)'
+                        : 'Share dividend rate (% p.a.)',
+                    help:
+                        'Declared annual dividend rate on Share Capital (not applied to savings).',
+                    child: TextFormField(
+                      controller: dividendYieldCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                            RegExp(r'[\d.,]')),
+                      ],
+                      decoration: const InputDecoration(hintText: 'e.g. 12'),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                Builder(builder: (_) {
+                  final sav = parseDecimalAmount(savingsBalanceCtrl.text) ?? 0;
+                  final cap = parseDecimalAmount(shareCapitalCtrl.text) ?? 0;
+                  final ret =
+                      parseDecimalAmount(retainedInterestCtrl.text) ?? 0;
+                  final wel = parseDecimalAmount(welfareReserveCtrl.text) ?? 0;
+                  final total = sav + cap + ret + wel;
+                  if (total <= 0) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: SoftCard(
+                      bordered: true,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: InfoLabel(
+                        label: 'Total SACCO worth (auto-summed)',
+                        value: LG.moneyIn(total, currency),
+                        valueColor: LG.navy,
                       ),
                     ),
-                    if (widget.kind == AssetKind.savings) ...[
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FormFieldBlock(
-                          title: 'Share dividend (% p.a.)',
-                          help:
-                              'Expected annual dividend rate on Share Capital.',
-                          child: TextFormField(
-                            controller: dividendYieldCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                  RegExp(r'[\d.,]')),
-                            ],
-                            decoration:
-                                const InputDecoration(hintText: 'e.g. 12'),
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+                  );
+                }),
               ],
               if (widget.kind == AssetKind.investment ||
-                  widget.kind == AssetKind.savings) ...[
+                  widget.kind == AssetKind.savings ||
+                  widget.kind == AssetKind.socialSecurity) ...[
                 const SectionTitle(
                   'Interest & return schedule',
                   hint:
-                      'Enter the annual interest rate (% p.a.) and payout frequency to auto-compute expected interest per period and per year.',
+                      'Enter the annual or declared interest rate (% p.a.) and payout frequency to auto-compute expected returns.',
                 ),
+                SoftCard(
+                  bordered: true,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      widget.kind == AssetKind.socialSecurity
+                          ? 'Annual interest declared by Minister / Trustees'
+                          : 'Rates declared by Board (AGM / annual)',
+                      style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: LG.navy),
+                    ),
+                    subtitle: Text(
+                      widget.kind == AssetKind.socialSecurity
+                          ? 'Mark NSSF / pension rate as annual declared interest (e.g. Minister of Finance)'
+                          : 'Mark SACCO interest & dividend rates as Board-declared rates',
+                      style: const TextStyle(fontSize: 11.5, color: LG.muted),
+                    ),
+                    value: rateDeclaredByBoard,
+                    onChanged: (v) => setState(() {
+                      rateDeclaredByBoard = v;
+                      if (v && rateDeclarationYear == null) {
+                        rateDeclarationYear = DateTime.now().year - 1;
+                      }
+                    }),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (rateDeclaredByBoard)
+                  FormFieldBlock(
+                    title: 'Board declaration financial year',
+                    child: LGSelectField<int>(
+                      value: rateDeclarationYear,
+                      sheetTitle: 'Declaration year',
+                      hint: 'Select financial year',
+                      searchable: false,
+                      options: [
+                        for (var y = DateTime.now().year + 1;
+                            y >= DateTime.now().year - 6;
+                            y--)
+                          LGSelectOption<int>(value: y, label: '$y'),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => rateDeclarationYear = v),
+                    ),
+                  ),
                 FormFieldBlock(
                   title: 'Interest frequency',
                   help:
@@ -1574,7 +2175,9 @@ class _AssetFormState extends State<AssetForm> {
                 if (interestFrequency != InterestFrequency.none) ...[
                   FormFieldBlock(
                     title: interestRateIsAnnual
-                        ? 'Annual interest rate (% p.a.)'
+                        ? (rateDeclaredByBoard
+                            ? 'Board-declared interest rate (% p.a.)'
+                            : 'Annual interest rate (% p.a.)')
                         : 'Rate per ${interestFrequencyLabel(interestFrequency).toLowerCase()} period (%)',
                     help: interestRateIsAnnual
                         ? 'Annual rate (e.g. 12 for 12% p.a.). LonyoGang automatically divides it by your chosen frequency to compute expected interest.'
@@ -1630,14 +2233,14 @@ class _AssetFormState extends State<AssetForm> {
                 ],
                 if (projection.hasAnyProjection) ...[
                   SoftCard(
-                    color: LG.sageSoft,
+                    bordered: true,
                     padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Row(children: [
                           Icon(Icons.auto_graph_rounded,
-                              color: LG.positive, size: 18),
+                              color: LG.navy, size: 18),
                           SizedBox(width: 8),
                           Text(
                             'AUTO-COMPUTED EXPECTED RETURN',
@@ -1645,7 +2248,7 @@ class _AssetFormState extends State<AssetForm> {
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 0.7,
-                              color: LG.positive,
+                              color: LG.navy,
                             ),
                           ),
                         ]),
@@ -1944,7 +2547,10 @@ class _AssetFormState extends State<AssetForm> {
           accountLabel: _resolvedAccountLabel,
           parentAssetId: parentAssetId,
           isChildAccount: isChildAccount,
-          holderDateOfBirth: isChildAccount ? holderDateOfBirth : null,
+          holderDateOfBirth: (isChildAccount ||
+                  widget.kind == AssetKind.socialSecurity)
+              ? holderDateOfBirth
+              : null,
           graduationAge: isChildAccount ? graduationAge : null,
           graduatedAt: widget.existing?.graduatedAt,
           savingsBalanceUgx: parseDecimalAmount(savingsBalanceCtrl.text),
@@ -1955,7 +2561,10 @@ class _AssetFormState extends State<AssetForm> {
             return c != null && c > 0 ? c : null;
           }(),
           shareParValueUgx: parseDecimalAmount(shareParValueCtrl.text),
+          retainedInterestUgx: parseDecimalAmount(retainedInterestCtrl.text),
           welfareReserveUgx: parseDecimalAmount(welfareReserveCtrl.text),
+          rateDeclaredByBoard: rateDeclaredByBoard,
+          rateDeclarationYear: rateDeclaredByBoard ? rateDeclarationYear : null,
           acquiredAt: acquiredAt,
           coOwners: coOwners.text.trim(),
           liquidity: liquidity,
@@ -1982,7 +2591,52 @@ class _AssetFormState extends State<AssetForm> {
           serialOrRegNumber: serialOrRegNumber.text.trim().toUpperCase(),
           makeModelYear: makeModelYear.text.trim(),
           condition: condition,
-          depreciationRateBps: parsedDepBps);
+          depreciationRateBps: parsedDepBps,
+          socialSecurityScheme: widget.kind == AssetKind.socialSecurity
+              ? socialSecuritySchemeCode(socialSecurityScheme)
+              : '',
+          contributionStartDate: widget.kind == AssetKind.socialSecurity
+              ? contributionStartDate
+              : null,
+          contributionMonths: widget.kind == AssetKind.socialSecurity
+              ? int.tryParse(contributionMonthsCtrl.text.trim())
+              : null,
+          voluntaryBalanceUgx: widget.kind == AssetKind.socialSecurity
+              ? parseDecimalAmount(voluntaryBalanceCtrl.text)
+              : null,
+          smartlifeFixedBalanceUgx: widget.kind == AssetKind.socialSecurity
+              ? parseDecimalAmount(smartlifeFixedBalanceCtrl.text)
+              : null,
+          voluntaryLockInStartDate: widget.kind == AssetKind.socialSecurity
+              ? voluntaryLockInStartDate
+              : null,
+          employeeContributionMonthlyUgx:
+              widget.kind == AssetKind.socialSecurity
+                  ? parseDecimalAmount(employeeContribCtrl.text)
+                  : null,
+          employerContributionMonthlyUgx:
+              widget.kind == AssetKind.socialSecurity
+                  ? parseDecimalAmount(employerContribCtrl.text)
+                  : null,
+          midtermWithdrawnUgx: widget.kind == AssetKind.socialSecurity
+              ? parseDecimalAmount(midtermWithdrawnCtrl.text)
+              : null,
+          hasCertifiedDisability: widget.kind == AssetKind.socialSecurity &&
+              hasCertifiedDisability,
+          outOfEmploymentSince: widget.kind == AssetKind.socialSecurity
+              ? outOfEmploymentSince
+              : null,
+          isPermanentlyEmigrating: widget.kind == AssetKind.socialSecurity &&
+              isPermanentlyEmigrating,
+          isExemptedEmployment: widget.kind == AssetKind.socialSecurity &&
+              isExemptedEmployment,
+          isInvalidityCertified: widget.kind == AssetKind.socialSecurity &&
+              isInvalidityCertified,
+          isSurvivorsClaimActive: widget.kind == AssetKind.socialSecurity &&
+              isSurvivorsClaimActive,
+          pensionRetirementAge: widget.kind == AssetKind.socialSecurity
+              ? pensionRetirementAge
+              : null);
       await widget.store.upsertAsset(a);
       _saved = true;
       if (mounted) Navigator.pop(context);
@@ -2570,7 +3224,16 @@ class _EventFormState extends State<EventForm>{
   final desc=TextEditingController();final amt=TextEditingController();final notes=TextEditingController();
   late EventKind kind=widget.initialKind??EventKind.contribution;
   late String? assetId=widget.initialAssetId;
+  bool _adjustAssetBalance = true;
   DateTime day=DateTime.now();
+
+  bool get _supportsBalanceAdjustment =>
+      assetId != null &&
+      assetId!.isNotEmpty &&
+      (kind == EventKind.interest ||
+          kind == EventKind.dividend ||
+          kind == EventKind.contribution ||
+          kind == EventKind.withdrawal);
   bool _saving=false;
   bool _scanning=false;
   (List<int>, String, String)? _pendingReceipt;
@@ -2784,7 +3447,26 @@ class _EventFormState extends State<EventForm>{
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'[\d.,]'))
               ],
-              validator: requireDecimalAmount)),
+              validator: (v) {
+                final base = requireDecimalAmount(v);
+                if (base != null) return base;
+                if (kind == EventKind.withdrawal &&
+                    _adjustAssetBalance &&
+                    assetId != null) {
+                  final linked = widget.store.state.assets
+                      .where((a) => a.id == assetId && !a.archived)
+                      .firstOrNull;
+                  if (linked != null &&
+                      linked.kind == AssetKind.socialSecurity) {
+                    final access = evaluateSocialSecurityAccess(linked);
+                    final parsed = parseDecimalAmount(v ?? '') ?? 0;
+                    if (parsed > access.availableUgx) {
+                      return 'Exceeds available balance (${LG.moneyIn(access.availableUgx, linked.currency)}). Restricted funds cannot be withdrawn until eligibility is met.';
+                    }
+                  }
+                }
+                return null;
+              })),
       FormFieldBlock(
           title: 'Related asset (optional)',
           child: LGSelectField<String>(
@@ -2807,6 +3489,100 @@ class _EventFormState extends State<EventForm>{
                       ))
                   .toList(),
               onChanged: (v) => setState(() => assetId = v))),
+      Builder(builder: (_) {
+        if (kind != EventKind.withdrawal || assetId == null) {
+          return const SizedBox.shrink();
+        }
+        final linked = widget.store.state.assets
+            .where((a) => a.id == assetId && !a.archived)
+            .firstOrNull;
+        if (linked == null || linked.kind != AssetKind.socialSecurity) {
+          return const SizedBox.shrink();
+        }
+        final access = evaluateSocialSecurityAccess(linked);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: SoftCard(
+            bordered: true,
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Icon(
+                    access.availableUgx > 0
+                        ? Icons.verified_user_outlined
+                        : Icons.lock_outline_rounded,
+                    color: access.availableUgx > 0 ? LG.navy : LG.negative,
+                    size: 17,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'WITHDRAWAL ACCESS GUARD · ${access.activeRuleLabel.toUpperCase()}',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.5,
+                        color: LG.navy,
+                      ),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                InfoLabel(
+                  label: 'Available to withdraw',
+                  value: LG.moneyIn(access.availableUgx, linked.currency),
+                  valueColor:
+                      access.availableUgx > 0 ? LG.positive : LG.negative,
+                ),
+                InfoLabel(
+                  label: 'Restricted (locked)',
+                  value: LG.moneyIn(access.restrictedUgx, linked.currency),
+                  valueColor: LG.goldDeep,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  access.nextUnlockHeadline,
+                  style: const TextStyle(fontSize: 11.5, color: LG.muted),
+                ),
+              ],
+            ),
+          ),
+        );
+      }),
+      if (_supportsBalanceAdjustment) ...[
+        SoftCard(
+          bordered: true,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              kind == EventKind.withdrawal
+                  ? 'Deduct from linked asset balance'
+                  : (kind == EventKind.contribution
+                      ? 'Add to linked asset balance'
+                      : 'Credit to asset balance (not withdrawn)'),
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: LG.navy,
+              ),
+            ),
+            subtitle: Text(
+              kind == EventKind.withdrawal
+                  ? 'Reduces the linked account balance (retained interest first, then savings).'
+                  : (kind == EventKind.contribution
+                      ? 'Increases the linked account savings & total worth.'
+                      : 'Adds retained interest / dividend to total SACCO or account worth unless withdrawn.'),
+              style: const TextStyle(fontSize: 11.5, color: LG.muted),
+            ),
+            value: _adjustAssetBalance,
+            onChanged: (v) => setState(() => _adjustAssetBalance = v),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
       FormFieldBlock(
           title: 'Date',
           required: true,
@@ -2828,7 +3604,7 @@ class _EventFormState extends State<EventForm>{
       FormFieldBlock(
           title: 'Notes',
           help:
-              'An activity entry does not automatically change asset valuations. Update the asset value separately after reconciling statements.',
+              'When balance capitalization is turned off, this entry is logged in cashflow history without altering the asset balance.',
           child: TextFormField(controller: notes, maxLines: 3)),
       const SizedBox(height: 16),
       ElevatedButton(
@@ -2846,7 +3622,9 @@ class _EventFormState extends State<EventForm>{
                         amountUgx: parseDecimalAmount(amt.text) ?? 0,
                         occurredAt: day,
                         assetId: assetId,
-                        notes: notes.text));
+                        notes: notes.text,
+                        adjustAssetBalance:
+                            _supportsBalanceAdjustment && _adjustAssetBalance));
                     if (_pendingReceipt != null) {
                       final (bytes, filename, mime) = _pendingReceipt!;
                       await widget.store.addEventAttachment(
@@ -2926,7 +3704,7 @@ class GoalsScreen extends StatelessWidget {
                                     minHeight: 5,
                                     color: LG.navy,
                                     backgroundColor: LG.line,
-                                    borderRadius: BorderRadius.circular(3)),
+                                    borderRadius: BorderRadius.zero),
                                 const SizedBox(height: 9),
                                 Text(
                                     '${LG.money(g.savedUgx)} of ${LG.money(g.targetUgx)}',
@@ -3524,7 +4302,7 @@ Future<void> _reminderDialog(BuildContext context, PortfolioStore store,
       showDragHandle: true,
       backgroundColor: LG.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.zero,
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
@@ -3734,7 +4512,7 @@ class SettingsScreen extends StatelessWidget {
       final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
       return SoftCard(child:Column(children:[
         const InfoLabel(label:'App',value:'LonyoGang Heritage'),
-        const InfoLabel(label:'Version',value:'0.5.5'),
+        const InfoLabel(label:'Version',value:'0.5.6'),
         const InfoLabel(label:'Default currency',value:'UGX'),
         InfoLabel(label:'Cloud synchronization',value:hasOnline?'Configured (E2E encrypted)':'Local-only mode'),
         const InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM 256)'),

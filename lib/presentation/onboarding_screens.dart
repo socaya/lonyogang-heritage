@@ -707,7 +707,7 @@ class _OtpBoxes extends StatelessWidget {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: LG.white,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.zero,
                       border: Border.all(
                         color: active ? LG.gold : LG.line,
                         width: active ? 1.5 : 1,
@@ -1428,7 +1428,7 @@ class _TermsCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: () => onChanged(!value),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.zero,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

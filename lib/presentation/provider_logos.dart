@@ -348,7 +348,7 @@ class ProviderBrandCatalog {
       sector: ProviderSector.unitTrust,
       primary: Color(0xFF004A99),
       accent: Color(0xFFF2A900),
-      matchTokens: ['nssf'],
+      matchTokens: ['nssf', 'national social security fund', 'smartlife'],
       glyph: ProviderBrandGlyph.familyShield,
     ),
     ProviderBrandSpec(
@@ -359,6 +359,42 @@ class ProviderBrandCatalog {
       accent: Color(0xFFD9A441),
       matchTokens: ['mazima'],
       glyph: ProviderBrandGlyph.risingArc,
+    ),
+    ProviderBrandSpec(
+      id: 'urbra',
+      displayName: 'URBRA Licensed Pension Scheme',
+      sector: ProviderSector.unitTrust,
+      primary: Color(0xFF102D3F),
+      accent: Color(0xFFB58A3A),
+      matchTokens: ['urbra', 'occupational pension', 'retirement benefits'],
+      glyph: ProviderBrandGlyph.sovereignPillar,
+    ),
+    ProviderBrandSpec(
+      id: 'zamara',
+      displayName: 'Zamara Retirement Fund',
+      sector: ProviderSector.unitTrust,
+      primary: Color(0xFF003B73),
+      accent: Color(0xFFE07A2E),
+      matchTokens: ['zamara'],
+      glyph: ProviderBrandGlyph.horizonArc,
+    ),
+    ProviderBrandSpec(
+      id: 'octagon',
+      displayName: 'Octagon Pension Services',
+      sector: ProviderSector.unitTrust,
+      primary: Color(0xFF1D4E4E),
+      accent: Color(0xFFC89B3C),
+      matchTokens: ['octagon'],
+      glyph: ProviderBrandGlyph.emeraldFacet,
+    ),
+    ProviderBrandSpec(
+      id: 'public_service_pension',
+      displayName: 'Uganda Public Service Pension',
+      sector: ProviderSector.sovereignExchange,
+      primary: Color(0xFF1C1C1E),
+      accent: Color(0xFFD9A441),
+      matchTokens: ['public service pension', 'government pension', 'civil service pension'],
+      glyph: ProviderBrandGlyph.craneCrest,
     ),
 
     // ── Sovereign & Exchange ─────────────────────────────────────────────────
@@ -597,7 +633,7 @@ class ProviderBrandIcon extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: spec.primary,
-          borderRadius: BorderRadius.circular(size * 0.30),
+          borderRadius: BorderRadius.zero,
         ),
         child: CustomPaint(
           painter: _ProviderGlyphPainter(spec: spec),
@@ -681,7 +717,7 @@ class _ProviderLogoAvatarState extends State<ProviderLogoAvatar> {
   Widget build(BuildContext context) {
     if (_customBytes != null) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(widget.size * 0.30),
+        borderRadius: BorderRadius.zero,
         child: Container(
           width: widget.size,
           height: widget.size,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/design.dart';
 import '../data/app_lock.dart';
+import '../data/backend_config.dart';
 import '../data/portfolio_store.dart';
 import '../data/remote_sync.dart';
 import '../data/resource_hydrator.dart';
@@ -123,6 +124,8 @@ class DataSyncStatusScreen extends StatelessWidget {
                 ],
                 const SizedBox(height: 18),
                 const SectionTitle('Remote state'),
+                _CloudServerConfigCard(store: store),
+                const SizedBox(height: 12),
                 _RemoteStatusCard(sync: effectiveSync),
                 _OnlineAccountCta(store: store),
                 _ResourceHydrateCta(store: store),
@@ -181,6 +184,241 @@ class DataSyncStatusScreen extends StatelessWidget {
                 ),
               ]);
         });
+  }
+}
+
+class _CloudServerConfigCard extends StatefulWidget {
+  final PortfolioStore store;
+  const _CloudServerConfigCard({required this.store});
+
+  @override
+  State<_CloudServerConfigCard> createState() => _CloudServerConfigCardState();
+}
+
+class _CloudServerConfigCardState extends State<_CloudServerConfigCard> {
+  final _urlCtrl = TextEditingController();
+  bool _initialized = false;
+  bool _testing = false;
+  bool _saving = false;
+  BackendHealthResult? _health;
+  String? _validationError;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      final scope = OnlineScope.maybeOf(context);
+      final current = scope?.backendBaseUri ?? scope?.sync?.baseUri;
+      _urlCtrl.text = current?.toString() ?? '';
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _testHealth() async {
+    final uri = BackendConfigStore.normalizeAndValidate(_urlCtrl.text);
+    if (uri == null) {
+      setState(() {
+        _validationError =
+            'Enter a valid HTTPS server URL (e.g. https://api.lonyogang.com)';
+        _health = null;
+      });
+      return;
+    }
+    setState(() {
+      _validationError = null;
+      _testing = true;
+      _health = null;
+    });
+    final result = await BackendConfigStore.probeHealth(uri);
+    if (mounted) {
+      setState(() {
+        _testing = false;
+        _health = result;
+      });
+    }
+  }
+
+  Future<void> _saveUrl() async {
+    final scope = OnlineScope.maybeOf(context);
+    final updater = scope?.onUpdateBackendUrl;
+    if (updater == null) return;
+    final raw = _urlCtrl.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _saving = true);
+      try {
+        await updater(null);
+        if (mounted) {
+          setState(() {
+            _health = null;
+            _validationError = null;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+                content: Text('Disconnected from cloud server (local-only)')),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+      return;
+    }
+    final uri = BackendConfigStore.normalizeAndValidate(raw);
+    if (uri == null) {
+      setState(() {
+        _validationError =
+            'Enter a valid HTTPS server URL (e.g. https://api.lonyogang.com)';
+      });
+      return;
+    }
+    setState(() {
+      _validationError = null;
+      _saving = true;
+    });
+    try {
+      await updater(uri);
+      if (mounted) {
+        _urlCtrl.text = uri.toString();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Cloud API connected: $uri')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = OnlineScope.maybeOf(context);
+    final canConfigure = scope?.onUpdateBackendUrl != null;
+    final currentUri = scope?.backendBaseUri ?? scope?.sync?.baseUri;
+    return SoftCard(
+      bordered: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(
+              currentUri != null
+                  ? Icons.cloud_done_outlined
+                  : Icons.cloud_outlined,
+              color: currentUri != null ? LG.navy : LG.muted,
+              size: 19,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Cloud API server',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            InfoHint(
+              title: 'Cloud API server',
+              message:
+                  'Connect this Android app to your deployed LonyoGang Heritage backend API (HTTPS) for E2E encrypted sync, attachments, FX rates, and recovery.',
+              size: 15,
+            ),
+          ]),
+          const SizedBox(height: 10),
+          if (!canConfigure)
+            InfoLabel(
+              label: 'Endpoint',
+              value: currentUri?.toString() ?? 'Local-only build',
+            )
+          else ...[
+            TextField(
+              controller: _urlCtrl,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                hintText: 'https://api.lonyogang.com',
+                errorText: _validationError,
+                isDense: true,
+              ),
+            ),
+            if (_health != null) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Icon(
+                  _health!.healthy
+                      ? Icons.check_circle_outline
+                      : Icons.error_outline,
+                  size: 16,
+                  color: _health!.healthy ? LG.navy : LG.negative,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _health!.message,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _health!.healthy ? LG.navy : LG.negative,
+                    ),
+                  ),
+                ),
+              ]),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                  ),
+                  onPressed: _testing || _saving ? null : _testHealth,
+                  icon: _testing
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check_rounded, size: 16),
+                  label: Text(_testing ? 'Testing…' : 'Test connection'),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 6),
+                  ),
+                  onPressed: _saving || _testing ? null : _saveUrl,
+                  icon: const Icon(Icons.link_rounded, size: 16),
+                  label: Text(_saving
+                      ? 'Saving…'
+                      : (currentUri == null ? 'Connect server' : 'Update URL')),
+                ),
+                if (currentUri != null)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      foregroundColor: LG.negative,
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () {
+                            _urlCtrl.clear();
+                            _saveUrl();
+                          },
+                    child: const Text('Disconnect'),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

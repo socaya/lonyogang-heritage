@@ -25,6 +25,7 @@ import 'forms.dart';
 import 'onboarding_screens.dart';
 import 'online_privacy_screen.dart';
 import 'online_scope.dart';
+import 'provider_logos.dart';
 import 'report_actions.dart';
 import 'screens.dart' show AssetDetails;
 import 'security_screens.dart';
@@ -91,7 +92,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
                 color: LG.navy,
-                borderRadius: BorderRadius.circular(LG.r),
+                borderRadius: BorderRadius.zero,
               ),
               child: Row(children: [
                 Expanded(
@@ -682,74 +683,687 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
   }
 }
 
+/// Opens a searchable, categorized Material 3 multi-select sheet allowing the
+/// user to attach any number of protective legacy Terms & Conditions (e.g.
+/// No Sale, No Mortgage, No Litigation, Creditor Shield, Age Milestone Release).
+Future<List<String>?> showLegacyTermsMultiSelectSheet(
+  BuildContext context, {
+  required List<String> initialSelected,
+  String title = 'Legacy terms & conditions',
+}) async {
+  final selected = <String>{...initialSelected};
+  final searchCtrl = TextEditingController();
+  try {
+    return await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: LG.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.zero,
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final q = searchCtrl.text.trim().toLowerCase();
+          final filtered = q.isEmpty
+              ? kLegacyTermsCatalog
+              : kLegacyTermsCatalog
+                  .where((t) =>
+                      t.title.toLowerCase().contains(q) ||
+                      t.category.toLowerCase().contains(q) ||
+                      t.summary.toLowerCase().contains(q))
+                  .toList();
+          final grouped = <String, List<LegacyTermSpec>>{};
+          for (final t in filtered) {
+            grouped.putIfAbsent(t.category, () => []).add(t);
+          }
+          final maxH = MediaQuery.sizeOf(ctx).height * 0.82;
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxH),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: Theme.of(ctx).textTheme.titleMedium,
+                            ),
+                          ),
+                          if (selected.isNotEmpty)
+                            TextButton(
+                              onPressed: () =>
+                                  setSheet(() => selected.clear()),
+                              child: const Text('Clear all'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                      child: TextField(
+                        controller: searchCtrl,
+                        onChanged: (_) => setSheet(() {}),
+                        decoration: const InputDecoration(
+                          hintText:
+                              'Search terms (e.g. No Sale, Legal, Creditor)…',
+                          prefixIcon: Icon(Icons.search_rounded, size: 20),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                        children: [
+                          for (final entry in grouped.entries) ...[
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(6, 10, 6, 4),
+                              child: Text(
+                                entry.key.toUpperCase(),
+                                style: LG.eyebrow(color: LG.goldDeep),
+                              ),
+                            ),
+                            for (final spec in entry.value)
+                              CheckboxListTile(
+                                value: selected.contains(spec.title),
+                                activeColor: LG.navy,
+                                checkColor: LG.white,
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                title: Text(
+                                  spec.title,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: LG.navy,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  spec.summary,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: LG.muted,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                onChanged: (checked) => setSheet(() {
+                                  if (checked == true) {
+                                    selected.add(spec.title);
+                                  } else {
+                                    selected.remove(spec.title);
+                                  }
+                                }),
+                              ),
+                          ],
+                          if (grouped.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text(
+                                  'No matching terms found',
+                                  style: TextStyle(color: LG.muted),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: LG.line)),
+                      ),
+                      child: ElevatedButton(
+                        onPressed: () =>
+                            Navigator.pop(ctx, selected.toList()),
+                        child: Text(
+                          selected.isEmpty
+                              ? 'Apply (no terms selected)'
+                              : 'Apply ${selected.length} ${selected.length == 1 ? 'term' : 'terms'}',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  } finally {
+    searchCtrl.dispose();
+  }
+}
+
 class BeneficiariesScreen extends StatelessWidget {
   final PortfolioStore store;
-  const BeneficiariesScreen({super.key,required this.store});
-  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:store,builder:(context,_){
-    final people=store.state.beneficiaries;
-    final total=people.fold<int>(0,(s,p)=>s+p.intendedShareBps);
-    return WealthPage(
-      title:'Legacy planning',
-      subtitle:'Planning notes only. These records do not grant access, transfer property or replace a valid will or formal beneficiary nomination.',
-      children:[
-      SoftCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Row(children:[
-          const Text('INTENDED ALLOCATION',style:TextStyle(color:LG.muted,fontWeight:FontWeight.w700,fontSize:11,letterSpacing:0.9)),
-          const SizedBox(width:4),
-          const InfoHint(
-            title:'Non-binding planning notes',
-            message:'Percentages are non-binding intentions, not a legal division of assets, and do not grant access or replace a valid will.',
-            size:14,
+  const BeneficiariesScreen({super.key, required this.store});
+
+  Future<void> _openQuickAssignPicker(
+    BuildContext context,
+    WealthAsset asset,
+  ) async {
+    final people = store.state.beneficiaries;
+    if (people.isEmpty) {
+      openWealthPage(
+        context,
+        BeneficiaryFormScreen(store: store, initialAssetId: asset.id),
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: LG.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.zero,
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Assign ${asset.name}',
+                  style: Theme.of(ctx).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              const Text(
+                'Choose a beneficiary to assign a percentage share and protective terms.',
+                style: TextStyle(color: LG.muted, fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              for (final b in people)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const LGIconBadge(
+                    icon: Icons.person_outline,
+                    size: 36,
+                    iconSize: 18,
+                  ),
+                  title: Text(b.name,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(b.relationship,
+                      style: const TextStyle(color: LG.muted, fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_right_rounded,
+                      color: LG.muted, size: 18),
+                  onTap: () => Navigator.pop(ctx, b.id),
+                ),
+              const Divider(),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const LGIconBadge(
+                  icon: Icons.person_add_alt_1_outlined,
+                  iconColor: LG.goldDeep,
+                  size: 36,
+                  iconSize: 18,
+                ),
+                title: const Text('Create new beneficiary for this asset',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: LG.navy)),
+                onTap: () => Navigator.pop(ctx, '__new__'),
+              ),
+            ],
           ),
-        ]),
-        const SizedBox(height:8),Text('${(total/100).toStringAsFixed(0)}% planned',
-          style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFeatures:LG.tabular)),
-        const SizedBox(height:10),LinearProgressIndicator(value:(total/10000).clamp(0.0,1.0).toDouble(),
-          color:LG.navy,backgroundColor:LG.line,minHeight:5,borderRadius:BorderRadius.circular(3)),
-        const SizedBox(height:8),const Text('Planning notes only — do not grant access',
-          style:TextStyle(color:LG.muted,fontSize:11.5)),
-      ])),const SizedBox(height:20),SectionTitle('Beneficiaries (${people.length})'),
-      if(people.isEmpty)const EmptySection(title:'No intended beneficiaries',detail:'Create a planning entry. Avoid sensitive identification numbers.')
-      else ...people.map((p)=>Padding(padding:const EdgeInsets.only(bottom:8),
-        child:SoftCard(onTap:()=>openWealthPage(context,BeneficiaryFormScreen(store:store,existing:p)),child:Row(children:[
-          const Icon(Icons.person_outline,color:LG.muted,size:20),
-          const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(p.name,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14.5)),
-            Text(p.relationship,style:const TextStyle(color:LG.muted,fontSize:12)),
-          ])),
-          Text('${(p.intendedShareBps/100).toStringAsFixed(0)}%',
-            style:const TextStyle(color:LG.navy,fontWeight:FontWeight.w700,fontFeatures:LG.tabular)),
-          const SizedBox(width:4),
-          const Icon(Icons.chevron_right,color:LG.muted,size:18),
-        ])))),
-      const SizedBox(height:14),
-      ElevatedButton.icon(onPressed:()=>openWealthPage(context,BeneficiaryFormScreen(store:store)),
-        icon:const Icon(Icons.add),label:const Text('Add planning entry')),
-      const SizedBox(height:20),
-      const SectionTitle('Legacy continuity packet',
-        hint:'Export or share a structured PDF/CSV packet of beneficiaries, trusted contacts, documents, and asset institutions.'),
-      ReportContextBar(store:store,kind:ReportKind.legacyPacket,periodDays:0),
-      const SizedBox(height:20),const SectionTitle('Other continuity records'),
-      SoftCard(onTap:()=>openWealthPage(context,LegacyScreen(store:store)),child:const Row(children:[
-        Icon(Icons.people_outline,color:LG.sage),SizedBox(width:12),
-        Expanded(child:Text('Trusted contacts',style:TextStyle(fontWeight:FontWeight.w700))),
-        Icon(Icons.chevron_right,color:LG.muted),
-      ])),
-      const SizedBox(height:10),
-      SoftCard(onTap:()=>openWealthPage(context,DocumentsScreen(store:store)),child:const Row(children:[
-        Icon(Icons.folder_outlined,color:LG.sage),SizedBox(width:12),
-        Expanded(child:Text('Document records',style:TextStyle(fontWeight:FontWeight.w700))),
-        Icon(Icons.chevron_right,color:LG.muted),
-      ])),
-    ]);
-  });
+        ),
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    if (picked == '__new__') {
+      openWealthPage(
+        context,
+        BeneficiaryFormScreen(store: store, initialAssetId: asset.id),
+      );
+      return;
+    }
+    final person = people.where((b) => b.id == picked).firstOrNull;
+    if (person != null) {
+      openWealthPage(
+        context,
+        BeneficiaryFormScreen(
+          store: store,
+          existing: person,
+          initialAssetId: asset.id,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: store,
+        builder: (context, _) {
+          final people = store.state.beneficiaries;
+          final assets =
+              store.state.assets.where((a) => !a.archived).toList();
+          final assetById = {for (final a in assets) a.id: a};
+          final total =
+              people.fold<int>(0, (s, p) => s + p.intendedShareBps);
+          final assignedAssetIds = <String>{
+            for (final p in people)
+              for (final a in p.assetAssignments)
+                if (assetById.containsKey(a.assetId)) a.assetId,
+          };
+          return WealthPage(
+            title: 'Legacy planning',
+            subtitle:
+                'Planning notes only. These records do not grant access, transfer property or replace a valid will or formal beneficiary nomination.',
+            children: [
+              SoftCard(
+                bordered: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      const Expanded(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'INTENDED ALLOCATION',
+                                softWrap: true,
+                                style: TextStyle(
+                                  color: LG.muted,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                  letterSpacing: 0.9,
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: 4),
+                            InfoHint(
+                              title: 'Non-binding planning notes',
+                              message:
+                                  'Percentages and protective terms are non-binding estate planning intentions, not a legal division of assets, and do not grant access or replace a valid will.',
+                              size: 14,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${assignedAssetIds.length}/${assets.length} assets assigned',
+                        style: const TextStyle(
+                          color: LG.goldDeep,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${(total / 100).toStringAsFixed(0)}% planned',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontFeatures: LG.tabular),
+                    ),
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      value: (total / 10000).clamp(0.0, 1.0).toDouble(),
+                      color: LG.navy,
+                      backgroundColor: LG.line,
+                      minHeight: 5,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Planning notes only — do not grant access',
+                      style: TextStyle(color: LG.muted, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              SectionTitle(
+                'Beneficiaries (${people.length})',
+                action: TextButton.icon(
+                  onPressed: () => openWealthPage(
+                    context,
+                    BeneficiaryFormScreen(store: store),
+                  ),
+                  icon: const Icon(Icons.add, size: 17),
+                  label: const Text('Add'),
+                ),
+              ),
+              if (people.isEmpty)
+                const EmptySection(
+                  title: 'No intended beneficiaries',
+                  detail:
+                      'Create a planning entry, link assets by percentage, and attach protective terms.',
+                )
+              else
+                ...people.map((p) {
+                  final assignedCount = p.assetAssignments
+                      .where((a) => assetById.containsKey(a.assetId))
+                      .length;
+                  final termsCount = <String>{
+                    ...p.legacyTerms,
+                    for (final a in p.assetAssignments) ...a.allTerms,
+                  }.length;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SoftCard(
+                      bordered: true,
+                      onTap: () => openWealthPage(
+                        context,
+                        BeneficiaryFormScreen(store: store, existing: p),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            const LGIconBadge(
+                              icon: Icons.person_outline,
+                              size: 38,
+                              iconSize: 19,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    p.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                      color: LG.navy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    [
+                                      p.relationship,
+                                      if (assignedCount > 0)
+                                        '$assignedCount ${assignedCount == 1 ? 'asset' : 'assets'} assigned',
+                                      if (termsCount > 0)
+                                        '$termsCount ${termsCount == 1 ? 'term' : 'terms'}',
+                                    ].join(' · '),
+                                    style: const TextStyle(
+                                      color: LG.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '${(p.intendedShareBps / 100).toStringAsFixed(0)}%',
+                              style: const TextStyle(
+                                color: LG.navy,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                fontFeatures: LG.tabular,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right_rounded,
+                                color: LG.subtle, size: 18),
+                          ]),
+                          if (p.assetAssignments.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Container(height: 1, color: LG.line),
+                            const SizedBox(height: 8),
+                            for (final a in p.assetAssignments.take(3))
+                              if (assetById[a.assetId] != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          assetById[a.assetId]!.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: LG.navy,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '${a.sharePct.toStringAsFixed(a.shareBps % 100 == 0 ? 0 : 1)}%',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: LG.goldDeep,
+                                          fontFeatures: LG.tabular,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              const SizedBox(height: 10),
+              ElevatedButton.icon(
+                onPressed: () => openWealthPage(
+                  context,
+                  BeneficiaryFormScreen(store: store),
+                ),
+                icon: const Icon(Icons.add),
+                label: const Text('Add planning entry'),
+              ),
+              if (assets.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionTitle(
+                  'Portfolio asset assignments (${assets.length})',
+                  hint:
+                      'Every active portfolio asset can be linked to one or more beneficiaries by percentage with protective Terms & Conditions (total per asset capped at 100%).',
+                ),
+                ...assets.map((asset) {
+                  final assignedBps = store.assignedBpsForAsset(asset.id);
+                  final holders = <(BeneficiaryRecord, AssetAssignment)>[
+                    for (final b in people)
+                      for (final a in b.assetAssignments)
+                        if (a.assetId == asset.id) (b, a),
+                  ];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SoftCard(
+                      bordered: true,
+                      onTap: () => _openQuickAssignPicker(context, asset),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ProviderLogoAvatar(
+                                asset: asset,
+                                store: store,
+                                size: 38,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      asset.name,
+                                      softWrap: true,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                        color: LG.navy,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      [
+                                        if (asset.accountNumber.isNotEmpty)
+                                          'Portfolio # ${asset.accountNumber}',
+                                        LG.moneyIn(asset.attributableUgx,
+                                            asset.currency, true),
+                                      ].join(' · '),
+                                      style: const TextStyle(
+                                        color: LG.muted,
+                                        fontSize: 12,
+                                        fontFeatures: LG.tabular,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                assignedBps == 0
+                                    ? 'Assign'
+                                    : '${(assignedBps / 100).toStringAsFixed(0)}%',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: assignedBps == 10000
+                                      ? LG.navy
+                                      : LG.goldDeep,
+                                  fontFeatures: LG.tabular,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (holders.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(height: 1, color: LG.line),
+                            const SizedBox(height: 8),
+                            for (final h in holders)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${h.$1.name} (${h.$1.relationship})',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: LG.navy,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${h.$2.sharePct.toStringAsFixed(h.$2.shareBps % 100 == 0 ? 0 : 1)}%',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: LG.navy,
+                                            fontFeatures: LG.tabular,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (h.$2.allTerms.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          h.$2.allTerms.join(' · '),
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: LG.goldDeep,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ],
+              const SizedBox(height: 20),
+              const SectionTitle(
+                'Legacy continuity packet',
+                hint:
+                    'Export or share a structured PDF/CSV packet of beneficiaries, asset assignments, protective terms, trusted contacts, documents, and asset institutions.',
+              ),
+              ReportContextBar(
+                store: store,
+                kind: ReportKind.legacyPacket,
+                periodDays: 0,
+              ),
+              const SizedBox(height: 20),
+              const SectionTitle('Other continuity records'),
+              SoftCard(
+                bordered: true,
+                onTap: () => openWealthPage(context, LegacyScreen(store: store)),
+                child: const Row(children: [
+                  Icon(Icons.people_outline, color: LG.navy),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text('Trusted contacts',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: LG.muted),
+                ]),
+              ),
+              const SizedBox(height: 10),
+              SoftCard(
+                bordered: true,
+                onTap: () =>
+                    openWealthPage(context, DocumentsScreen(store: store)),
+                child: const Row(children: [
+                  Icon(Icons.folder_outlined, color: LG.navy),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text('Document records',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: LG.muted),
+                ]),
+              ),
+            ],
+          );
+        },
+      );
 }
 
 class BeneficiaryFormScreen extends StatefulWidget {
-  final PortfolioStore store; final BeneficiaryRecord? existing;
-  const BeneficiaryFormScreen({super.key,required this.store,this.existing});
-  @override State<BeneficiaryFormScreen> createState()=>_BeneficiaryFormScreenState();
+  final PortfolioStore store;
+  final BeneficiaryRecord? existing;
+  /// Optional pre-selected asset to assign right after opening the form.
+  final String? initialAssetId;
+  const BeneficiaryFormScreen({
+    super.key,
+    required this.store,
+    this.existing,
+    this.initialAssetId,
+  });
+  @override
+  State<BeneficiaryFormScreen> createState() => _BeneficiaryFormScreenState();
 }
+
 class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
   final key = GlobalKey<FormState>();
   late final name = TextEditingController(text: widget.existing?.name ?? '');
@@ -761,7 +1375,33 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
   late final share = TextEditingController(
       text: ((widget.existing?.intendedShareBps ?? 0) / 100).toStringAsFixed(0));
   late final notes = TextEditingController(text: widget.existing?.notes ?? '');
+  late final List<AssetAssignment> _assignments = [
+    ...(widget.existing?.assetAssignments ?? const []),
+  ];
+  late List<String> _generalTerms = [
+    ...(widget.existing?.legacyTerms ?? const []),
+  ];
   bool saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialAssetId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final existingIdx = _assignments
+            .indexWhere((a) => a.assetId == widget.initialAssetId);
+        if (existingIdx >= 0) {
+          _openAssetAssignmentSheet(
+            editing: _assignments[existingIdx],
+            editIndex: existingIdx,
+          );
+        } else {
+          _openAssetAssignmentSheet(preselectedAssetId: widget.initialAssetId);
+        }
+      });
+    }
+  }
 
   bool _isCustomRelation(String? v) {
     if (v == null || v.trim().isEmpty) return false;
@@ -782,8 +1422,332 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
     super.dispose();
   }
 
+  int _remainingBpsForAsset(String assetId, {int? ignoreIndex}) {
+    final otherBeneficiariesBps = widget.store.assignedBpsForAsset(
+      assetId,
+      excludeBeneficiaryId: widget.existing?.id,
+    );
+    var localBps = 0;
+    for (var i = 0; i < _assignments.length; i++) {
+      if (i == ignoreIndex) continue;
+      if (_assignments[i].assetId == assetId) {
+        localBps += _assignments[i].shareBps;
+      }
+    }
+    return (10000 - otherBeneficiariesBps - localBps).clamp(0, 10000);
+  }
+
+  Future<void> _openAssetAssignmentSheet({
+    AssetAssignment? editing,
+    int? editIndex,
+    String? preselectedAssetId,
+  }) async {
+    final activeAssets =
+        widget.store.state.assets.where((a) => !a.archived).toList();
+    if (activeAssets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Add at least one portfolio asset first.')),
+      );
+      return;
+    }
+
+    final sheetForm = GlobalKey<FormState>();
+    String? pickedAssetId = editing?.assetId ?? preselectedAssetId;
+    if (pickedAssetId != null &&
+        !activeAssets.any((a) => a.id == pickedAssetId)) {
+      pickedAssetId = null;
+    }
+    final pctCtrl = TextEditingController(
+      text: editing != null
+          ? editing.sharePct
+              .toStringAsFixed(editing.shareBps % 100 == 0 ? 0 : 1)
+          : (pickedAssetId != null
+              ? (_remainingBpsForAsset(pickedAssetId) / 100).toStringAsFixed(0)
+              : ''),
+    );
+    final customTermsCtrl =
+        TextEditingController(text: editing?.customTerms ?? '');
+    List<String> selectedTerms = [...(editing?.termsAndConditions ?? const [])];
+    int? releaseAge = editing?.releaseAge;
+
+    try {
+      final result = await showModalBottomSheet<AssetAssignment>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        backgroundColor: LG.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
+        ),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheet) {
+            final maxBps = pickedAssetId == null
+                ? 10000
+                : _remainingBpsForAsset(pickedAssetId!,
+                    ignoreIndex: editIndex);
+            final maxPct = maxBps / 100.0;
+            final selectableAssets = activeAssets.where((a) {
+              if (a.id == editing?.assetId) return true;
+              return !_assignments.any((x) => x.assetId == a.id);
+            }).toList();
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  MediaQuery.viewInsetsOf(ctx).bottom + 20,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.84,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Form(
+                      key: sheetForm,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            editing == null
+                                ? 'Assign portfolio asset'
+                                : 'Edit asset assignment',
+                            style: Theme.of(ctx).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 14),
+                          FormFieldBlock(
+                            title: 'Portfolio asset',
+                            required: true,
+                            child: LGSelectField<String>(
+                              value: pickedAssetId,
+                              sheetTitle: 'Select asset to assign',
+                              hint: 'Choose investment, property, SACCO, or asset',
+                              searchable: true,
+                              options: selectableAssets.map((a) {
+                                final remPct = (_remainingBpsForAsset(a.id,
+                                            ignoreIndex: editIndex) /
+                                        100)
+                                    .toStringAsFixed(0);
+                                final subParts = [
+                                  if (a.accountNumber.isNotEmpty)
+                                    'Portfolio # ${a.accountNumber}',
+                                  LG.moneyIn(
+                                      a.attributableUgx, a.currency, true),
+                                  '$remPct% available',
+                                ];
+                                return LGSelectOption<String>(
+                                  value: a.id,
+                                  label: a.name,
+                                  subtitle: subParts.join(' · '),
+                                  leading: ProviderLogoAvatar(
+                                    asset: a,
+                                    store: widget.store,
+                                    size: 30,
+                                  ),
+                                );
+                              }).toList(),
+                              validator: (v) => v == null || v.isEmpty
+                                  ? 'Select an asset'
+                                  : null,
+                              onChanged: (v) => setSheet(() {
+                                pickedAssetId = v;
+                                if (v != null && pctCtrl.text.trim().isEmpty) {
+                                  final avail = _remainingBpsForAsset(v,
+                                          ignoreIndex: editIndex) /
+                                      100;
+                                  pctCtrl.text = avail.toStringAsFixed(0);
+                                }
+                              }),
+                            ),
+                          ),
+                          FormFieldBlock(
+                            title: 'Assigned percentage (%)',
+                            required: true,
+                            help: pickedAssetId == null
+                                ? 'Enter 1–100%.'
+                                : 'Up to ${maxPct.toStringAsFixed(maxBps % 100 == 0 ? 0 : 1)}% remaining unallocated for this asset.',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                TextFormField(
+                                  controller: pctCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                  decoration: InputDecoration(
+                                    hintText:
+                                        'Up to ${maxPct.toStringAsFixed(0)}%',
+                                    suffixText: '%',
+                                  ),
+                                  validator: (v) {
+                                    final parsed = double.tryParse(
+                                        (v ?? '').replaceAll(',', '').trim());
+                                    if (parsed == null ||
+                                        parsed <= 0 ||
+                                        parsed > 100) {
+                                      return 'Enter a share between 1% and 100%';
+                                    }
+                                    if ((parsed * 100).round() > maxBps) {
+                                      return 'Exceeds remaining ${maxPct.toStringAsFixed(1)}% available';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                if (maxBps > 0) ...[
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final p in const [25, 50, 100])
+                                        if (p * 100 <= maxBps)
+                                          LGFilterChip(
+                                            label: '$p%',
+                                            selected: pctCtrl.text.trim() ==
+                                                '$p',
+                                            onTap: () => setSheet(
+                                                () => pctCtrl.text = '$p'),
+                                          ),
+                                      if (maxBps < 10000)
+                                        LGFilterChip(
+                                          label:
+                                              'All remaining (${maxPct.toStringAsFixed(0)}%)',
+                                          selected: false,
+                                          onTap: () => setSheet(() =>
+                                              pctCtrl.text =
+                                                  maxPct.toStringAsFixed(0)),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          FormFieldBlock(
+                            title: 'Vesting / release age (optional)',
+                            help:
+                                'Full control vests once the beneficiary reaches this age.',
+                            child: LGSelectField<int>(
+                              value: releaseAge,
+                              sheetTitle: 'Vesting / release age',
+                              hint: 'No age restriction',
+                              allowClear: true,
+                              clearLabel: 'No age restriction',
+                              searchable: false,
+                              options: kLegacyReleaseAges
+                                  .map((age) => LGSelectOption<int>(
+                                        value: age,
+                                        label: 'Age $age years',
+                                      ))
+                                  .toList(),
+                              onChanged: (v) => setSheet(() => releaseAge = v),
+                            ),
+                          ),
+                          FormFieldBlock(
+                            title:
+                                'Protective terms & conditions (${selectedTerms.length})',
+                            help:
+                                'Attach protective covenants such as No Sale, No Mortgage, No Litigation, Creditor Shield, or Income Only.',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final next =
+                                        await showLegacyTermsMultiSelectSheet(
+                                      ctx,
+                                      initialSelected: selectedTerms,
+                                      title: 'Asset legacy terms & conditions',
+                                    );
+                                    if (next != null) {
+                                      setSheet(() => selectedTerms = next);
+                                    }
+                                  },
+                                  icon: const Icon(Icons.gavel_outlined,
+                                      size: 17),
+                                  label: Text(selectedTerms.isEmpty
+                                      ? 'Select terms & conditions'
+                                      : 'Edit terms (${selectedTerms.length} selected)'),
+                                ),
+                                if (selectedTerms.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: selectedTerms
+                                        .map((t) => Pill(t, textColor: LG.navy))
+                                        .toList(),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          FormFieldBlock(
+                            title: 'Custom stipulations (optional)',
+                            child: TextFormField(
+                              controller: customTermsCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                hintText:
+                                    'Any additional condition specific to this asset…',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          ElevatedButton(
+                            onPressed: () {
+                              if (!sheetForm.currentState!.validate()) return;
+                              final pct = double.parse(
+                                  pctCtrl.text.replaceAll(',', '').trim());
+                              Navigator.pop(
+                                ctx,
+                                AssetAssignment(
+                                  assetId: pickedAssetId!,
+                                  shareBps: (pct * 100).round().clamp(1, 10000),
+                                  termsAndConditions: selectedTerms,
+                                  customTerms: customTermsCtrl.text.trim(),
+                                  releaseAge: releaseAge,
+                                ),
+                              );
+                            },
+                            child: Text(editing == null
+                                ? 'Assign asset'
+                                : 'Update assignment'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+
+      if (result != null && mounted) {
+        setState(() {
+          if (editIndex != null) {
+            _assignments[editIndex] = result;
+          } else {
+            _assignments.add(result);
+          }
+        });
+      }
+    } finally {
+      pctCtrl.dispose();
+      customTermsCtrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final activeAssets =
+        widget.store.state.assets.where((a) => !a.archived).toList();
+    final assetById = {for (final a in activeAssets) a.id: a};
     final allocatedOtherBps = widget.store.state.beneficiaries
         .where((b) => b.id != widget.existing?.id)
         .fold<int>(0, (sum, b) => sum + b.intendedShareBps);
@@ -807,7 +1771,7 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
             InfoHint(
               title: formTitle,
               message:
-                  'Record an intention without granting anyone account access.',
+                  'Record beneficiary intentions, link specific assets by percentage, and attach protective legacy terms without granting account access.',
               size: 17,
             ),
           ],
@@ -858,10 +1822,10 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
                         setState(() => relationChoice = v),
                   ),
                   FormFieldBlock(
-                    title: 'Intended share (%)',
+                    title: 'Overall estate share (%)',
                     required: true,
                     help:
-                        'All planned beneficiary shares combined must not exceed 100%. Remaining unallocated: $remainingPct%.',
+                        'General intended share across unspecified estate assets (combined across beneficiaries must not exceed 100%; remaining: $remainingPct%).',
                     child: TextFormField(
                       controller: share,
                       keyboardType: const TextInputType.numberWithOptions(
@@ -877,6 +1841,211 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
                       },
                     ),
                   ),
+                  SectionTitle(
+                    'Assigned portfolio assets (${_assignments.length})',
+                    hint:
+                        'Link individual investments, properties, SACCOs, or other assets with exact percentages and protective covenants.',
+                    action: TextButton.icon(
+                      onPressed: () => _openAssetAssignmentSheet(),
+                      icon: const Icon(Icons.add, size: 17),
+                      label: const Text('Assign asset'),
+                    ),
+                  ),
+                  if (_assignments.isEmpty)
+                    SoftCard(
+                      bordered: true,
+                      onTap: () => _openAssetAssignmentSheet(),
+                      child: const Row(
+                        children: [
+                          LGIconBadge(
+                            icon: Icons.assignment_outlined,
+                            iconColor: LG.goldDeep,
+                            size: 38,
+                            iconSize: 18,
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'No specific assets assigned yet',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                    color: LG.navy,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Tap to assign properties, investments, or savings by % with protective terms.',
+                                  style: TextStyle(
+                                      color: LG.muted, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.add_circle_outline,
+                              color: LG.goldDeep, size: 20),
+                        ],
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < _assignments.length; i++) ...[
+                      Builder(builder: (_) {
+                        final item = _assignments[i];
+                        final asset = assetById[item.assetId];
+                        final estShareUgx = asset == null
+                            ? null
+                            : (asset.attributableUgx * item.shareBps) ~/ 10000;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: SoftCard(
+                            bordered: true,
+                            onTap: () => _openAssetAssignmentSheet(
+                              editing: item,
+                              editIndex: i,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (asset != null) ...[
+                                      ProviderLogoAvatar(
+                                        asset: asset,
+                                        store: widget.store,
+                                        size: 36,
+                                      ),
+                                      const SizedBox(width: 12),
+                                    ],
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            asset?.name ?? 'Archived asset',
+                                            softWrap: true,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                              color: LG.navy,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            [
+                                              '${item.sharePct.toStringAsFixed(item.shareBps % 100 == 0 ? 0 : 1)}% assigned',
+                                              if (estShareUgx != null &&
+                                                  asset != null)
+                                                LG.moneyIn(estShareUgx,
+                                                    asset.currency, true),
+                                              if (item.releaseAge != null)
+                                                'Vesting age ${item.releaseAge}',
+                                            ].join(' · '),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: LG.goldDeep,
+                                              fontFeatures: LG.tabular,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Remove assignment',
+                                      onPressed: () => setState(
+                                          () => _assignments.removeAt(i)),
+                                      icon: const Icon(Icons.close_rounded,
+                                          size: 18, color: LG.muted),
+                                    ),
+                                  ],
+                                ),
+                                if (item.allTerms.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Container(height: 1, color: LG.line),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: item.allTerms
+                                        .map((t) => Pill(t, textColor: LG.navy))
+                                        .toList(),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  const SizedBox(height: 14),
+                  SectionTitle(
+                    'General protective terms (${_generalTerms.length})',
+                    hint:
+                        'Protective covenants that apply across this beneficiary\'s entire legacy allocation (e.g. No Sale, No Litigation, Creditor Shield).',
+                    action: TextButton.icon(
+                      onPressed: () async {
+                        final next = await showLegacyTermsMultiSelectSheet(
+                          context,
+                          initialSelected: _generalTerms,
+                          title: 'Beneficiary terms & conditions',
+                        );
+                        if (next != null && mounted) {
+                          setState(() => _generalTerms = next);
+                        }
+                      },
+                      icon: const Icon(Icons.gavel_outlined, size: 16),
+                      label: Text(_generalTerms.isEmpty ? 'Select' : 'Edit'),
+                    ),
+                  ),
+                  if (_generalTerms.isEmpty)
+                    SoftCard(
+                      bordered: true,
+                      onTap: () async {
+                        final next = await showLegacyTermsMultiSelectSheet(
+                          context,
+                          initialSelected: _generalTerms,
+                          title: 'Beneficiary terms & conditions',
+                        );
+                        if (next != null && mounted) {
+                          setState(() => _generalTerms = next);
+                        }
+                      },
+                      child: const Row(
+                        children: [
+                          LGIconBadge(
+                            icon: Icons.gavel_outlined,
+                            size: 38,
+                            iconSize: 18,
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Add protective Terms & Conditions (No Sale, No Litigation, Creditor Shield…)',
+                              style: TextStyle(color: LG.muted, fontSize: 12.5),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded,
+                              color: LG.subtle, size: 18),
+                        ],
+                      ),
+                    )
+                  else
+                    SoftCard(
+                      bordered: true,
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _generalTerms
+                            .map((t) => Pill(t, textColor: LG.navy))
+                            .toList(),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
                   FormFieldBlock(
                     title: 'Planning notes',
                     child: TextFormField(controller: notes, maxLines: 3),
@@ -901,6 +2070,8 @@ class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
                                   intendedShareBps:
                                       (double.parse(share.text) * 100).round(),
                                   notes: notes.text.trim(),
+                                  assetAssignments: _assignments,
+                                  legacyTerms: _generalTerms,
                                 ),
                               );
                               if (context.mounted) Navigator.pop(context);
@@ -1599,7 +2770,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           subtitle: 'Current tier on this account.',
           children: [
             SoftCard(
-              color: sub.status == 'active' ? LG.sageSoft : LG.white,
+              bordered: true,
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1685,9 +2856,9 @@ class _SubscriptionDesignPreview extends StatelessWidget {
           subtitle: 'How LonyoGang will offer ongoing access.',
           children: [
             SoftCard(
-                color: LG.sageSoft,
+                bordered: true,
                 child: Row(children: [
-                  Icon(Icons.info_outline, color: LG.sage),
+                  Icon(Icons.info_outline, color: LG.navy),
                   SizedBox(width: 12),
                   Expanded(
                       child: Text(
@@ -1790,7 +2961,7 @@ class AboutScreen extends StatelessWidget {
     SizedBox(height:18),SectionTitle('Product purpose'),
     SoftCard(child:Column(children:[
       InfoLabel(label:'Product',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Version',value:'0.5.5'),
+      InfoLabel(label:'Version',value:'0.5.6'),
       InfoLabel(label:'Financial reporting',value:'UGX'),
       InfoLabel(label:'Data protection officer',value:'privacy@lonyogang.com'),
       InfoLabel(label:'Main use',value:'Personal wealth records'),

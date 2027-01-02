@@ -524,7 +524,7 @@ class _LiveReceiptScannerScreenState extends State<LiveReceiptScannerScreen>
                               _autoScanEnabled = !_autoScanEnabled;
                               _tracker.reset();
                             }),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.zero,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 7),
@@ -532,7 +532,7 @@ class _LiveReceiptScannerScreenState extends State<LiveReceiptScannerScreen>
                         color: _autoScanEnabled
                             ? LG.navy.withValues(alpha: 0.82)
                             : LG.navy.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.zero,
                         border: Border.all(
                           color: _autoScanEnabled
                               ? LG.gold
@@ -594,7 +594,7 @@ class _LiveReceiptScannerScreenState extends State<LiveReceiptScannerScreen>
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                   decoration: BoxDecoration(
                     color: LG.navy.withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.zero,
                     border: Border.all(
                       color: stage == LiveScanStage.ready
                           ? LG.positive
@@ -647,7 +647,7 @@ class _LiveReceiptScannerScreenState extends State<LiveReceiptScannerScreen>
                               horizontal: 10, vertical: 8),
                           decoration: BoxDecoration(
                             color: LG.white.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.zero,
                             border: Border.all(
                                 color: LG.white.withValues(alpha: 0.12)),
                           ),
@@ -755,7 +755,7 @@ class _OverlayIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: LG.navy.withValues(alpha: 0.72),
-        shape: const CircleBorder(),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
         child: IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
@@ -861,7 +861,7 @@ class _ScannerReticlePainter extends CustomPainter {
     // Subtle dark scrim outside the receipt frame
     final scrim = Path()
       ..addRect(Offset.zero & size)
-      ..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(14)))
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.zero))
       ..fillType = PathFillType.evenOdd;
     canvas.drawPath(
       scrim,
@@ -870,7 +870,7 @@ class _ScannerReticlePainter extends CustomPainter {
 
     // Hairline border
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(14)),
+      RRect.fromRectAndRadius(rect, Radius.zero),
       Paint()
         ..color = borderColor.withValues(alpha: 0.45)
         ..style = PaintingStyle.stroke

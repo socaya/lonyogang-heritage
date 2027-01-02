@@ -53,10 +53,10 @@ class LG {
   // ── Geometry & Typography Helpers ─────────────────────────────────────────
   static const uiFont = 'Inter';
   static const displayFont = 'Manrope';
-  static const r = 18.0;
-  static const rHero = 22.0;
-  static const rControl = 14.0;
-  static const rTag = 10.0;
+  static const r = 0.0;
+  static const rHero = 0.0;
+  static const rControl = 0.0;
+  static const rTag = 0.0;
   static const hPad = 20.0;
   static const tabular = <FontFeature>[FontFeature.tabularFigures()];
 
@@ -75,14 +75,14 @@ class LG {
   ];
 
   /// Deep executive navy hero panel decoration with soft gradient & shadow.
-  static BoxDecoration get heroDecoration => BoxDecoration(
-        borderRadius: BorderRadius.circular(rHero),
-        gradient: const LinearGradient(
+  static BoxDecoration get heroDecoration => const BoxDecoration(
+        borderRadius: BorderRadius.zero,
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [Color(0xFF102D3F), Color(0xFF173D54)],
         ),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
             color: Color(0x1C102D3F),
             blurRadius: 24,
@@ -293,9 +293,9 @@ class LG {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         height: 66,
-        indicatorColor: goldSoft,
-        indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+        indicatorColor: canvas,
+        indicatorShape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
         ),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith((states) {
@@ -322,8 +322,8 @@ class LG {
         focusElevation: 0,
         hoverElevation: 0,
         highlightElevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
         ),
       ),
       cardTheme: const CardThemeData(
@@ -333,43 +333,43 @@ class LG {
         surfaceTintColor: Colors.transparent,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(r)),
+          borderRadius: BorderRadius.zero,
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
+      inputDecorationTheme: const InputDecorationTheme(
         filled: true,
         fillColor: surfaceSubtle,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-        hintStyle: const TextStyle(color: subtle, fontSize: 14),
-        labelStyle: const TextStyle(
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        hintStyle: TextStyle(color: subtle, fontSize: 14),
+        labelStyle: TextStyle(
           color: muted,
           fontSize: 14,
           fontWeight: FontWeight.w500,
         ),
-        floatingLabelStyle: const TextStyle(
+        floatingLabelStyle: TextStyle(
           color: ink,
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
         ),
         border: OutlineInputBorder(
           borderSide: BorderSide.none,
-          borderRadius: BorderRadius.circular(rControl),
+          borderRadius: BorderRadius.zero,
         ),
         enabledBorder: OutlineInputBorder(
           borderSide: BorderSide.none,
-          borderRadius: BorderRadius.circular(rControl),
+          borderRadius: BorderRadius.zero,
         ),
         focusedBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: gold, width: 1.5),
-          borderRadius: BorderRadius.circular(rControl),
+          borderSide: BorderSide(color: gold, width: 1.5),
+          borderRadius: BorderRadius.zero,
         ),
         errorBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: negative, width: 1.2),
-          borderRadius: BorderRadius.circular(rControl),
+          borderSide: BorderSide(color: negative, width: 1.2),
+          borderRadius: BorderRadius.zero,
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: negative, width: 1.5),
-          borderRadius: BorderRadius.circular(rControl),
+          borderSide: BorderSide(color: negative, width: 1.5),
+          borderRadius: BorderRadius.zero,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -381,8 +381,8 @@ class LG {
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           minimumSize: const Size.fromHeight(52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(rControl),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
           ),
           textStyle: const TextStyle(
             fontFamily: uiFont,
@@ -398,8 +398,8 @@ class LG {
           foregroundColor: white,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(rControl),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
           ),
           textStyle: const TextStyle(
             fontFamily: uiFont,
@@ -415,8 +415,8 @@ class LG {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           minimumSize: const Size.fromHeight(50),
           side: const BorderSide(color: line, width: 1),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(rControl),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
           ),
           textStyle: const TextStyle(
               fontFamily: uiFont, fontSize: 14.5, fontWeight: FontWeight.w600),
@@ -425,8 +425,16 @@ class LG {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: goldDeep,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
+          ),
           textStyle: const TextStyle(
               fontFamily: uiFont, fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      ),
+      chipTheme: const ChipThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
         ),
       ),
       switchTheme: SwitchThemeData(
@@ -444,7 +452,7 @@ class LG {
         ),
         checkColor: WidgetStateProperty.all(white),
         side: const BorderSide(color: lineStrong, width: 1.4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: sage,
@@ -455,32 +463,32 @@ class LG {
         surfaceTintColor: Colors.transparent,
         dragHandleColor: lineStrong,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.zero,
         ),
       ),
-      dialogTheme: DialogThemeData(
+      dialogTheme: const DialogThemeData(
         backgroundColor: white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.zero,
         ),
       ),
-      popupMenuTheme: PopupMenuThemeData(
+      popupMenuTheme: const PopupMenuThemeData(
         color: white,
         surfaceTintColor: Colors.transparent,
         elevation: 4,
-        shadowColor: const Color(0x18102D3F),
+        shadowColor: Color(0x18102D3F),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(rControl),
+          borderRadius: BorderRadius.zero,
         ),
       ),
       dividerTheme: const DividerThemeData(color: line, space: 1, thickness: 0.8),
-      snackBarTheme: SnackBarThemeData(
+      snackBarTheme: const SnackBarThemeData(
         backgroundColor: navy,
-        contentTextStyle: const TextStyle(color: white, fontSize: 13.5),
+        contentTextStyle: TextStyle(color: white, fontSize: 13.5),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(rControl),
+          borderRadius: BorderRadius.zero,
         ),
       ),
     );

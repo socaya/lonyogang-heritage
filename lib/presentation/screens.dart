@@ -5,6 +5,7 @@ import '../data/app_lock.dart';
 import '../data/portfolio_store.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
+import '../domain/social_security.dart';
 import 'app_lock_screen.dart';
 import 'widgets.dart';
 import 'forms.dart';
@@ -154,10 +155,19 @@ class _HomeScreenState extends State<HomeScreen> {
       if (store.isDemoMode) ...[
         const SizedBox(height: 14),
         SoftCard(
-          color: LG.goldSoft,
+          bordered: true,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
             children: [
+              Container(
+                width: 3,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: LG.gold,
+                  borderRadius: BorderRadius.zero,
+                ),
+              ),
+              const SizedBox(width: 12),
               const Icon(Icons.science_outlined, color: LG.goldDeep, size: 19),
               const SizedBox(width: 10),
               Expanded(
@@ -237,6 +247,26 @@ class _HomeScreenState extends State<HomeScreen> {
                     : LG.money(total.liabilities, compact: true),
                 valueColor: total.liabilities > 0 ? LG.negative : null)),
       ]),
+      if (total.restrictedAssets > 0) ...[
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+              child: _StatCard(
+                  label: 'Available assets',
+                  value: _maskBalances
+                      ? 'UGX •••'
+                      : LG.money(total.availableAssets, compact: true),
+                  valueColor: LG.navy)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: _StatCard(
+                  label: 'Restricted (NSSF / pension)',
+                  value: _maskBalances
+                      ? 'UGX •••'
+                      : LG.money(total.restrictedAssets, compact: true),
+                  valueColor: LG.goldDeep)),
+        ]),
+      ],
       const SizedBox(height: 14),
       LayoutBuilder(
         builder: (context, constraints) {
@@ -325,6 +355,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'Investments': total.investments,
         'Properties': total.property,
         'Savings': total.savings,
+        if (total.socialSecurity > 0) 'Social security': total.socialSecurity,
         'Other assets': total.other
       })),
       const SizedBox(height: 20),
@@ -437,7 +468,7 @@ class _NetWorthHero extends StatelessWidget {
               height: 2,
               decoration: BoxDecoration(
                 color: LG.gold,
-                borderRadius: BorderRadius.circular(1),
+                borderRadius: BorderRadius.zero,
               ),
             ),
             const SizedBox(height: 10),
@@ -535,10 +566,10 @@ class SyncOutboxBadge extends StatelessWidget {
         final count = outbox.length;
         if (count == 0) return const SizedBox.shrink();
         return SoftCard(
-          color: LG.sageSoft,
+          bordered: true,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [
-            const Icon(Icons.cloud_upload_outlined, color: LG.sage, size: 20),
+            const Icon(Icons.cloud_upload_outlined, color: LG.navy, size: 20),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -677,12 +708,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                       ? '${liabilities.length} ${liabilities.length == 1 ? 'liability' : 'liabilities'}'
                       : '${assets.length} ${assets.length == 1 ? 'holding' : 'holdings'}',
                   style: const TextStyle(
-                      color: LG.onDarkMuted,
+                      color: LG.goldLight,
                       fontSize: 12,
-                      fontWeight: FontWeight.w500),
+                      fontWeight: FontWeight.w600),
                 ),
               ]),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
@@ -691,6 +722,126 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   style: LG.financialHero(size: 26),
                 ),
               ),
+              const SizedBox(height: 12),
+              Container(height: 1, color: LG.gold.withValues(alpha: 0.35)),
+              const SizedBox(height: 10),
+              if (filter == AssetKind.socialSecurity && !showLiabilitiesOnly) ...[
+                Builder(builder: (_) {
+                  var avail = 0;
+                  var restr = 0;
+                  for (final a in assets) {
+                    final s = evaluateSocialSecurityAccess(a, asOf: now);
+                    avail += convertToUgx(s.availableUgx, a.currency, now, rates) ??
+                        s.availableUgx;
+                    restr += convertToUgx(s.restrictedUgx, a.currency, now, rates) ??
+                        s.restrictedUgx;
+                  }
+                  return Row(children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('AVAILABLE NOW',
+                              style: LG.eyebrow(color: LG.onDarkMuted)),
+                          const SizedBox(height: 2),
+                          Text(
+                            LG.money(avail, compact: true),
+                            style: const TextStyle(
+                              color: LG.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: LG.tabular,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text('RESTRICTED ACCESS',
+                              style: LG.eyebrow(color: LG.onDarkMuted)),
+                          const SizedBox(height: 2),
+                          Text(
+                            LG.money(restr, compact: true),
+                            style: const TextStyle(
+                              color: LG.goldLight,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: LG.tabular,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ]);
+                }),
+              ] else
+                Row(children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('NET WORTH',
+                            style: LG.eyebrow(color: LG.onDarkMuted)),
+                        const SizedBox(height: 2),
+                        Text(
+                          LG.money(widget.store.totals.netWorth, compact: true),
+                          style: const TextStyle(
+                            color: LG.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: LG.tabular,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (widget.store.totals.restrictedAssets > 0)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Text('RESTRICTED',
+                              style: LG.eyebrow(color: LG.onDarkMuted)),
+                          const SizedBox(height: 2),
+                          Text(
+                            LG.money(widget.store.totals.restrictedAssets,
+                                compact: true),
+                            style: const TextStyle(
+                              color: LG.goldLight,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: LG.tabular,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text('LIABILITIES',
+                            style: LG.eyebrow(color: LG.onDarkMuted)),
+                        const SizedBox(height: 2),
+                        Text(
+                          LG.money(widget.store.totals.liabilities,
+                              compact: true),
+                          style: TextStyle(
+                            color: widget.store.totals.liabilities > 0
+                                ? LG.goldLight
+                                : LG.onDarkMuted,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: LG.tabular,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ]),
             ],
           ),
         ),
@@ -760,7 +911,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                             const LGIconBadge(
                               icon: Icons.account_balance_outlined,
                               iconColor: LG.negative,
-                              background: LG.negativeSoft,
+                              background: LG.canvas,
                               size: 42,
                             ),
                             const SizedBox(width: 14),
@@ -813,10 +964,15 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         ] else ...[
           Row(children: [
             Expanded(
-                child: Text('${assets.length} assets',
-                    style: Theme.of(context).textTheme.titleMedium)),
+              child: Text(
+                filter == null
+                    ? 'Holdings (${assets.length})'
+                    : '${assetTitle(filter!)} (${assets.length})',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
             PopupMenuButton<_PortfolioSort>(
-              tooltip: 'Sort assets',
+              tooltip: 'Sort holdings',
               initialValue: sort,
               onSelected: (v) => setState(() => sort = v),
               itemBuilder: (_) => const [
@@ -829,19 +985,37 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                     value: _PortfolioSort.dateDesc,
                     child: Text('Recently valued')),
               ],
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Icon(Icons.sort, size: 18, color: LG.muted),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: LG.white,
+                  borderRadius: BorderRadius.zero,
+                  border: Border.all(color: LG.line),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.sort_rounded, size: 15, color: LG.navy),
+                    const SizedBox(width: 5),
+                    Text(
+                      switch (sort) {
+                        _PortfolioSort.valueDesc => 'Value',
+                        _PortfolioSort.nameAsc => 'Name',
+                        _PortfolioSort.dateDesc => 'Recent',
+                      },
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: LG.navy,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            Text(
-                LG.money(
-                    assets.fold<int>(0, (n, a) => n + a.attributableUgx),
-                    compact: true),
-                style: const TextStyle(
-                    fontWeight: FontWeight.w900, fontSize: 16)),
           ]),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           if (assets.isEmpty)
             const EmptySection(
                 title: 'Nothing here yet',
@@ -918,7 +1092,8 @@ class AssetDetails extends StatelessWidget {
         final childAge = current.holderAgeYears();
         final canManageSubAccounts = !current.isSubAccount &&
             (current.kind == AssetKind.investment ||
-                current.kind == AssetKind.savings);
+                current.kind == AssetKind.savings ||
+                current.kind == AssetKind.socialSecurity);
         return ScreenPage(title: 'Asset details', children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -937,7 +1112,15 @@ class AssetDetails extends StatelessWidget {
                     if (current.accountNumber.trim().isNotEmpty) ...[
                       const SizedBox(height: 3),
                       Text(
-                        'Portfolio # ${current.accountNumber.trim()}',
+                        current.kind == AssetKind.socialSecurity
+                            ? (current.institution
+                                        .toLowerCase()
+                                        .contains('nssf') ||
+                                    current.socialSecurityScheme
+                                        .startsWith('nssf')
+                                ? 'NSSF # ${current.accountNumber.trim()}'
+                                : 'Member # ${current.accountNumber.trim()}')
+                            : 'Portfolio # ${current.accountNumber.trim()}',
                         style: const TextStyle(
                           color: LG.goldDeep,
                           fontSize: 12.5,
@@ -1050,7 +1233,7 @@ class AssetDetails extends StatelessWidget {
                 const LGIconBadge(
                   icon: Icons.account_tree_outlined,
                   iconColor: LG.goldDeep,
-                  background: LG.goldSoft,
+                  background: LG.canvas,
                   size: 36,
                   iconSize: 18,
                 ),
@@ -1088,7 +1271,7 @@ class AssetDetails extends StatelessWidget {
             const SizedBox(height: 16),
             const SectionTitle('Child account & age limit'),
             SoftCard(
-              color: current.isDueForGraduation() ? LG.goldSoft : LG.white,
+              bordered: true,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1154,11 +1337,11 @@ class AssetDetails extends StatelessWidget {
           if (current.graduatedAt != null && !current.isChildAccount) ...[
             const SizedBox(height: 14),
             SoftCard(
-              color: LG.sageSoft,
+              bordered: true,
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
               child: Row(children: [
                 const Icon(Icons.verified_outlined,
-                    color: LG.positive, size: 19),
+                    color: LG.navy, size: 19),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -1174,27 +1357,38 @@ class AssetDetails extends StatelessWidget {
           ],
           if (projection.hasAnyProjection) ...[
             const SizedBox(height: 18),
-            const SectionTitle(
-              'Expected interest & dividends',
+            SectionTitle(
+              current.rateDeclaredByBoard
+                  ? 'Board-declared interest & dividends${current.rateDeclarationYear != null ? ' (${current.rateDeclarationYear})' : ''}'
+                  : 'Expected interest & dividends',
               hint:
-                  'Auto-computed from your recorded annual rate, payout frequency, and SACCO Savings vs Share Capital breakdown.',
+                  'Auto-computed from your recorded annual / Board-declared rate, payout frequency, and SACCO Savings vs Share Capital breakdown.',
             ),
             SoftCard(
-              color: LG.sageSoft,
+              bordered: true,
               child: Column(children: [
+                if (current.rateDeclaredByBoard)
+                  InfoLabel(
+                    label: 'Rate basis',
+                    value: current.rateDeclarationYear != null
+                        ? 'Board-declared (${current.rateDeclarationYear})'
+                        : 'Board-declared',
+                    valueColor: LG.goldDeep,
+                  ),
                 if (projection.periodInterestUgx > 0)
                   InfoLabel(
                     label:
                         'Expected interest (${interestFrequencyLabel(current.interestFrequency).toLowerCase()})',
                     value: LG.moneyIn(
                         projection.periodInterestUgx, current.currency),
-                    valueColor: LG.positive,
+                    valueColor: LG.navy,
                   ),
                 if (projection.annualInterestUgx > 0)
                   InfoLabel(
                     label: current.hasSaccoBreakdown &&
-                            (current.savingsBalanceUgx ?? 0) > 0
-                        ? 'Projected annual interest (on Savings)'
+                            ((current.savingsBalanceUgx ?? 0) > 0 ||
+                                (current.retainedInterestUgx ?? 0) > 0)
+                        ? 'Projected annual interest (on Savings + Retained)'
                         : 'Projected annual interest',
                     value: LG.moneyIn(
                         projection.annualInterestUgx, current.currency),
@@ -1224,7 +1418,7 @@ class AssetDetails extends StatelessWidget {
                     label: 'Total projected annual income',
                     value: LG.moneyIn(
                         projection.totalAnnualIncomeUgx, current.currency),
-                    valueColor: LG.positive,
+                    valueColor: LG.navy,
                   ),
                 ],
               ]),
@@ -1233,9 +1427,9 @@ class AssetDetails extends StatelessWidget {
           if (current.hasSaccoBreakdown) ...[
             const SizedBox(height: 18),
             const SectionTitle(
-              'SACCO Savings & Share Capital',
+              'SACCO worth breakdown',
               hint:
-                  'Savings attract periodic interest while Share Capital attracts annual dividends.',
+                  'Total SACCO worth combines Savings, Share Capital, unwithdrawn Retained Interest/Dividends, and Welfare/Reserve.',
             ),
             SoftCard(
               child: Column(children: [
@@ -1244,7 +1438,7 @@ class AssetDetails extends StatelessWidget {
                     label: 'Savings / deposits (interest-bearing)',
                     value: LG.moneyIn(
                         current.savingsBalanceUgx!, current.currency),
-                    valueColor: LG.sage,
+                    valueColor: LG.navy,
                   ),
                 if ((current.shareCapitalUgx ?? 0) > 0)
                   InfoLabel(
@@ -1252,6 +1446,13 @@ class AssetDetails extends StatelessWidget {
                     value: LG.moneyIn(
                         current.shareCapitalUgx!, current.currency),
                     valueColor: LG.goldDeep,
+                  ),
+                if ((current.retainedInterestUgx ?? 0) > 0)
+                  InfoLabel(
+                    label: 'Retained interest / dividends (not withdrawn)',
+                    value: LG.moneyIn(
+                        current.retainedInterestUgx!, current.currency),
+                    valueColor: LG.navy,
                   ),
                 if (current.shareCount != null && current.shareCount! > 0)
                   InfoLabel(
@@ -1267,6 +1468,13 @@ class AssetDetails extends StatelessWidget {
                     value: LG.moneyIn(
                         current.welfareReserveUgx!, current.currency),
                   ),
+                const Divider(),
+                InfoLabel(
+                  label: 'Total SACCO worth',
+                  value: LG.moneyIn(
+                      current.saccoTotalWorthUgx, current.currency),
+                  valueColor: LG.navy,
+                ),
               ]),
             ),
           ],
@@ -1303,7 +1511,7 @@ class AssetDetails extends StatelessWidget {
                   LGIconBadge(
                     icon: Icons.account_tree_outlined,
                     iconColor: LG.goldDeep,
-                    background: LG.goldSoft,
+                    background: LG.canvas,
                     size: 38,
                     iconSize: 18,
                   ),
@@ -1519,6 +1727,324 @@ class AssetDetails extends StatelessWidget {
               ]),
             ),
           ],
+          if (current.kind == AssetKind.socialSecurity) ...[
+            Builder(builder: (_) {
+              final access = evaluateSocialSecurityAccess(current);
+              final isNssf = access.scheme == SocialSecurityScheme.nssfMandatory ||
+                  access.scheme == SocialSecurityScheme.nssfSmartlife ||
+                  access.scheme == SocialSecurityScheme.nssfSmartlifeFixed;
+              final monthlyTotal =
+                  (current.employeeContributionMonthlyUgx ?? 0) +
+                      (current.employerContributionMonthlyUgx ?? 0);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 18),
+                  SectionTitle(
+                    isNssf
+                        ? 'NSSF access & restriction status'
+                        : 'Social security access & restrictions',
+                    hint:
+                        'Separates immediately withdrawable amounts from restricted statutory funds based on NSSF Uganda rules (nssfug.org).',
+                  ),
+                  SoftCard(
+                    bordered: true,
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Expanded(
+                            child: Text(
+                              socialSecuritySchemeLabel(access.scheme),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: LG.navy,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            access.isFullyAccessible
+                                ? '100% available'
+                                : (access.isPartiallyAccessible
+                                    ? '${(access.availableRatio * 100).round()}% available'
+                                    : 'Restricted'),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: access.isFullyAccessible
+                                  ? LG.positive
+                                  : (access.isPartiallyAccessible
+                                      ? LG.goldDeep
+                                      : LG.negative),
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 12),
+                        Row(children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('AVAILABLE NOW', style: LG.eyebrow()),
+                                const SizedBox(height: 3),
+                                Text(
+                                  LG.moneyIn(
+                                      access.availableUgx, current.currency),
+                                  style: LG.financialStat(
+                                    size: 16,
+                                    color: access.availableUgx > 0
+                                        ? LG.positive
+                                        : LG.navy,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text('RESTRICTED ACCESS', style: LG.eyebrow()),
+                                const SizedBox(height: 3),
+                                Text(
+                                  LG.moneyIn(
+                                      access.restrictedUgx, current.currency),
+                                  style: LG.financialStat(
+                                    size: 16,
+                                    color: access.restrictedUgx > 0
+                                        ? LG.goldDeep
+                                        : LG.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ]),
+                        if (access.totalBalanceUgx > 0) ...[
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.zero,
+                            child: SizedBox(
+                              height: 7,
+                              child: Row(children: [
+                                if (access.availableUgx > 0)
+                                  Expanded(
+                                    flex: access.availableUgx,
+                                    child: Container(color: LG.navy),
+                                  ),
+                                if (access.restrictedUgx > 0)
+                                  Expanded(
+                                    flex: access.restrictedUgx,
+                                    child: Container(color: LG.gold),
+                                  ),
+                              ]),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Container(height: 1, color: LG.line),
+                        const SizedBox(height: 8),
+                        InfoLabel(
+                          label: 'Active status',
+                          value: access.activeRuleLabel,
+                          valueColor: LG.navy,
+                        ),
+                        InfoLabel(
+                          label: 'Next unlock',
+                          value: access.nextUnlockHeadline,
+                        ),
+                        if (access.mandatoryBalanceUgx > 0 &&
+                            access.voluntaryBalanceUgx > 0) ...[
+                          InfoLabel(
+                            label: 'Mandatory portion (restricted rules)',
+                            value: LG.moneyIn(access.mandatoryBalanceUgx,
+                                current.currency),
+                          ),
+                          if (access.smartlifeFlexiBalanceUgx > 0)
+                            InfoLabel(
+                              label: 'Smartlife Flexi (withdrawable)',
+                              value: LG.moneyIn(access.smartlifeFlexiBalanceUgx,
+                                  current.currency),
+                              valueColor: LG.positive,
+                            ),
+                          if (access.smartlifeFixedBalanceUgx > 0)
+                            InfoLabel(
+                              label: 'Smartlife Fixed (withdrawable)',
+                              value: LG.moneyIn(access.smartlifeFixedBalanceUgx,
+                                  current.currency),
+                              valueColor: LG.positive,
+                            ),
+                        ],
+                        if (access.memberAgeYears != null)
+                          InfoLabel(
+                            label: 'Member age',
+                            value: '${access.memberAgeYears} years',
+                          ),
+                        if (access.contributionMonthsEffective > 0)
+                          InfoLabel(
+                            label: 'Contribution history',
+                            value:
+                                '${access.contributionYearsEffective.toStringAsFixed(1)} yrs (${access.contributionMonthsEffective} mos${access.isContributionMonthsEstimated ? ' est.' : ' verified'})',
+                          ),
+                        if ((current.midtermWithdrawnUgx ?? 0) > 0)
+                          InfoLabel(
+                            label: 'Midterm already drawn',
+                            value: LG.moneyIn(
+                                current.midtermWithdrawnUgx!, current.currency),
+                            valueColor: LG.goldDeep,
+                          ),
+                        if (monthlyTotal > 0)
+                          InfoLabel(
+                            label: 'Monthly contribution',
+                            value: LG.moneyIn(monthlyTotal, current.currency),
+                          ),
+                        if (current.interestFrequency !=
+                                InterestFrequency.none &&
+                            current.interestRateBps > 0)
+                          InfoLabel(
+                            label: current.rateDeclaredByBoard
+                                ? 'Declared annual interest${current.rateDeclarationYear != null ? ' (${current.rateDeclarationYear})' : ''}'
+                                : 'Annual interest rate',
+                            value:
+                                '${(current.interestRateBps / 100).toStringAsFixed(2)}% p.a.',
+                            valueColor: LG.goldDeep,
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  SectionTitle(
+                    isNssf
+                        ? 'NSSF Uganda withdrawal terms'
+                        : 'Scheme withdrawal terms',
+                    hint: isNssf
+                        ? 'Statutory NSSF Uganda benefit categories per nssfug.org & the NSSF Amendment Act.'
+                        : 'Withdrawal eligibility criteria and supporting documentation.',
+                  ),
+                  SoftCard(
+                    bordered: true,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < access.terms.length; i++) ...[
+                          () {
+                            final t = access.terms[i];
+                            final (statusLabel, statusColor) =
+                                switch (t.status) {
+                              WithdrawalTermStatus.eligible => (
+                                  'Eligible',
+                                  LG.positive
+                                ),
+                              WithdrawalTermStatus.pending => (
+                                  'Pending',
+                                  LG.goldDeep
+                                ),
+                              WithdrawalTermStatus.conditional => (
+                                  'Conditional',
+                                  LG.muted
+                                ),
+                            };
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          t.title,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                            color: LG.navy,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        statusLabel,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 11.5,
+                                          color: statusColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    t.statutoryRule,
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        color: LG.muted,
+                                        height: 1.35),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          t.statusNote,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: t.status ==
+                                                    WithdrawalTermStatus
+                                                        .eligible
+                                                ? LG.positive
+                                                : LG.navy,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                      if (t.eligibleAmountUgx > 0) ...[
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          LG.moneyIn(t.eligibleAmountUgx,
+                                              current.currency, true),
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: LG.positive,
+                                            fontFeatures: LG.tabular,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (t.requiredDocuments.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Required: ${t.requiredDocuments.join(' · ')}',
+                                      style: const TextStyle(
+                                          fontSize: 11,
+                                          color: LG.subtle,
+                                          height: 1.35),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          }(),
+                          if (i < access.terms.length - 1)
+                            const Divider(height: 1),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }),
+          ],
           if (current.kind == AssetKind.other &&
               (current.makeModelYear.isNotEmpty ||
                   current.serialOrRegNumber.isNotEmpty ||
@@ -1584,6 +2110,144 @@ class AssetDetails extends StatelessWidget {
               ]),
             ),
           ],
+          Builder(builder: (context) {
+            final assignedHolders = <(BeneficiaryRecord, AssetAssignment)>[
+              for (final b in store.state.beneficiaries)
+                for (final a in b.assetAssignments)
+                  if (a.assetId == current.id) (b, a),
+            ];
+            final totalAssignedBps = assignedHolders.fold<int>(
+                0, (sum, item) => sum + item.$2.shareBps);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 18),
+                SectionTitle(
+                  'Legacy & beneficiary assignments',
+                  hint:
+                      'Non-binding estate planning assignments linking this asset to beneficiaries by percentage with protective Terms & Conditions.',
+                  action: TextButton(
+                    onPressed: () =>
+                        push(context, BeneficiariesScreen(store: store)),
+                    child: Text(assignedHolders.isEmpty ? 'Assign' : 'Manage'),
+                  ),
+                ),
+                if (assignedHolders.isEmpty)
+                  SoftCard(
+                    bordered: true,
+                    onTap: () => push(
+                      context,
+                      store.state.beneficiaries.isEmpty
+                          ? BeneficiaryFormScreen(
+                              store: store,
+                              initialAssetId: current.id,
+                            )
+                          : BeneficiariesScreen(store: store),
+                    ),
+                    child: const Row(children: [
+                      LGIconBadge(
+                        icon: Icons.family_restroom_outlined,
+                        iconColor: LG.goldDeep,
+                        size: 38,
+                        iconSize: 18,
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Not yet assigned to a beneficiary',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: LG.navy,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Link to beneficiaries by % and add protective terms (No Sale, No Litigation, Creditor Shield).',
+                              style: TextStyle(color: LG.muted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          color: LG.subtle, size: 18),
+                    ]),
+                  )
+                else
+                  SoftCard(
+                    bordered: true,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        InfoLabel(
+                          label: 'Total assigned',
+                          value:
+                              '${(totalAssignedBps / 100).toStringAsFixed(0)}% of 100%',
+                          valueColor: totalAssignedBps == 10000
+                              ? LG.navy
+                              : LG.goldDeep,
+                        ),
+                        for (final item in assignedHolders) ...[
+                          const Divider(),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${item.$1.name} (${item.$1.relationship})',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5,
+                                        color: LG.navy,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${item.$2.sharePct.toStringAsFixed(item.$2.shareBps % 100 == 0 ? 0 : 1)}%',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: LG.navy,
+                                      fontFeatures: LG.tabular,
+                                    ),
+                                  ),
+                                ]),
+                                if (item.$2.releaseAge != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Vesting age: ${item.$2.releaseAge} years',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: LG.muted,
+                                    ),
+                                  ),
+                                ],
+                                if (item.$2.allTerms.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: item.$2.allTerms
+                                        .map((t) => Pill(t, textColor: LG.navy))
+                                        .toList(),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          }),
           if (current.kind == AssetKind.property) ...[
             const SizedBox(height: 18),
             const SectionTitle('Property equity'),
@@ -1761,7 +2425,7 @@ Future<void> _recordInterestSheet(
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        borderRadius: BorderRadius.zero),
     builder: (ctx) {
       return StatefulBuilder(builder: (ctx, setSheetState) {
         return Padding(
@@ -1883,7 +2547,7 @@ Future<void> _recordDepositSheet(
     isScrollControlled: true,
     useSafeArea: true,
     shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        borderRadius: BorderRadius.zero),
     builder: (ctx) {
       return StatefulBuilder(builder: (ctx, setSheetState) {
         return Padding(
@@ -2168,7 +2832,7 @@ class ReturnsList extends StatelessWidget {
       for(var i=0;i<rows.length;i++)...[
         InkWell(
           onTap:()=>push(context,AssetPerformanceScreen(store:store,asset:rows[i].$1)),
-          borderRadius:BorderRadius.circular(8),
+          borderRadius:BorderRadius.zero,
           child:Padding(padding:const EdgeInsets.symmetric(vertical:10),
             child:Row(children:[Expanded(child:Text(rows[i].$1.name,
               style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14))),
@@ -2361,8 +3025,8 @@ class MoreScreen extends StatelessWidget {
   @override Widget build(BuildContext context)=>paddedBody([
     const SizedBox(height:8),const PageHeading('More',subtitle:'Tools, estate continuity, security, and app settings.'),
     SoftCard(onTap:()=>push(context,ProfileScreen(store:store)),child:Row(children:[
-      CircleAvatar(backgroundColor:store.isDemoMode?LG.goldSoft:LG.sageSoft,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
-        style:TextStyle(fontWeight:FontWeight.w800,color:store.isDemoMode?LG.goldDeep:LG.sage))),
+      CircleAvatar(backgroundColor:LG.navy,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
+        style:const TextStyle(fontWeight:FontWeight.w800,color:LG.goldLight))),
       const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(store.state.ownerName.isEmpty?'Private portfolio':store.state.ownerName,style:const TextStyle(fontWeight:FontWeight.w800)),
         const SizedBox(height:4),Text(store.isDemoMode?'Demo mode · Tap to create real account':(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio'),style:TextStyle(color:store.isDemoMode?LG.goldDeep:LG.muted,fontSize:12,fontWeight:store.isDemoMode?FontWeight.w600:FontWeight.w400))])),

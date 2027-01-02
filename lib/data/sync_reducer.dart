@@ -73,7 +73,16 @@ class SyncReducer {
             remoteList: remote.attachments,
             localList: existing.attachments,
           );
-          await store.upsertAsset(remote.copyWith(attachments: synced));
+          final syncedLogo = await _materializeSingleAttachment(
+            prefix: 'provider-logo-${remote.id}',
+            remote: remote.providerLogo,
+            existing: existing.providerLogo,
+          );
+          await store.upsertAsset(remote.copyWith(
+            attachments: synced,
+            providerLogo: syncedLogo,
+            clearProviderLogo: syncedLogo == null,
+          ));
           return true;
         }
       case 'liability':

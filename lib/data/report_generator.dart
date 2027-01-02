@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/finance.dart';
 import '../domain/models.dart';
+import '../domain/social_security.dart';
 
 /// Supported report scopes that can be rendered to PDF, CSV, or plain text.
 enum ReportKind {
@@ -235,7 +236,12 @@ class ReportGenerator {
               _emptyNote('No beneficiaries recorded yet.', fonts)
             else
               _dataTable(
-                headers: const ['Name', 'Relationship', 'Intended Share', 'Notes'],
+                headers: const [
+                  'Name',
+                  'Relationship',
+                  'Overall Share',
+                  'Protective Terms & Notes',
+                ],
                 alignments: const [
                   pw.Alignment.centerLeft,
                   pw.Alignment.centerLeft,
@@ -248,12 +254,63 @@ class ReportGenerator {
                       b.name,
                       b.relationship,
                       '${(b.intendedShareBps / 100).toStringAsFixed(1)}%',
-                      b.notes.isEmpty ? '—' : b.notes,
+                      () {
+                        final joined = [
+                          if (b.legacyTerms.isNotEmpty)
+                            b.legacyTerms.join('; '),
+                          if (b.notes.isNotEmpty) b.notes,
+                        ].join(' | ');
+                        return joined.isEmpty ? '—' : joined;
+                      }(),
                     ],
                 ],
                 fonts: fonts,
               ),
             pw.SizedBox(height: 16),
+            ...() {
+              final assetById = {for (final a in state.assets) a.id: a};
+              final assignmentRows = <List<String>>[
+                for (final b in state.beneficiaries)
+                  for (final assign in b.assetAssignments)
+                    [
+                      assetById[assign.assetId]?.name ?? assign.assetId,
+                      '${b.name} (${b.relationship})',
+                      '${assign.sharePct.toStringAsFixed(assign.shareBps % 100 == 0 ? 0 : 1)}%',
+                      () {
+                        final joined = [
+                          if (assign.releaseAge != null)
+                            'Vesting age ${assign.releaseAge}',
+                          ...assign.allTerms,
+                        ].join('; ');
+                        return joined.isEmpty ? 'Standard allocation' : joined;
+                      }(),
+                    ],
+              ];
+              if (assignmentRows.isEmpty) return <pw.Widget>[];
+              return <pw.Widget>[
+                _sectionHeading(
+                  'Asset Assignments & Protective Terms (${assignmentRows.length})',
+                  fonts,
+                ),
+                _dataTable(
+                  headers: const [
+                    'Portfolio Asset',
+                    'Beneficiary',
+                    'Share',
+                    'Terms & Conditions',
+                  ],
+                  alignments: const [
+                    pw.Alignment.centerLeft,
+                    pw.Alignment.centerLeft,
+                    pw.Alignment.centerRight,
+                    pw.Alignment.centerLeft,
+                  ],
+                  rows: assignmentRows,
+                  fonts: fonts,
+                ),
+                pw.SizedBox(height: 16),
+              ];
+            }(),
             _sectionHeading(
                 'Trusted & Emergency Contacts (${state.contacts.length})',
                 fonts),
@@ -360,11 +417,15 @@ class ReportGenerator {
         ['Line Item', 'Amount (UGX)'],
         ['Investments', totals.investments.toString()],
         ['Savings', totals.savings.toString()],
+        ['Social Security & Pensions', totals.socialSecurity.toString()],
         ['Attributable Property', totals.property.toString()],
         ['Other Assets', totals.other.toString()],
         ['Total Gross Assets', totals.grossAssets.toString()],
+        ['Available / Accessible Assets', totals.availableAssets.toString()],
+        ['Restricted Social Security / Pension Funds', totals.restrictedAssets.toString()],
         ['Total Liabilities', totals.liabilities.toString()],
         ['Net Worth', totals.netWorth.toString()],
+        ['Accessible Net Worth (Excl. Restricted)', totals.accessibleNetWorth.toString()],
         [],
         ['SECTION', 'Assets Register'],
         [
@@ -394,6 +455,9 @@ class ReportGenerator {
           'Share Capital',
           'Expected Annual Interest',
           'Expected Annual Dividend',
+          'Available Balance',
+          'Restricted Balance',
+          'Withdrawal Access Status',
           'Status',
         ],
       ]);
@@ -402,6 +466,9 @@ class ReportGenerator {
         final propMeta = [a.tenureType, a.occupancyStatus]
             .where((s) => s.isNotEmpty)
             .join(' · ');
+        final ss = a.kind == AssetKind.socialSecurity
+            ? evaluateSocialSecurityAccess(a, asOf: now)
+            : null;
         rows.add([
           a.name,
           a.kind.name,
@@ -433,6 +500,9 @@ class ReportGenerator {
           a.projectedAnnualDividendUgx > 0
               ? a.projectedAnnualDividendUgx.toString()
               : '',
+          ss != null ? ss.availableUgx.toString() : a.attributableUgx.toString(),
+          ss != null ? ss.restrictedUgx.toString() : '0',
+          ss != null ? ss.activeRuleLabel : 'Unrestricted',
           a.status.name,
         ]);
       }
@@ -581,15 +651,39 @@ class ReportGenerator {
     }
 
     if (kind == ReportKind.legacyPacket) {
+      final assetById = {for (final a in state.assets) a.id: a};
       rows.addAll([
         ['SECTION', 'Beneficiaries'],
-        ['Name', 'Relationship', 'Intended Share (%)', 'Notes'],
+        ['Name', 'Relationship', 'Intended Share (%)', 'Protective Terms', 'Notes'],
         ...state.beneficiaries.map((b) => [
               b.name,
               b.relationship,
               (b.intendedShareBps / 100).toStringAsFixed(2),
+              b.legacyTerms.join('; '),
               b.notes,
             ]),
+        [],
+        ['SECTION', 'Asset Assignments & Protective Terms'],
+        [
+          'Asset',
+          'Portfolio #',
+          'Beneficiary',
+          'Relationship',
+          'Assigned Share (%)',
+          'Vesting Age',
+          'Terms & Conditions',
+        ],
+        for (final b in state.beneficiaries)
+          for (final assign in b.assetAssignments)
+            [
+              assetById[assign.assetId]?.name ?? assign.assetId,
+              assetById[assign.assetId]?.accountNumber ?? '',
+              b.name,
+              b.relationship,
+              (assign.shareBps / 100).toStringAsFixed(2),
+              assign.releaseAge?.toString() ?? '',
+              assign.allTerms.join('; '),
+            ],
         [],
         ['SECTION', 'Trusted Contacts'],
         ['Name', 'Role', 'Phone', 'Email', 'Instructions'],
@@ -1107,9 +1201,30 @@ class ReportGenerator {
         [
           ('Investments', _money(totals.investments), false, _navy),
           ('Savings', _money(totals.savings), false, _navy),
+          if (totals.socialSecurity > 0)
+            (
+              'Social Security & Pensions',
+              _money(totals.socialSecurity),
+              false,
+              _navy
+            ),
           ('Attributable Property', _money(totals.property), false, _navy),
           ('Other Assets', _money(totals.other), false, _navy),
           ('Total Gross Assets', _money(totals.grossAssets), true, _navy),
+          if (totals.restrictedAssets > 0) ...[
+            (
+              '  Available / Accessible Assets',
+              _money(totals.availableAssets),
+              false,
+              _positive
+            ),
+            (
+              '  Restricted (NSSF / Pension Lock-In)',
+              _money(totals.restrictedAssets),
+              false,
+              _gold
+            ),
+          ],
           (
             'Loans & Mortgages',
             totals.liabilities > 0
@@ -1143,6 +1258,12 @@ class ReportGenerator {
         ['Investments', _money(totals.investments), pct(totals.investments)],
         ['Property', _money(totals.property), pct(totals.property)],
         ['Savings', _money(totals.savings), pct(totals.savings)],
+        if (totals.socialSecurity > 0)
+          [
+            'Social Security & Pensions',
+            _money(totals.socialSecurity),
+            pct(totals.socialSecurity),
+          ],
         ['Other Assets', _money(totals.other), pct(totals.other)],
       ],
       fonts: fonts,
@@ -1151,7 +1272,7 @@ class ReportGenerator {
 
   static pw.Widget _assetsTable(List<WealthAsset> assets, _PdfFonts fonts) =>
       _dataTable(
-        headers: const ['Asset', 'Class', 'Valued', 'Share', 'Attributable'],
+        headers: const ['Asset', 'Class', 'Access', 'Share', 'Attributable'],
         alignments: const [
           pw.Alignment.centerLeft,
           pw.Alignment.centerLeft,
@@ -1161,13 +1282,25 @@ class ReportGenerator {
         ],
         rows: [
           for (final a in assets)
-            [
-              a.name,
-              a.category.isNotEmpty ? a.category : a.kind.name,
-              _date(a.valuedAt),
-              '${(a.ownershipBps / 100).toStringAsFixed(0)}%',
-              _money(a.attributableUgx),
-            ],
+            () {
+              final accessLabel = a.kind == AssetKind.socialSecurity
+                  ? () {
+                      final s = evaluateSocialSecurityAccess(a);
+                      if (s.isFullyAccessible) return 'Available (100%)';
+                      if (s.isPartiallyAccessible) {
+                        return '${_money(s.availableUgx)} avail · ${_money(s.restrictedUgx)} restr.';
+                      }
+                      return 'Restricted';
+                    }()
+                  : _date(a.valuedAt);
+              return [
+                a.name,
+                a.category.isNotEmpty ? a.category : a.kind.name,
+                accessLabel,
+                '${(a.ownershipBps / 100).toStringAsFixed(0)}%',
+                _money(a.attributableUgx),
+              ];
+            }(),
         ],
         fonts: fonts,
       );

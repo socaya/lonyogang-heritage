@@ -278,8 +278,8 @@ Premium: UGX 2,400,000
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Quantity'), findsOneWidget);
-    expect(find.text('Unit cost (UGX)'), findsOneWidget);
+    expect(find.text('Quantity'), findsNothing);
+    expect(find.text('Unit cost (UGX)'), findsNothing);
     expect(find.text('Line items (0)'), findsOneWidget);
 
     final exp = ExpenseRecord(

@@ -135,7 +135,7 @@ class _TotpEnrolScreenState extends State<TotpEnrolScreen> {
                     decoration: BoxDecoration(
                       color: LG.white,
                       border: Border.all(color: LG.line, width: 1),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.zero,
                     ),
                     child: _QrCodeBox(data: _otpauthUrl!, size: 176),
                   ),

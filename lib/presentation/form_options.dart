@@ -185,3 +185,149 @@ String contributionFrequencyLabel(ContributionFrequency freq) => switch (freq) {
       ContributionFrequency.quarterly => 'Quarterly',
       ContributionFrequency.annually => 'Annually',
     };
+
+/// Structured protective legacy term / covenant selectable for beneficiaries
+/// and per-asset assignments.
+class LegacyTermSpec {
+  final String title;
+  final String category;
+  final String summary;
+  const LegacyTermSpec({
+    required this.title,
+    required this.category,
+    required this.summary,
+  });
+}
+
+/// Comprehensive directory of 20 protective legacy Terms & Conditions grouped
+/// by Preservation, Legal/Creditor Protection, and Income/Governance.
+const List<LegacyTermSpec> kLegacyTermsCatalog = [
+  // ── Asset Preservation & Anti-Disposal ───────────────────────────────────
+  LegacyTermSpec(
+    title: 'No Sale / Non-Alienation',
+    category: 'Asset Preservation',
+    summary:
+        'Asset must not be sold, transferred, or alienated outside the family.',
+  ),
+  LegacyTermSpec(
+    title: 'No Mortgage / No Collateral Pledge',
+    category: 'Asset Preservation',
+    summary:
+        'Asset may not be mortgaged, charged, or pledged as security for any loan.',
+  ),
+  LegacyTermSpec(
+    title: 'No Partition / Keep Intact',
+    category: 'Asset Preservation',
+    summary:
+        'Land or real estate must remain undivided and managed collectively.',
+  ),
+  LegacyTermSpec(
+    title: 'Family Lineage Retention',
+    category: 'Asset Preservation',
+    summary:
+        'Ownership must pass strictly to direct descendants within the family lineage.',
+  ),
+  LegacyTermSpec(
+    title: 'Right of First Refusal (Family)',
+    category: 'Asset Preservation',
+    summary:
+        'If disposal is ever unanimously approved by trustees, family members hold first right to buy.',
+  ),
+
+  // ── Legal, Dispute & Creditor Protection ─────────────────────────────────
+  LegacyTermSpec(
+    title: 'No Litigation / Mediation First',
+    category: 'Legal & Creditor Protection',
+    summary:
+        'Disputes must be settled via family council or formal mediation before court action.',
+  ),
+  LegacyTermSpec(
+    title: 'Creditor & Debt Shield (Spendthrift)',
+    category: 'Legal & Creditor Protection',
+    summary:
+        'Protects beneficiary allocation from third-party personal creditors or debt attachment.',
+  ),
+  LegacyTermSpec(
+    title: 'Matrimonial / Spousal Claim Exclusion',
+    category: 'Legal & Creditor Protection',
+    summary:
+        'Designated as separate personal heritage property excluded from external marital claims.',
+  ),
+  LegacyTermSpec(
+    title: 'No-Contest Clause (No Legal Challenge)',
+    category: 'Legal & Creditor Protection',
+    summary:
+        'Discourages ungrounded legal contestation of documented estate wishes.',
+  ),
+  LegacyTermSpec(
+    title: 'Trustee / Executor Oversight Required',
+    category: 'Legal & Creditor Protection',
+    summary:
+        'Major structural, lease, or disposal decisions require written trustee/executor approval.',
+  ),
+
+  // ── Income, Custody & Governance ─────────────────────────────────────────
+  LegacyTermSpec(
+    title: 'Income / Yield Only (Preserve Principal)',
+    category: 'Income & Governance',
+    summary:
+        'Beneficiary receives rent, dividends, or interest while underlying capital stays intact.',
+  ),
+  LegacyTermSpec(
+    title: 'Education & Healthcare Priority',
+    category: 'Income & Governance',
+    summary:
+        'Proceeds prioritized for tuition, higher education, vocational training, and medical care.',
+  ),
+  LegacyTermSpec(
+    title: 'Age Milestone Release',
+    category: 'Income & Governance',
+    summary:
+        'Full control transfers only after the beneficiary reaches the designated maturity age.',
+  ),
+  LegacyTermSpec(
+    title: 'Staged / Phased Distribution',
+    category: 'Income & Governance',
+    summary:
+        'Released in structured tranches (e.g. 25% at 21, 25% at 25, 50% at 30) to safeguard wealth.',
+  ),
+  LegacyTermSpec(
+    title: 'Guardian Management Until Maturity',
+    category: 'Income & Governance',
+    summary:
+        'Administered by appointed guardian or trustee while beneficiary is a minor.',
+  ),
+  LegacyTermSpec(
+    title: 'Co-Beneficiary Unanimous Consent',
+    category: 'Income & Governance',
+    summary:
+        'Requires joint written consent of all assigned co-beneficiaries for major asset changes.',
+  ),
+  LegacyTermSpec(
+    title: 'Maintenance, Rates & Insurance Upkeep',
+    category: 'Income & Governance',
+    summary:
+        'Property rates, ground rent, maintenance, and insurance must be funded first from income.',
+  ),
+  LegacyTermSpec(
+    title: 'Mandatory Reinvestment of Surplus Returns',
+    category: 'Income & Governance',
+    summary:
+        'A designated share of annual dividends or interest must be reinvested to compound family wealth.',
+  ),
+  LegacyTermSpec(
+    title: 'Business Governance / Voting Charter',
+    category: 'Income & Governance',
+    summary:
+        'Company or SACCO shares remain bound by family governance and voting agreements.',
+  ),
+  LegacyTermSpec(
+    title: 'Family Foundation / Community Stewardship',
+    category: 'Income & Governance',
+    summary:
+        'Portion dedicated to family scholarship, welfare reserve, or charitable stewardship.',
+  ),
+];
+
+/// Recommended vesting / release ages for legacy asset assignments.
+const List<int> kLegacyReleaseAges = [18, 21, 25, 30, 35];
