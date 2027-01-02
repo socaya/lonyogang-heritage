@@ -150,7 +150,25 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
           return Scaffold(
             appBar: AppBar(
-              title: const Text('Daily expenses'),
+              title: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      'Daily expenses',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  SizedBox(width: 4),
+                  InfoHint(
+                    title: 'Daily expenses',
+                    message:
+                        'Log itemized purchases with quantities & unit costs, scan receipts with on-device OCR, and generate branded PDF receipts.',
+                    size: 17,
+                  ),
+                ],
+              ),
               actions: [
                 IconButton(
                   tooltip: 'Scan receipt (OCR)',
@@ -184,19 +202,23 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               label: const Text('New expense'),
             ),
             body: SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 100),
-                children: [
-                  const PageHeading('Daily expenses',
-                      hint:
-                          'Log itemized purchases with quantities & unit costs, scan receipts with on-device OCR, and generate branded PDF receipts.'),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth.isFinite
+                      ? constraints.maxWidth
+                      : MediaQuery.sizeOf(context).width;
+                  final hPad = LGLayout.horizontalPadding(w);
+                  final maxW = LGLayout.maxContentWidth(w);
+                  final extra =
+                      maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+                  return ListView(
+                    padding: EdgeInsets.fromLTRB(
+                        hPad + extra, 12, hPad + extra, 100),
+                    children: [
                   // Dark-navy spending hero card
                   Container(
-                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                    decoration: BoxDecoration(
-                      color: LG.navy,
-                      borderRadius: BorderRadius.circular(LG.r),
-                    ),
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+                    decoration: LG.heroDecoration,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -401,10 +423,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                       icon: Icons.receipt_long_outlined,
                     )
                   else
-                    ...filtered.map((e) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _ExpenseTile(store: widget.store, expense: e))),
+                    ResponsiveGrid(
+                      runSpacing: 10,
+                      children: filtered
+                          .map((e) =>
+                              _ExpenseTile(store: widget.store, expense: e))
+                          .toList(),
+                    ),
                 ],
+              );
+                },
               ),
             ),
           );
@@ -1056,20 +1084,44 @@ class _ExpenseFormState extends State<ExpenseForm> {
             !a.archived &&
             (a.kind == AssetKind.savings || a.kind == AssetKind.investment))
         .toList();
+    final formTitle = widget.existing == null ? 'New expense' : 'Edit expense';
     return Scaffold(
       appBar: AppBar(
-          title: Text(widget.existing == null ? 'New expense' : 'Edit expense')),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                formTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            InfoHint(
+              title: formTitle,
+              message:
+                  'Scan a receipt with on-device OCR, enter quantity × unit cost or multiple line items, and optionally generate a branded PDF receipt.',
+              size: 17,
+            ),
+          ],
+        ),
+      ),
       body: SafeArea(
         child: Form(
           key: formKey,
-          child: ListView(
-            padding: const EdgeInsets.all(22),
-            children: [
-              PageHeading(
-                widget.existing == null ? 'New expense' : 'Edit expense',
-                hint:
-                    'Scan a receipt with on-device OCR, enter quantity × unit cost or multiple line items, and optionally generate a branded PDF receipt.',
-              ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final hPad = LGLayout.horizontalPadding(w);
+              final maxW = LGLayout.maxContentWidth(w);
+              final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+              return ListView(
+                padding:
+                    EdgeInsets.fromLTRB(hPad + extra, 14, hPad + extra, 24),
+                children: [
               FormFieldBlock(
                 title: 'Receipt & OCR scan',
                 help:
@@ -1125,36 +1177,20 @@ class _ExpenseFormState extends State<ExpenseForm> {
                       v == null || v.trim().isEmpty ? 'Required' : null,
                 ),
               ),
-              FormFieldBlock(
+              LGSelectWithOtherField(
                 title: 'Category',
                 required: true,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey('expense-cat-$category'),
-                  initialValue: category.isEmpty ? null : category,
-                  isExpanded: true,
-                  items: [
-                    ..._kExpenseCategories.map(
-                        (c) => DropdownMenuItem(value: c, child: Text(c))),
-                    const DropdownMenuItem(
-                        value: kOtherSentinel, child: Text('Other…')),
-                  ],
-                  onChanged: (v) => setState(() => category = v ?? ''),
-                  validator: (v) =>
-                      v == null || v.isEmpty ? 'Pick a category' : null,
-                ),
+                selectedValue: category,
+                options: _kExpenseCategories
+                    .map((c) => LGSelectOption<String>(value: c, label: c))
+                    .toList(),
+                customController: customCategory,
+                hint: 'Select spend category',
+                customTitle: 'Custom category',
+                customHint: 'Name this spend category',
+                searchable: true,
+                onSelectedChanged: (v) => setState(() => category = v),
               ),
-              if (category == kOtherSentinel)
-                FormFieldBlock(
-                  title: 'Custom category',
-                  child: TextFormField(
-                    controller: customCategory,
-                    decoration: const InputDecoration(
-                        hintText: 'Name this spend category'),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'Describe the category'
-                        : null,
-                  ),
-                ),
 
               // Quantity, Unit, and Unit Cost breakdown (auto-computes total)
               if (_items.isEmpty) ...[
@@ -1182,13 +1218,13 @@ class _ExpenseFormState extends State<ExpenseForm> {
                       flex: 2,
                       child: FormFieldBlock(
                         title: 'Unit',
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('expense-unit-$unit'),
-                          initialValue: unit,
-                          isExpanded: true,
-                          items: _kUnits
+                        child: LGSelectField<String>(
+                          value: unit,
+                          sheetTitle: 'Unit',
+                          searchable: false,
+                          options: _kUnits
                               .map((u) =>
-                                  DropdownMenuItem(value: u, child: Text(u)))
+                                  LGSelectOption<String>(value: u, label: u))
                               .toList(),
                           onChanged: (v) => setState(() => unit = v ?? unit),
                         ),
@@ -1311,41 +1347,33 @@ class _ExpenseFormState extends State<ExpenseForm> {
                   validator: requireDecimalAmount,
                 ),
               ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: FormFieldBlock(
-                      title: 'Discount (UGX)',
-                      child: TextFormField(
-                        controller: discountCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                        ],
-                        decoration: const InputDecoration(hintText: '0'),
-                        onChanged: (_) => setState(_recalculateTotal),
-                      ),
-                    ),
+              ResponsiveFormRow(
+                first: FormFieldBlock(
+                  title: 'Discount (UGX)',
+                  child: TextFormField(
+                    controller: discountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    decoration: const InputDecoration(hintText: '0'),
+                    onChanged: (_) => setState(_recalculateTotal),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FormFieldBlock(
-                      title: 'Tax / VAT (UGX)',
-                      child: TextFormField(
-                        controller: taxCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                        ],
-                        decoration: const InputDecoration(hintText: '0'),
-                        onChanged: (_) => setState(_recalculateTotal),
-                      ),
-                    ),
+                ),
+                second: FormFieldBlock(
+                  title: 'Tax / VAT (UGX)',
+                  child: TextFormField(
+                    controller: taxCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    decoration: const InputDecoration(hintText: '0'),
+                    onChanged: (_) => setState(_recalculateTotal),
                   ),
-                ],
+                ),
               ),
               FormFieldBlock(
                 title: 'Merchant / payee',
@@ -1368,14 +1396,14 @@ class _ExpenseFormState extends State<ExpenseForm> {
               FormFieldBlock(
                 title: 'Payment method',
                 required: true,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey('expense-pm-$paymentMethod'),
-                  initialValue: _kPaymentMethods.contains(paymentMethod)
+                child: LGSelectField<String>(
+                  value: _kPaymentMethods.contains(paymentMethod)
                       ? paymentMethod
                       : 'Cash',
-                  isExpanded: true,
-                  items: _kPaymentMethods
-                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                  sheetTitle: 'Payment method',
+                  searchable: false,
+                  options: _kPaymentMethods
+                      .map((p) => LGSelectOption<String>(value: p, label: p))
                       .toList(),
                   onChanged: (v) =>
                       setState(() => paymentMethod = v ?? paymentMethod),
@@ -1386,17 +1414,23 @@ class _ExpenseFormState extends State<ExpenseForm> {
                   title: 'Draw from (optional)',
                   help:
                       'When set, the linked account value drops by this amount on save.',
-                  child: DropdownButtonFormField<String?>(
-                    initialValue: cashAssets.any((a) => a.id == assetId)
+                  child: LGSelectField<String>(
+                    value: cashAssets.any((a) => a.id == assetId)
                         ? assetId
                         : null,
-                    isExpanded: true,
-                    items: [
-                      const DropdownMenuItem<String?>(
-                          value: null, child: Text('Not linked')),
-                      ...cashAssets.map((a) => DropdownMenuItem<String?>(
-                          value: a.id, child: Text(a.name))),
-                    ],
+                    sheetTitle: 'Draw from account',
+                    hint: 'Not linked',
+                    allowClear: true,
+                    clearLabel: 'Not linked',
+                    options: cashAssets
+                        .map((a) => LGSelectOption<String>(
+                              value: a.id,
+                              label: a.name,
+                              subtitle: a.accountNumber.isNotEmpty
+                                  ? 'Portfolio # ${a.accountNumber}'
+                                  : a.institution,
+                            ))
+                        .toList(),
                     onChanged: (v) => setState(() => assetId = v),
                   ),
                 ),
@@ -1502,6 +1536,8 @@ class _ExpenseFormState extends State<ExpenseForm> {
                 ),
               ],
             ],
+          );
+            },
           ),
         ),
       ),

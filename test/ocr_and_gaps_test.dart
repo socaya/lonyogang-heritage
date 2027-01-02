@@ -734,6 +734,8 @@ GRAND TOTAL   UGX 40,000
         find.text('Category split on this receipt'), 200,
         scrollable: detailScroll);
     expect(find.text('Category split on this receipt'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Personal care'), 200,
+        scrollable: detailScroll);
     expect(find.text('Personal care'), findsWidgets);
   });
 

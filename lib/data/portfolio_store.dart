@@ -172,6 +172,7 @@ class PortfolioStore extends ChangeNotifier {
       if (doc.attachment != null) yield doc.attachment!;
     }
     for (final asset in _state.assets) {
+      if (asset.providerLogo != null) yield asset.providerLogo!;
       yield* asset.attachments;
     }
     for (final event in _state.events) {
@@ -552,10 +553,37 @@ class PortfolioStore extends ChangeNotifier {
     await _deleteAttachmentRemoteBestEffort(ref);
   }
 
+  /// Encrypts and persists a user-uploaded custom provider brand icon logo for
+  /// an asset (before or during AssetForm save).
+  Future<AttachmentRef> writeAssetProviderLogo({
+    required String assetId,
+    required List<int> bytes,
+    required String filename,
+    required String mimeType,
+  }) async {
+    final ref = await attachments.write(
+      documentId: 'provider-logo-$assetId',
+      bytes: bytes,
+      filename: filename,
+      mimeType: mimeType,
+      key: attachmentKey,
+    );
+    return _uploadAttachmentBestEffort(ref);
+  }
+
   Future<void> archiveAsset(WealthAsset asset) async =>
       upsertAsset(asset.copyWith(archived: true));
   Future<void> restoreAsset(WealthAsset asset) async =>
       upsertAsset(asset.copyWith(archived: false));
+
+  /// Promotes a managed child / minor sub-account into its own independent
+  /// top-level account while preserving its full valuation & ledger history.
+  Future<void> graduateSubAccount(WealthAsset subAccount) async =>
+      upsertAsset(subAccount.copyWith(
+        clearParentAssetId: true,
+        isChildAccount: false,
+        graduatedAt: DateTime.now(),
+      ));
 
   Future<void> upsertLiability(Liability liability) async {
     if (liability.name.trim().isEmpty || liability.outstandingUgx < 0) {
@@ -1347,7 +1375,10 @@ class PortfolioStore extends ChangeNotifier {
     final keptPaths = <String>{
       for (final d in parsed.documents)
         if (d.attachment != null) d.attachment!.relativePath,
-      for (final a in parsed.assets) ...a.attachments.map((x) => x.relativePath),
+      for (final a in parsed.assets) ...[
+        if (a.providerLogo != null) a.providerLogo!.relativePath,
+        ...a.attachments.map((x) => x.relativePath),
+      ],
       for (final e in parsed.events) ...e.attachments.map((x) => x.relativePath),
       for (final x in parsed.expenses)
         if (x.receipt != null) x.receipt!.relativePath,

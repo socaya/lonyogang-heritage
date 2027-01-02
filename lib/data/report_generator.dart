@@ -388,6 +388,12 @@ class ReportGenerator {
           'Liquidity',
           'Location',
           'Insured Value',
+          'Account Holder',
+          'Account / Sub-Account',
+          'SACCO Savings',
+          'Share Capital',
+          'Expected Annual Interest',
+          'Expected Annual Dividend',
           'Status',
         ],
       ]);
@@ -417,6 +423,16 @@ class ReportGenerator {
           a.liquidity,
           a.location,
           (a.insuredValueUgx ?? 0) > 0 ? a.insuredValueUgx.toString() : '',
+          a.accountHolder,
+          a.accountLabel,
+          (a.savingsBalanceUgx ?? 0) > 0 ? a.savingsBalanceUgx.toString() : '',
+          (a.shareCapitalUgx ?? 0) > 0 ? a.shareCapitalUgx.toString() : '',
+          a.projectedAnnualInterestUgx > 0
+              ? a.projectedAnnualInterestUgx.toString()
+              : '',
+          a.projectedAnnualDividendUgx > 0
+              ? a.projectedAnnualDividendUgx.toString()
+              : '',
           a.status.name,
         ]);
       }

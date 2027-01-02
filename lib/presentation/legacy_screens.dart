@@ -20,11 +20,13 @@ import 'app_lock_screen.dart';
 import 'attachments_block.dart';
 import 'components.dart';
 import 'detail_screens.dart';
+import 'form_options.dart';
 import 'forms.dart';
 import 'onboarding_screens.dart';
 import 'online_privacy_screen.dart';
 import 'online_scope.dart';
 import 'report_actions.dart';
+import 'screens.dart' show AssetDetails;
 import 'security_screens.dart';
 import 'transparency_screen.dart';
 import 'widgets.dart';
@@ -271,25 +273,16 @@ class DocumentFormScreen extends StatefulWidget {
 }
 
 class _DocumentFormScreenState extends State<DocumentFormScreen> {
-  static const _kCategories = [
-    'Property',
-    'Investment',
-    'Insurance',
-    'Identity',
-    'Tax',
-    'Legal',
-    'Banking',
-    'Other',
-  ];
-
   final key = GlobalKey<FormState>();
   late final title =
       TextEditingController(text: widget.existing?.title ?? '');
   late final notes =
       TextEditingController(text: widget.existing?.notes ?? '');
-  late String category = _kCategories.contains(widget.existing?.category)
-      ? widget.existing!.category
-      : 'Property';
+  late String category = _initialCategory();
+  late final customCategory = TextEditingController(
+      text: _isCustomCategory(widget.existing?.category)
+          ? widget.existing!.category
+          : '');
   late String? linkedAssetId = widget.existing?.linkedAssetId;
   late DateTime? issued = widget.existing?.issuedAt;
   late DateTime? expires = widget.existing?.expiresAt;
@@ -298,9 +291,21 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
   bool _scanning = false;
   bool saving = false;
 
+  bool _isCustomCategory(String? v) {
+    if (v == null || v.trim().isEmpty) return false;
+    return !kDocumentCategories.contains(v.trim());
+  }
+
+  String _initialCategory() {
+    final v = widget.existing?.category.trim() ?? '';
+    if (v.isEmpty) return 'Property';
+    return kDocumentCategories.contains(v) ? v : kOtherOptionValue;
+  }
+
   @override
   void dispose() {
     title.dispose();
+    customCategory.dispose();
     notes.dispose();
     super.dispose();
   }
@@ -308,7 +313,12 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
   Future<void> _pickDocImage(ImageSource source) async {
     setState(() => _scanning = true);
     try {
-      final shot = await ImagePicker().pickImage(source: source, imageQuality: 90);
+      final appLock = AppLockScope.maybeOf(context);
+      final shot = appLock != null
+          ? await appLock.runWithExternalPicker(
+              () => ImagePicker().pickImage(source: source, imageQuality: 90),
+            )
+          : await ImagePicker().pickImage(source: source, imageQuality: 90);
       if (shot == null) return;
       final bytes = await File(shot.path).readAsBytes();
       final mime = guessMimeType(shot.name) == 'application/octet-stream'
@@ -323,7 +333,7 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
           title.text = ocr.documentTitle!;
         }
         if (ocr.documentCategory != null &&
-            _kCategories.contains(ocr.documentCategory)) {
+            kDocumentCategories.contains(ocr.documentCategory)) {
           category = ocr.documentCategory!;
         }
         if (ocr.date != null &&
@@ -356,7 +366,12 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
   Future<void> _pickDocFile() async {
     setState(() => _scanning = true);
     try {
-      final pick = await FilePicker.platform.pickFiles(withData: false);
+      final appLock = AppLockScope.maybeOf(context);
+      final pick = appLock != null
+          ? await appLock.runWithExternalPicker(
+              () => FilePicker.platform.pickFiles(withData: false),
+            )
+          : await FilePicker.platform.pickFiles(withData: false);
       final file = pick?.files.single;
       if (file == null) return;
       final bytes = file.path != null
@@ -395,15 +410,32 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
     if (linkedAssetId != null && !assets.any((a) => a.id == linkedAssetId)) {
       linkedAssetId = null;
     }
+    final formTitle = widget.existing == null
+        ? 'New document record'
+        : 'Edit document record';
     return AppPage(
-      appBar: const AppHeader(),
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                formTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            InfoHint(
+              title: formTitle,
+              message:
+                  'Scan a document with on-device OCR to auto-fill title and renewal dates, or enter details manually.',
+              size: 17,
+            ),
+          ],
+        ),
+      ),
       children: [
-        PageHeading(
-            widget.existing == null
-                ? 'New document record'
-                : 'Edit document record',
-            hint:
-                'Scan a document with on-device OCR to auto-fill title and renewal dates, or enter details manually.'),
         if (widget.existing == null) ...[
           FormFieldBlock(
             title: 'Scan or attach document (optional)',
@@ -485,33 +517,44 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
             child: Column(children: [
               FormFieldBlock(
                   title: 'Document name',
+                  required: true,
                   child: TextFormField(
                       controller: title,
                       validator: (v) =>
                           v == null || v.trim().isEmpty ? 'Required' : null,
                       decoration: const InputDecoration(
                           hintText: 'e.g. Property insurance certificate'))),
-              FormFieldBlock(
-                  title: 'Category',
-                  child: DropdownButtonFormField<String>(
-                      initialValue: category,
-                      isExpanded: true,
-                      items: ['Property', 'Investment', 'Insurance', 'Identity', 'Tax', 'Legal', 'Banking', 'Other']
-                          .map((v) => DropdownMenuItem(value: v, child: Text(v)))
-                          .toList(),
-                      onChanged: (v) => setState(() => category = v ?? category))),
+              LGSelectWithOtherField(
+                title: 'Category',
+                required: true,
+                selectedValue: category,
+                options: kDocumentCategories
+                    .map((v) => LGSelectOption<String>(value: v, label: v))
+                    .toList(),
+                customController: customCategory,
+                hint: 'Select document category',
+                customTitle: 'Custom document category',
+                customHint: 'e.g. Trust deed, Vehicle logbook',
+                searchable: false,
+                onSelectedChanged: (v) => setState(() => category = v),
+              ),
               FormFieldBlock(
                   title: 'Related asset (optional)',
-                  child: DropdownButtonFormField<String?>(
-                      initialValue: linkedAssetId,
-                      isExpanded: true,
-                      items: [
-                        const DropdownMenuItem(value: null, child: Text('No linked asset')),
-                        ...assets.map((a) => DropdownMenuItem(
-                            value: a.id,
-                            child: Text(a.name,
-                                maxLines: 1, overflow: TextOverflow.ellipsis)))
-                      ],
+                  child: LGSelectField<String>(
+                      value: linkedAssetId,
+                      sheetTitle: 'Related asset',
+                      hint: 'No linked asset',
+                      allowClear: true,
+                      clearLabel: 'No linked asset',
+                      options: assets
+                          .map((a) => LGSelectOption<String>(
+                                value: a.id,
+                                label: a.name,
+                                subtitle: a.accountNumber.isNotEmpty
+                                    ? 'Portfolio # ${a.accountNumber}'
+                                    : a.institution,
+                              ))
+                          .toList(),
                       onChanged: (v) => setState(() => linkedAssetId = v))),
               FormFieldBlock(
                   title: 'Issue date',
@@ -596,10 +639,13 @@ class _DocumentFormScreenState extends State<DocumentFormScreen> {
             }
             setState(() => saving = true);
             try {
+              final resolvedCategory = category == kOtherOptionValue
+                  ? customCategory.text.trim()
+                  : category;
               final record = DocumentRecord(
                   id: widget.existing?.id ?? makeId(),
                   title: title.text.trim(),
-                  category: category,
+                  category: resolvedCategory,
                   linkedAssetId: linkedAssetId,
                   issuedAt: issued,
                   expiresAt: expires,
@@ -705,49 +751,219 @@ class BeneficiaryFormScreen extends StatefulWidget {
   @override State<BeneficiaryFormScreen> createState()=>_BeneficiaryFormScreenState();
 }
 class _BeneficiaryFormScreenState extends State<BeneficiaryFormScreen> {
-  final key=GlobalKey<FormState>();
-  late final name=TextEditingController(text:widget.existing?.name??'');
-  late final relation=TextEditingController(text:widget.existing?.relationship??'');
-  late final share=TextEditingController(text:((widget.existing?.intendedShareBps??0)/100).toStringAsFixed(0));
-  late final notes=TextEditingController(text:widget.existing?.notes??'');
-  bool saving=false;
-  @override void dispose(){for(final c in [name,relation,share,notes]){c.dispose();}super.dispose();}
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const BrandMark(height:28)),
-    body:SafeArea(child:Form(key:key,child:ListView(padding:const EdgeInsets.all(24),children:[
-      PageHeading(widget.existing==null?'New legacy note':'Edit legacy note',
-        subtitle:'Record an intention without granting anyone account access.'),
-      FormFieldBlock(title:'Name',child:TextFormField(controller:name,validator:(v)=>v==null||v.trim().isEmpty?'Required':null)),
-      FormFieldBlock(title:'Relationship',child:TextFormField(controller:relation,validator:(v)=>v==null||v.trim().isEmpty?'Required':null)),
-      FormFieldBlock(title:'Intended share (%)',help:'All planned beneficiary shares combined must not exceed 100%.',
-        child:TextFormField(controller:share,keyboardType:const TextInputType.numberWithOptions(decimal:true),
-          validator:(v){final n=double.tryParse(v??'');return n==null||n<0||n>100?'Enter 0–100%':null;})),
-      FormFieldBlock(title:'Planning notes',child:TextFormField(controller:notes,maxLines:3)),
-      const SizedBox(height:10),
-      ElevatedButton(onPressed:saving?null:()async{
-        if(!key.currentState!.validate())return;
-        setState(()=>saving=true);
-        try{
-          await widget.store.upsertBeneficiary(BeneficiaryRecord(id:widget.existing?.id??makeId(),
-            name:name.text.trim(),relationship:relation.text.trim(),
-            intendedShareBps:(double.parse(share.text)*100).round(),notes:notes.text.trim()));
-          if(context.mounted)Navigator.pop(context);
-        }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
-        finally{if(mounted)setState(()=>saving=false);}
-      },child:Text(saving?'Saving…':'Save planning note')),
-      if(widget.existing!=null)...[const SizedBox(height:12),
-        Center(child:TextButton(onPressed:saving?null:()async{
-          final ok=await confirmActionSheet(context,title:'Remove planning note?',
-            consequence:'Removes this beneficiary note from your legacy plan.',confirmLabel:'Remove');
-          if(!ok||!context.mounted)return;
-          await widget.store.deleteBeneficiary(widget.existing!.id);
-          if(context.mounted)Navigator.pop(context);
-        },child:const Text('Remove planning note',style:TextStyle(color:LG.negative))))],
-      const SizedBox(height:14),const Text('Consult a qualified adviser for enforceable nominations or succession documents.',
-        style:TextStyle(color:LG.muted,fontSize:12,height:1.5)),
-    ]))));
+  final key = GlobalKey<FormState>();
+  late final name = TextEditingController(text: widget.existing?.name ?? '');
+  late String relationChoice = _initialRelationChoice();
+  late final customRelation = TextEditingController(
+      text: _isCustomRelation(widget.existing?.relationship)
+          ? widget.existing!.relationship
+          : '');
+  late final share = TextEditingController(
+      text: ((widget.existing?.intendedShareBps ?? 0) / 100).toStringAsFixed(0));
+  late final notes = TextEditingController(text: widget.existing?.notes ?? '');
+  bool saving = false;
+
+  bool _isCustomRelation(String? v) {
+    if (v == null || v.trim().isEmpty) return false;
+    return !kBeneficiaryRelationships.contains(v.trim());
+  }
+
+  String _initialRelationChoice() {
+    final v = widget.existing?.relationship.trim() ?? '';
+    if (v.isEmpty) return '';
+    return kBeneficiaryRelationships.contains(v) ? v : kOtherOptionValue;
+  }
+
+  @override
+  void dispose() {
+    for (final c in [name, customRelation, share, notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allocatedOtherBps = widget.store.state.beneficiaries
+        .where((b) => b.id != widget.existing?.id)
+        .fold<int>(0, (sum, b) => sum + b.intendedShareBps);
+    final remainingPct =
+        ((10000 - allocatedOtherBps).clamp(0, 10000) / 100).toStringAsFixed(0);
+    final formTitle =
+        widget.existing == null ? 'New legacy note' : 'Edit legacy note';
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                formTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            InfoHint(
+              title: formTitle,
+              message:
+                  'Record an intention without granting anyone account access.',
+              size: 17,
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Form(
+          key: key,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final hPad = LGLayout.horizontalPadding(w);
+              final maxW = LGLayout.maxContentWidth(w);
+              final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+              return ListView(
+                padding:
+                    EdgeInsets.fromLTRB(hPad + extra, 14, hPad + extra, 24),
+                children: [
+                  FormFieldBlock(
+                    title: 'Name',
+                    required: true,
+                    child: TextFormField(
+                      controller: name,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        hintText: 'Full name of beneficiary',
+                      ),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                  ),
+                  LGSelectWithOtherField(
+                    title: 'Relationship',
+                    required: true,
+                    selectedValue: relationChoice,
+                    options: kBeneficiaryRelationships
+                        .map((r) => LGSelectOption<String>(value: r, label: r))
+                        .toList(),
+                    customController: customRelation,
+                    hint: 'Select relationship',
+                    customTitle: 'Custom relationship',
+                    customHint: 'e.g. Cousin, Godchild, School scholarship',
+                    customCapitalization: TextCapitalization.words,
+                    searchable: true,
+                    onSelectedChanged: (v) =>
+                        setState(() => relationChoice = v),
+                  ),
+                  FormFieldBlock(
+                    title: 'Intended share (%)',
+                    required: true,
+                    help:
+                        'All planned beneficiary shares combined must not exceed 100%. Remaining unallocated: $remainingPct%.',
+                    child: TextFormField(
+                      controller: share,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: InputDecoration(
+                        hintText: 'Up to $remainingPct%',
+                      ),
+                      validator: (v) {
+                        final n = double.tryParse(v ?? '');
+                        return n == null || n < 0 || n > 100
+                            ? 'Enter 0–100%'
+                            : null;
+                      },
+                    ),
+                  ),
+                  FormFieldBlock(
+                    title: 'Planning notes',
+                    child: TextFormField(controller: notes, maxLines: 3),
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            if (!key.currentState!.validate()) return;
+                            setState(() => saving = true);
+                            try {
+                              final resolvedRel =
+                                  relationChoice == kOtherOptionValue
+                                      ? customRelation.text.trim()
+                                      : relationChoice;
+                              await widget.store.upsertBeneficiary(
+                                BeneficiaryRecord(
+                                  id: widget.existing?.id ?? makeId(),
+                                  name: name.text.trim(),
+                                  relationship: resolvedRel,
+                                  intendedShareBps:
+                                      (double.parse(share.text) * 100).round(),
+                                  notes: notes.text.trim(),
+                                ),
+                              );
+                              if (context.mounted) Navigator.pop(context);
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('$e')));
+                              }
+                            } finally {
+                              if (mounted) setState(() => saving = false);
+                            }
+                          },
+                    child: Text(saving ? 'Saving…' : 'Save planning note'),
+                  ),
+                  if (widget.existing != null) ...[
+                    const SizedBox(height: 12),
+                    Center(
+                      child: TextButton(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                final ok = await confirmActionSheet(
+                                  context,
+                                  title: 'Remove planning note?',
+                                  consequence:
+                                      'Removes this beneficiary note from your legacy plan.',
+                                  confirmLabel: 'Remove',
+                                );
+                                if (!ok || !context.mounted) return;
+                                await widget.store
+                                    .deleteBeneficiary(widget.existing!.id);
+                                if (context.mounted) Navigator.pop(context);
+                              },
+                        child: const Text(
+                          'Remove planning note',
+                          style: TextStyle(color: LG.negative),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Consult a qualified adviser for enforceable nominations or succession documents.',
+                    style:
+                        TextStyle(color: LG.muted, fontSize: 12, height: 1.5),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-enum LocalAlertSource { reminder, documentExpiry, scheduledContribution, staleValuation }
+enum LocalAlertSource {
+  reminder,
+  documentExpiry,
+  scheduledContribution,
+  staleValuation,
+  childGraduation,
+}
 
 class LocalAlert {
   final LocalAlertSource source;
@@ -773,6 +989,7 @@ String _canonicalAlertSource(LocalAlertSource source) => switch (source) {
       LocalAlertSource.documentExpiry => 'document',
       LocalAlertSource.scheduledContribution => 'schedule',
       LocalAlertSource.staleValuation => 'stale',
+      LocalAlertSource.childGraduation => 'graduation',
     };
 
 /// Composes the canonical UTC dismissal key shared with
@@ -848,6 +1065,27 @@ List<LocalAlert> buildLocalAlerts(PortfolioState state, DateTime now) {
           occurrence: a.valuedAt,
         ));
       }
+    }
+  }
+  for (final a in state.assets.where((x) => !x.archived)) {
+    if (!a.isChildAccount || !a.isSubAccount) continue;
+    final gradDate = a.graduationDate;
+    if (gradDate == null) continue;
+    if (isDismissed(LocalAlertSource.childGraduation, a.id, gradDate)) continue;
+    final due = a.isDueForGraduation(now);
+    final approaching = a.isApproachingGraduation(now, 90);
+    if (due || approaching) {
+      out.add(LocalAlert(
+        source: LocalAlertSource.childGraduation,
+        sourceId: a.id,
+        title: a.name,
+        detail: due
+            ? 'Reached age ${a.effectiveGraduationAge} — promote to independent account'
+            : 'Reaches age ${a.effectiveGraduationAge} on ${LG.date(gradDate)}',
+        icon: Icons.child_care_rounded,
+        urgent: due,
+        occurrence: gradDate,
+      ));
     }
   }
   return out..sort((a, b) => a.occurrence.compareTo(b.occurrence));
@@ -1019,6 +1257,16 @@ class NotificationDetailScreen extends StatelessWidget {
                 valueUgx: 0,
                 valuedAt: DateTime(1970)));
         openWealthPage(context, ValuationHistoryScreen(store: store, asset: asset));
+      case LocalAlertSource.childGraduation:
+        final asset = store.state.assets.firstWhere(
+            (a) => a.id == alert.sourceId,
+            orElse: () => WealthAsset(
+                id: alert.sourceId,
+                name: alert.title,
+                kind: AssetKind.savings,
+                valueUgx: 0,
+                valuedAt: DateTime(1970)));
+        openWealthPage(context, AssetDetails(store: store, asset: asset));
     }
   }
 
@@ -1027,6 +1275,7 @@ class NotificationDetailScreen extends StatelessWidget {
         LocalAlertSource.documentExpiry => 'Document renewal',
         LocalAlertSource.scheduledContribution => 'Scheduled contribution',
         LocalAlertSource.staleValuation => 'Stale valuation',
+        LocalAlertSource.childGraduation => 'Child account graduation',
       };
 }
 
@@ -1541,7 +1790,7 @@ class AboutScreen extends StatelessWidget {
     SizedBox(height:18),SectionTitle('Product purpose'),
     SoftCard(child:Column(children:[
       InfoLabel(label:'Product',value:'LonyoGang Heritage'),
-      InfoLabel(label:'Version',value:'0.5.2'),
+      InfoLabel(label:'Version',value:'0.5.5'),
       InfoLabel(label:'Financial reporting',value:'UGX'),
       InfoLabel(label:'Data protection officer',value:'privacy@lonyogang.com'),
       InfoLabel(label:'Main use',value:'Personal wealth records'),

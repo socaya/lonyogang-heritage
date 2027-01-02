@@ -454,3 +454,94 @@ List<WealthSnapshot> wealthHistory(
   return List<WealthSnapshot>.generate(
       maxPoints, (i) => rawSnapshots[(i * step).round().clamp(0, rawSnapshots.length - 1)]);
 }
+
+/// Auto-computed projected interest & dividend breakdown for an investment or
+/// savings / SACCO account. Pure calculation — never mutates balances.
+class ExpectedYieldProjection {
+  final int interestPrincipalUgx;
+  final int dividendPrincipalUgx;
+  final int periodInterestUgx;
+  final int annualInterestUgx;
+  final int annualDividendUgx;
+  final int periodsPerYear;
+  final double effectiveAnnualRatePct;
+  final InterestFrequency frequency;
+
+  const ExpectedYieldProjection({
+    required this.interestPrincipalUgx,
+    required this.dividendPrincipalUgx,
+    required this.periodInterestUgx,
+    required this.annualInterestUgx,
+    required this.annualDividendUgx,
+    required this.periodsPerYear,
+    required this.effectiveAnnualRatePct,
+    required this.frequency,
+  });
+
+  int get totalAnnualIncomeUgx => annualInterestUgx + annualDividendUgx;
+  bool get hasAnyProjection => totalAnnualIncomeUgx > 0 || periodInterestUgx > 0;
+}
+
+/// Computes expected interest per configured frequency + annual interest +
+/// annual dividends (separating SACCO Savings from Share Capital when present).
+ExpectedYieldProjection computeExpectedYield(WealthAsset asset) {
+  final periods = WealthAsset.periodsPerYearFor(asset.interestFrequency);
+  final periodInt = asset.projectedPeriodInterestUgx;
+  final annualInt = asset.projectedAnnualInterestUgx;
+  final annualDiv = asset.projectedAnnualDividendUgx;
+
+  double earPct = 0;
+  if (asset.interestRateBps > 0 && periods > 0) {
+    final periodRate = asset.interestRateIsAnnual
+        ? (asset.interestRateBps / 10000.0) / periods
+        : (asset.interestRateBps / 10000.0);
+    final compounded = _safePow(1 + periodRate, periods.toDouble()) - 1;
+    if (!compounded.isNaN && !compounded.isInfinite) {
+      earPct = compounded * 100;
+    }
+  }
+
+  return ExpectedYieldProjection(
+    interestPrincipalUgx: asset.interestBearingPrincipalUgx,
+    dividendPrincipalUgx: asset.dividendBearingPrincipalUgx,
+    periodInterestUgx: periodInt,
+    annualInterestUgx: annualInt,
+    annualDividendUgx: annualDiv,
+    periodsPerYear: periods,
+    effectiveAnnualRatePct: earPct,
+    frequency: asset.interestFrequency,
+  );
+}
+
+/// Returns active sub-accounts managed under [mainAccount].
+List<WealthAsset> subAccountsOf(
+  WealthAsset mainAccount,
+  Iterable<WealthAsset> allAssets,
+) =>
+    allAssets
+        .where((a) => !a.archived && a.parentAssetId == mainAccount.id)
+        .toList();
+
+/// Display-only rollup combining [mainAccount] and all its active sub-accounts
+/// converted into UGX (never pass this into [computeTotals] to avoid double-counting).
+int combinedWithSubAccountsUgx(
+  WealthAsset mainAccount,
+  Iterable<WealthAsset> allAssets, {
+  Iterable<FxRate> fxRates = const [],
+  DateTime? asOf,
+}) {
+  final ref = asOf ?? DateTime.now();
+  int inUgx(WealthAsset a) {
+    if (a.currency.toUpperCase() == 'UGX' || fxRates.isEmpty) {
+      return a.attributableUgx;
+    }
+    return convertToUgx(a.attributableUgx, a.currency, ref, fxRates) ??
+        a.attributableUgx;
+  }
+
+  var sum = inUgx(mainAccount);
+  for (final sub in subAccountsOf(mainAccount, allAssets)) {
+    sum += inUgx(sub);
+  }
+  return sum;
+}

@@ -7,6 +7,7 @@ import '../domain/finance.dart';
 import '../domain/models.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
+import 'form_options.dart';
 import 'forms.dart';
 import 'report_actions.dart';
 import 'screens.dart';
@@ -16,8 +17,9 @@ void openWealthPage(BuildContext context,Widget page) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>page));
 }
 
-/// A reusable, flat page layout with the same generous content gutters as the
-/// approved 6.7-inch Android reference screens.
+/// Clean modern Material 3 sub-page layout: single crisp AppBar title (with
+/// optional InfoHint instead of a repeated BrandMark + duplicate PageHeading)
+/// and responsive horizontal gutters across phone and tablet widths.
 class WealthPage extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -34,18 +36,54 @@ class WealthPage extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const BrandMark(height: 29), actions: actions),
-        body: SafeArea(
-            child: ListView(
-                padding: const EdgeInsets.fromLTRB(LG.hPad, 16, LG.hPad, 32),
-                children: [
-              PageHeading(
-                title,
-                subtitle: subtitle.isEmpty ? null : subtitle,
-                showSubtitleInline: showSubtitleInline,
+        appBar: AppBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              ...children,
-            ])),
+              if (subtitle.isNotEmpty && !showSubtitleInline) ...[
+                const SizedBox(width: 4),
+                InfoHint(title: title, message: subtitle, size: 17),
+              ],
+            ],
+          ),
+          actions: actions,
+        ),
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final hPad = LGLayout.horizontalPadding(w);
+              final maxW = LGLayout.maxContentWidth(w);
+              final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+              return ListView(
+                padding: EdgeInsets.fromLTRB(hPad + extra, 14, hPad + extra, 32),
+                children: [
+                  if (showSubtitleInline && subtitle.isNotEmpty) ...[
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: LG.muted,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  ...children,
+                ],
+              );
+            },
+          ),
+        ),
       );
 }
 
@@ -57,7 +95,6 @@ class WealthStatementScreen extends StatelessWidget {
     return WealthPage(
       title:'Financial position',
       subtitle:'The wealth you own, the amounts you owe, and your net worth.',
-      actions:[ReportActionsButton(store:store,kind:ReportKind.financialPosition)],
       children:[
       SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
@@ -112,18 +149,76 @@ class InvestmentOverviewScreen extends StatelessWidget {
     final assets=store.state.assets.where((x)=>!x.archived&&(x.kind==AssetKind.investment||x.kind==AssetKind.savings)).toList();
     final invested=assets.where((x)=>x.kind==AssetKind.investment).fold<int>(0,(a,x)=>a+ugxValue(x));
     final saved=assets.where((x)=>x.kind==AssetKind.savings).fold<int>(0,(a,x)=>a+ugxValue(x));
-    return WealthPage(title:'Financial holdings',subtitle:'Investments, deposits and savings recorded in your portfolio.',children:[
+    final projectedAnnualIncome = assets.fold<int>(0, (sum, x) {
+      final inc = x.projectedAnnualIncomeUgx;
+      if (inc <= 0) return sum;
+      return sum + (convertToUgx(inc, x.currency, now, rates) ?? inc);
+    });
+    return WealthPage(title:'Financial holdings',subtitle:'Investments, SACCOs, sub-accounts, and savings recorded in your portfolio.',children:[
       Row(children:[
         Expanded(child:SoftCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           const Text('Investments',style:TextStyle(color:LG.muted,fontSize:12)),
-          const SizedBox(height:8),FittedBox(child:Text(LG.money(invested,compact:true),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)))]))),
+          const SizedBox(height:8),FittedBox(child:Text(LG.money(invested,compact:true),style:LG.financialStat(size:20)))]))),
         const SizedBox(width:12),
         Expanded(child:SoftCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          const Text('Savings',style:TextStyle(color:LG.muted,fontSize:12)),
-          const SizedBox(height:8),FittedBox(child:Text(LG.money(saved,compact:true),style:const TextStyle(fontSize:20,fontWeight:FontWeight.w800)))]))),
-      ]),const SizedBox(height:22),const SectionTitle('Holdings'),
+          const Text('Savings & SACCO',style:TextStyle(color:LG.muted,fontSize:12)),
+          const SizedBox(height:8),FittedBox(child:Text(LG.money(saved,compact:true),style:LG.financialStat(size:20)))]))),
+      ]),
+      if (projectedAnnualIncome > 0) ...[
+        const SizedBox(height: 12),
+        SoftCard(
+          color: LG.sageSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(children: [
+            const LGIconBadge(
+              icon: Icons.auto_graph_rounded,
+              iconColor: LG.positive,
+              background: LG.white,
+              size: 38,
+              iconSize: 19,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('PROJECTED ANNUAL RETURN',
+                      style: TextStyle(
+                          color: LG.positive,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7)),
+                  const SizedBox(height: 2),
+                  Text(
+                    LG.money(projectedAnnualIncome),
+                    style: LG.financialStat(color: LG.positive, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ],
+      const SizedBox(height:22),const SectionTitle('Holdings'),
       if(assets.isEmpty)const EmptySection(title:'No holdings yet',detail:'Record an investment or savings balance to get started.')
-      else ...assets.map((a)=>Padding(padding:const EdgeInsets.only(bottom:10),child:AssetTile(asset:a,onTap:()=>openWealthPage(context,AssetDetails(store:store,asset:a))))),
+      else ResponsiveGrid(
+        runSpacing: 10,
+        children: assets.map((a){
+          final subs = subAccountsOf(a, store.state.assets).length;
+          final parent = a.parentAssetId == null
+              ? null
+              : store.state.assets
+                  .where((p) => p.id == a.parentAssetId)
+                  .firstOrNull;
+          return AssetTile(
+            asset: a,
+            store: store,
+            subAccountCount: subs,
+            parentName: parent?.name,
+            onTap: () => openWealthPage(context, AssetDetails(store: store, asset: a)),
+          );
+        }).toList(),
+      ),
       const SizedBox(height:14),
       ElevatedButton.icon(onPressed:()=>openWealthPage(context,AssetForm(store:store,kind:AssetKind.investment)),
         icon:const Icon(Icons.add),label:const Text('Add investment')),
@@ -147,6 +242,8 @@ class _PortfolioSearchScreenState extends State<PortfolioSearchScreen> {
     final q=search.text.trim().toLowerCase();
     final assets=widget.store.state.assets.where((a)=>!a.archived&&(a.name.toLowerCase().contains(q)||
       a.category.toLowerCase().contains(q)||a.institution.toLowerCase().contains(q)||
+      a.accountNumber.toLowerCase().contains(q)||
+      a.accountHolder.toLowerCase().contains(q)||a.accountLabel.toLowerCase().contains(q)||
       a.ticker.toLowerCase().contains(q)||a.titleNumber.toLowerCase().contains(q)||
       a.serialOrRegNumber.toLowerCase().contains(q))).toList();
     final debts=widget.store.state.liabilities.where((d)=>!d.archived&&(d.name.toLowerCase().contains(q)||
@@ -174,8 +271,17 @@ class _PortfolioSearchScreenState extends State<PortfolioSearchScreen> {
       if(filter=='All'||filter=='Assets')...[
         SectionTitle('Assets (${assets.length})'),
         if(assets.isEmpty)const EmptySection(title:'No matching assets',detail:'Try another search term.')
-        else ...assets.map((a)=>Padding(padding:const EdgeInsets.only(bottom:9),child:
-          AssetTile(asset:a,onTap:()=>openWealthPage(context,AssetDetails(store:widget.store,asset:a))))),
+        else ResponsiveGrid(
+          runSpacing: 9,
+          children: assets
+              .map((a) => AssetTile(
+                    asset: a,
+                    store: widget.store,
+                    onTap: () => openWealthPage(
+                        context, AssetDetails(store: widget.store, asset: a)),
+                  ))
+              .toList(),
+        ),
       ],
       if(filter=='All'||filter=='Debts')...[
         SectionTitle('Liabilities (${debts.length})'),
@@ -252,7 +358,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     return WealthPage(
       title:'Cash flow & income',
       subtitle:'Recorded activity only; transfers do not count as income and reversed entries are excluded.',
-      actions:[ReportActionsButton(store:widget.store,kind:ReportKind.cashFlow,periodDays:days)],
       children:[
       Wrap(spacing:8,runSpacing:8,children:[for(final option in [30,90,365,0])
         LGFilterChip(label:option==0?'All':option==365?'1 year':option==90?'90 days':'30 days',
@@ -300,7 +405,6 @@ class _RentalIncomeScreenState extends State<RentalIncomeScreen> {
     return WealthPage(
       title:'Property income',
       subtitle:'Cash receipts and costs linked to your properties from your transaction log.',
-      actions:[ReportActionsButton(store:widget.store,kind:ReportKind.propertyIncome,periodDays:days)],
       children:[
       Wrap(spacing:8,runSpacing:8,children:[for(final option in [30,90,365,0])
         LGFilterChip(label:option==0?'All':option==365?'1 year':option==90?'90 days':'30 days',
@@ -397,52 +501,197 @@ class ValuationForm extends StatefulWidget {
   @override State<ValuationForm> createState()=>_ValuationFormState();
 }
 class _ValuationFormState extends State<ValuationForm> {
-  final key=GlobalKey<FormState>();
-  final amount=TextEditingController();
-  final source=TextEditingController();
-  final notes=TextEditingController();
-  late DateTime date=widget.asset.valuedAt.isAfter(DateTime.now())
-    ? widget.asset.valuedAt : DateTime.now();
-  bool allowHistorical=false;
-  bool saving=false;
-  @override void dispose(){amount.dispose();source.dispose();notes.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const BrandMark(height:28)),
-    body:SafeArea(child:Form(key:key,child:ListView(padding:const EdgeInsets.all(24),children:[
-      const PageHeading('Record valuation',subtitle:'An auditable value and date for an existing asset.'),
-      Text(widget.asset.name,style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:20),
-      FormFieldBlock(title:'Full valuation (UGX)',help:'Enter the total value before any ownership share.',
-        child:TextFormField(controller:amount,keyboardType:TextInputType.number,
-          validator:(v){final n=int.tryParse((v??'').replaceAll(',',''));return n==null||n<0?'Enter a valid amount':null;},
-          decoration:const InputDecoration(hintText:'0'))),
-      FormFieldBlock(title:'Source',child:TextFormField(controller:source,
-        validator:(v)=>v==null||v.trim().isEmpty?'Required':null,
-        decoration:const InputDecoration(hintText:'Statement, appraisal, own estimate...'))),
-      SwitchListTile.adaptive(
-        contentPadding:EdgeInsets.zero,
-        title:const Text('Historical backfill'),
-        subtitle:const Text('Allow recording a past valuation earlier than the current date without replacing today\'s value'),
-        value:allowHistorical,
-        onChanged:(v)=>setState(()=>allowHistorical=v),
-      ),
-      FormFieldBlock(title:'Valuation date',child:SoftCard(onTap:()async{
-        final picked=await showDatePicker(context:context,initialDate:date,
-          firstDate:allowHistorical?DateTime(1970):widget.asset.valuedAt,
-          lastDate:DateTime.now().add(const Duration(days:365)));
-        if(picked!=null)setState(()=>date=picked);
-      },child:Row(children:[const Icon(Icons.calendar_today_outlined,color:LG.sage),
-        const SizedBox(width:12),Text(LG.date(date))]))),
-      FormFieldBlock(title:'Notes (optional)',child:TextFormField(controller:notes,maxLines:3)),
-      const SizedBox(height:12),ElevatedButton(onPressed:saving?null:()async{
-        if(!key.currentState!.validate())return;
-        setState(()=>saving=true);
-        try{
-          await widget.store.recordValuation(widget.asset.id,int.parse(amount.text.replaceAll(',','')),
-            date,source.text,notes:notes.text,allowHistorical:allowHistorical);
-          if(context.mounted)Navigator.pop(context);
-        }catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
-        finally{if(mounted)setState(()=>saving=false);}
-      },child:Text(saving?'Saving...':'Save valuation')),
-    ]))));
+  final key = GlobalKey<FormState>();
+  final amount = TextEditingController();
+  String _sourceChoice = '';
+  final source = TextEditingController();
+  final notes = TextEditingController();
+  late DateTime date = widget.asset.valuedAt.isAfter(DateTime.now())
+      ? widget.asset.valuedAt
+      : DateTime.now();
+  bool allowHistorical = false;
+  bool saving = false;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    source.dispose();
+    notes.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  'Record valuation',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              SizedBox(width: 4),
+              InfoHint(
+                title: 'Record valuation',
+                message: 'An auditable value and date for an existing asset.',
+                size: 17,
+              ),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          child: Form(
+            key: key,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : MediaQuery.sizeOf(context).width;
+                final hPad = LGLayout.horizontalPadding(w);
+                final maxW = LGLayout.maxContentWidth(w);
+                final extra =
+                    maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+                return ListView(
+                  padding:
+                      EdgeInsets.fromLTRB(hPad + extra, 14, hPad + extra, 24),
+                  children: [
+                    Text(
+                      widget.asset.name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    if (widget.asset.accountNumber.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Portfolio # ${widget.asset.accountNumber}',
+                        style: const TextStyle(
+                          color: LG.goldDeep,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    FormFieldBlock(
+                      title: 'Full valuation (${widget.asset.currency})',
+                      required: true,
+                      help: 'Enter the total value before any ownership share.',
+                      child: TextFormField(
+                        controller: amount,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        validator: requireDecimalAmount,
+                        decoration: const InputDecoration(hintText: '0'),
+                      ),
+                    ),
+                    LGSelectWithOtherField(
+                      title: 'Valuation source',
+                      required: true,
+                      selectedValue: _sourceChoice,
+                      options: kValuationSources
+                          .map((s) => LGSelectOption<String>(value: s, label: s))
+                          .toList(),
+                      customController: source,
+                      hint: 'Select valuation source',
+                      customTitle: 'Custom valuation source',
+                      customHint: 'e.g. Broker PDF statement, County valuer',
+                      searchable: false,
+                      onSelectedChanged: (v) =>
+                          setState(() => _sourceChoice = v),
+                    ),
+                    SoftCard(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 4),
+                      child: SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Historical backfill',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: LG.navy,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Record a past valuation without replacing today\'s current value',
+                          style: TextStyle(fontSize: 12, color: LG.muted),
+                        ),
+                        value: allowHistorical,
+                        onChanged: (v) => setState(() => allowHistorical = v),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FormFieldBlock(
+                      title: 'Valuation date',
+                      required: true,
+                      child: SoftCard(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                              context: context,
+                              initialDate: date,
+                              firstDate: allowHistorical
+                                  ? DateTime(1970)
+                                  : widget.asset.valuedAt,
+                              lastDate: DateTime.now()
+                                  .add(const Duration(days: 365)));
+                          if (picked != null) setState(() => date = picked);
+                        },
+                        child: Row(children: [
+                          const Icon(Icons.calendar_today_outlined,
+                              color: LG.sage),
+                          const SizedBox(width: 12),
+                          Text(LG.date(date)),
+                          const Spacer(),
+                          const Icon(Icons.chevron_right_rounded,
+                              color: LG.muted, size: 18),
+                        ]),
+                      ),
+                    ),
+                    FormFieldBlock(
+                      title: 'Notes (optional)',
+                      child: TextFormField(controller: notes, maxLines: 3),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (!key.currentState!.validate()) return;
+                              setState(() => saving = true);
+                              try {
+                                final resolvedSource =
+                                    _sourceChoice == kOtherOptionValue
+                                        ? source.text.trim()
+                                        : _sourceChoice;
+                                await widget.store.recordValuation(
+                                  widget.asset.id,
+                                  parseDecimalAmount(amount.text) ?? 0,
+                                  date,
+                                  resolvedSource,
+                                  notes: notes.text,
+                                  allowHistorical: allowHistorical,
+                                );
+                                if (context.mounted) Navigator.pop(context);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('$e')));
+                                }
+                              } finally {
+                                if (mounted) setState(() => saving = false);
+                              }
+                            },
+                      child: Text(saving ? 'Saving…' : 'Save valuation'),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
 }
 
 class ArchivedRecordsScreen extends StatelessWidget {

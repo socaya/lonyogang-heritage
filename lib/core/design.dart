@@ -16,18 +16,19 @@ class LG {
   static const goldLight = Color(0xFFD8B064); // AAA warm gold on dark navy
   static const sage = Color(0xFF62816B);
 
-  // ── Surfaces & Borders ────────────────────────────────────────────────────
-  static const canvas = Color(0xFFF6F8F7);
+  // ── Surfaces & Borders (Calm Stone-Mist Canvas + Elevated Pure White) ────
+  static const canvas = Color(0xFFF4F6F5);
   static const white = Color(0xFFFFFFFF);
-  static const surfaceSubtle = Color(0xFFF1F4F2);
-  static const line = Color(0xFFE2E7E4);
-  static const lineStrong = Color(0xFFCDD5D1);
+  static const surfaceSubtle = Color(0xFFEEF2F0);
+  static const line = Color(0xFFE7ECE9);
+  static const lineStrong = Color(0xFFD2DBD6);
+  static const navySoft = Color(0xFFEBF0F3);
 
   // Soft institutional brand tints (subtle 6–8% washes, WCAG AA+ compliant).
   static const sageSoft = Color(0xFFEDF3EF);
   static const sageLine = Color(0xFFCDE0D3);
-  static const goldSoft = Color(0xFFF7F2E6);
-  static const goldLine = Color(0xFFE4D3AF);
+  static const goldSoft = Color(0xFFF8F3E8);
+  static const goldLine = Color(0xFFE6D6B5);
   static const negativeSoft = Color(0xFFFAF0EF);
 
   // ── Ink & Contrast Hierarchy (WCAG AA+) ───────────────────────────────────
@@ -52,11 +53,43 @@ class LG {
   // ── Geometry & Typography Helpers ─────────────────────────────────────────
   static const uiFont = 'Inter';
   static const displayFont = 'Manrope';
-  static const r = 12.0;
-  static const rControl = 10.0;
-  static const rTag = 6.0;
+  static const r = 18.0;
+  static const rHero = 22.0;
+  static const rControl = 14.0;
+  static const rTag = 10.0;
   static const hPad = 20.0;
   static const tabular = <FontFeature>[FontFeature.tabularFigures()];
+
+  /// Gentle ambient elevation shadow for calm borderless white surfaces.
+  static const List<BoxShadow> cardShadow = [
+    BoxShadow(
+      color: Color(0x0A102D3F),
+      blurRadius: 18,
+      offset: Offset(0, 6),
+    ),
+    BoxShadow(
+      color: Color(0x05102D3F),
+      blurRadius: 4,
+      offset: Offset(0, 1),
+    ),
+  ];
+
+  /// Deep executive navy hero panel decoration with soft gradient & shadow.
+  static BoxDecoration get heroDecoration => BoxDecoration(
+        borderRadius: BorderRadius.circular(rHero),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF102D3F), Color(0xFF173D54)],
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1C102D3F),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
+        ],
+      );
 
   /// Balanced hero currency style (Manrope Bold + tabular figures).
   static TextStyle financialHero({Color color = onDark, double size = 32}) =>
@@ -295,18 +328,18 @@ class LG {
       ),
       cardTheme: const CardThemeData(
         color: white,
-        shadowColor: Colors.transparent,
+        shadowColor: Color(0x0D102D3F),
+        elevation: 1,
         surfaceTintColor: Colors.transparent,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          side: BorderSide(color: line, width: 1),
           borderRadius: BorderRadius.all(Radius.circular(r)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        fillColor: surfaceSubtle,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
         hintStyle: const TextStyle(color: subtle, fontSize: 14),
         labelStyle: const TextStyle(
           color: muted,
@@ -319,11 +352,11 @@ class LG {
           fontWeight: FontWeight.w600,
         ),
         border: OutlineInputBorder(
-          borderSide: const BorderSide(color: line, width: 1),
+          borderSide: BorderSide.none,
           borderRadius: BorderRadius.circular(rControl),
         ),
         enabledBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: line, width: 1),
+          borderSide: BorderSide.none,
           borderRadius: BorderRadius.circular(rControl),
         ),
         focusedBorder: OutlineInputBorder(
@@ -346,8 +379,8 @@ class LG {
           disabledBackgroundColor: line,
           disabledForegroundColor: subtle,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          minimumSize: const Size.fromHeight(50),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          minimumSize: const Size.fromHeight(52),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(rControl),
           ),
@@ -364,7 +397,7 @@ class LG {
           backgroundColor: navy,
           foregroundColor: white,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(rControl),
           ),
@@ -379,9 +412,9 @@ class LG {
         style: OutlinedButton.styleFrom(
           foregroundColor: ink,
           backgroundColor: white,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          minimumSize: const Size.fromHeight(48),
-          side: const BorderSide(color: lineStrong, width: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          minimumSize: const Size.fromHeight(50),
+          side: const BorderSide(color: line, width: 1),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(rControl),
           ),
@@ -422,27 +455,26 @@ class LG {
         surfaceTintColor: Colors.transparent,
         dragHandleColor: lineStrong,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: line, width: 1),
+          borderRadius: BorderRadius.circular(20),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: white,
         surfaceTintColor: Colors.transparent,
-        elevation: 2,
+        elevation: 4,
+        shadowColor: const Color(0x18102D3F),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(rControl),
-          side: const BorderSide(color: line, width: 1),
         ),
       ),
-      dividerTheme: const DividerThemeData(color: line, space: 1, thickness: 1),
+      dividerTheme: const DividerThemeData(color: line, space: 1, thickness: 0.8),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: navy,
         contentTextStyle: const TextStyle(color: white, fontSize: 13.5),

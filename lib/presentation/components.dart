@@ -36,18 +36,28 @@ class AppPage extends StatelessWidget {
         appBar: appBar,
         bottomNavigationBar: bottomBar,
         body: SafeArea(
-          child: withScroll
-              ? SingleChildScrollView(
-                  padding: padding,
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: children))
-              : Padding(
-                  padding: padding,
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: children),
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final maxW = LGLayout.maxContentWidth(w);
+              final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+              final effectivePad = EdgeInsets.fromLTRB(
+                padding.left + extra,
+                padding.top,
+                padding.right + extra,
+                padding.bottom,
+              );
+              final content = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: children,
+              );
+              return withScroll
+                  ? SingleChildScrollView(padding: effectivePad, child: content)
+                  : Padding(padding: effectivePad, child: content);
+            },
+          ),
         ),
       );
 }
@@ -59,12 +69,14 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
   final int? step;
   final int? totalSteps;
   final bool showBrand;
+  final String? title;
   const AppHeader({
     super.key,
     this.onBack,
     this.step,
     this.totalSteps,
     this.showBrand = true,
+    this.title,
   });
 
   @override
@@ -90,7 +102,18 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                 icon: const Icon(Icons.arrow_back_rounded, color: LG.navy),
               ),
             ),
-            if (showBrand)
+            if (title != null && title!.isNotEmpty)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    title!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              )
+            else if (showBrand)
               const Expanded(child: Center(child: BrandMark(height: 28))),
             if (showStep)
               Text(

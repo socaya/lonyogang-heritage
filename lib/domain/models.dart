@@ -59,15 +59,38 @@ class WealthAsset {
   final DateTime valuedAt;
   final String notes;
   final bool archived;
-  // Interest posture. interestRateBps is the rate at `interestFrequency`
-  // expressed in basis points (10,000 = 100%). A savings account paying
-  // 0.9% monthly → interestFrequency=monthly, interestRateBps=90.
+  // Interest posture. interestRateBps is the rate expressed in basis points
+  // (10,000 = 100%). When [interestRateIsAnnual] is true (default for new
+  // entries), interestRateBps is the annual rate (% p.a.) and expected
+  // interest per period is auto-computed for [interestFrequency]. When false
+  // (legacy entries), interestRateBps is the per-period rate at [interestFrequency].
   final InterestFrequency interestFrequency;
   final int interestRateBps;
+  final bool interestRateIsAnnual;
+  /// Optional custom provider / institution brand icon uploaded by the user
+  /// (stored encrypted in [AttachmentStore]) when the provider is not in the
+  /// built-in national brand catalog or the user prefers a custom emblem.
+  final AttachmentRef? providerLogo;
   /// Account statements, title deeds, portfolio reports etc. Stored
   /// encrypted on this device the same way DocumentRecord attachments
   /// are.
   final List<AttachmentRef> attachments;
+
+  // ── Account hierarchy, Sub-accounts & Child / Minor Graduation ───────────
+  final String accountHolder; // e.g. "STEPHEN OCAYA"
+  final String accountLabel; // e.g. "Main", "SUB ACCOUNT 001", "Junior Account"
+  final String? parentAssetId; // Links a sub-account to its managing main account.
+  final bool isChildAccount; // Managed child / minor sub-account.
+  final DateTime? holderDateOfBirth; // Child / minor DOB for age-limit tracking.
+  final int? graduationAge; // Age limit to promote child account (default 18).
+  final DateTime? graduatedAt; // Date promoted from sub-account to independent account.
+
+  // ── SACCO & Cooperative Savings vs Share Capital Breakdown ───────────────
+  final int? savingsBalanceUgx; // Interest-bearing savings / deposits balance.
+  final int? shareCapitalUgx; // Dividend-bearing share capital / equity shares.
+  final double? shareCount; // Optional number of SACCO shares held.
+  final int? shareParValueUgx; // Optional par value per SACCO share.
+  final int? welfareReserveUgx; // Optional welfare / benevolent / special deposit.
 
   // ── Common institutional / heritage attributes ───────────────────────────
   final DateTime? acquiredAt; // Purchase / acquisition date.
@@ -124,7 +147,21 @@ class WealthAsset {
     this.archived = false,
     this.interestFrequency = InterestFrequency.none,
     this.interestRateBps = 0,
+    this.interestRateIsAnnual = false,
+    this.providerLogo,
     this.attachments = const [],
+    this.accountHolder = '',
+    this.accountLabel = '',
+    this.parentAssetId,
+    this.isChildAccount = false,
+    this.holderDateOfBirth,
+    this.graduationAge,
+    this.graduatedAt,
+    this.savingsBalanceUgx,
+    this.shareCapitalUgx,
+    this.shareCount,
+    this.shareParValueUgx,
+    this.welfareReserveUgx,
     this.acquiredAt,
     this.coOwners = '',
     this.liquidity = '',
@@ -177,13 +214,138 @@ class WealthAsset {
     return accountNumber.trim();
   }
 
-  /// Projected interest for one period at the stored frequency on the
-  /// attributable value. Pure helper for the UI pre-fill; the user can
-  /// override before posting.
-  int get projectedPeriodInterestUgx =>
-      interestRateBps == 0 || interestFrequency == InterestFrequency.none
-          ? 0
-          : (attributableUgx * interestRateBps) ~/ 10000;
+  /// True when this asset is managed as a sub-account under a parent/main account.
+  bool get isSubAccount =>
+      parentAssetId != null && parentAssetId!.trim().isNotEmpty;
+
+  /// True when a SACCO / cooperative Savings vs Share Capital breakdown is set.
+  bool get hasSaccoBreakdown =>
+      (savingsBalanceUgx ?? 0) > 0 ||
+      (shareCapitalUgx ?? 0) > 0 ||
+      (welfareReserveUgx ?? 0) > 0;
+
+  /// Formatted account identity label (e.g. "STEPHEN OCAYA · SUB ACCOUNT 001").
+  String get accountDisplayTag {
+    final parts = <String>[
+      if (accountHolder.trim().isNotEmpty) accountHolder.trim(),
+      if (accountLabel.trim().isNotEmpty) accountLabel.trim(),
+    ];
+    return parts.join(' · ');
+  }
+
+  /// Target graduation age limit for a child account (defaults to 18).
+  int get effectiveGraduationAge => graduationAge ?? 18;
+
+  /// Completed years of age of the account holder as of [now].
+  int? holderAgeYears([DateTime? now]) {
+    final dob = holderDateOfBirth;
+    if (dob == null) return null;
+    final ref = now ?? DateTime.now();
+    var age = ref.year - dob.year;
+    if (ref.month < dob.month ||
+        (ref.month == dob.month && ref.day < dob.day)) {
+      age -= 1;
+    }
+    return age < 0 ? 0 : age;
+  }
+
+  /// Exact date on which the child holder reaches [effectiveGraduationAge].
+  DateTime? get graduationDate {
+    final dob = holderDateOfBirth;
+    if (dob == null) return null;
+    return DateTime(dob.year + effectiveGraduationAge, dob.month, dob.day);
+  }
+
+  /// True when a managed child sub-account has reached or exceeded its age limit
+  /// and should be promoted into its own independent account.
+  bool isDueForGraduation([DateTime? now]) {
+    if (!isChildAccount || !isSubAccount || holderDateOfBirth == null) {
+      return false;
+    }
+    final age = holderAgeYears(now);
+    return age != null && age >= effectiveGraduationAge;
+  }
+
+  /// True when a managed child sub-account is within [withinDays] of its
+  /// graduation birthday (default 90 days) and not yet past it.
+  bool isApproachingGraduation([DateTime? now, int withinDays = 90]) {
+    if (!isChildAccount || !isSubAccount || graduationDate == null) {
+      return false;
+    }
+    final ref = now ?? DateTime.now();
+    final g = graduationDate!;
+    if (!g.isAfter(ref)) return false;
+    return g.difference(ref).inDays <= withinDays;
+  }
+
+  /// Number of interest-crediting periods per year for [interestFrequency].
+  static int periodsPerYearFor(InterestFrequency f) => switch (f) {
+        InterestFrequency.daily => 365,
+        InterestFrequency.weekly => 52,
+        InterestFrequency.monthly => 12,
+        InterestFrequency.quarterly => 4,
+        InterestFrequency.semiAnnual => 2,
+        InterestFrequency.annual => 1,
+        InterestFrequency.none => 0,
+      };
+
+  /// Principal base that earns interest (for SACCOs with breakdown, only the
+  /// Savings balance earns interest while Share Capital earns dividends).
+  int get interestBearingPrincipalUgx {
+    if (hasSaccoBreakdown && (savingsBalanceUgx ?? 0) > 0) {
+      return ((savingsBalanceUgx!) * ownershipBps) ~/ 10000;
+    }
+    return attributableUgx;
+  }
+
+  /// Principal base that earns dividends (for SACCOs with breakdown, Share
+  /// Capital earns dividends; for regular investments, full attributable value).
+  int get dividendBearingPrincipalUgx {
+    if (hasSaccoBreakdown && (shareCapitalUgx ?? 0) > 0) {
+      return ((shareCapitalUgx!) * ownershipBps) ~/ 10000;
+    }
+    return attributableUgx;
+  }
+
+  /// Projected interest for one period at the stored frequency. When
+  /// [interestRateIsAnnual] is true, divides the annual interest rate across
+  /// the configured frequency automatically.
+  int get projectedPeriodInterestUgx {
+    if (interestRateBps <= 0 || interestFrequency == InterestFrequency.none) {
+      return 0;
+    }
+    final principal = interestBearingPrincipalUgx;
+    if (!interestRateIsAnnual) {
+      return (principal * interestRateBps) ~/ 10000;
+    }
+    final periods = periodsPerYearFor(interestFrequency);
+    if (periods <= 0) return 0;
+    return ((principal * interestRateBps) / (10000 * periods)).round();
+  }
+
+  /// Projected annual interest (simple annualized across frequency).
+  int get projectedAnnualInterestUgx {
+    if (interestRateBps <= 0 || interestFrequency == InterestFrequency.none) {
+      return 0;
+    }
+    final principal = interestBearingPrincipalUgx;
+    if (interestRateIsAnnual) {
+      return (principal * interestRateBps) ~/ 10000;
+    }
+    final periods = periodsPerYearFor(interestFrequency);
+    return ((principal * interestRateBps * periods) / 10000).round();
+  }
+
+  /// Projected annual dividend (applied to Share Capital for SACCOs or full
+  /// attributable value for dividend-paying investments).
+  int get projectedAnnualDividendUgx {
+    if (dividendYieldBps <= 0) return 0;
+    return (dividendBearingPrincipalUgx * dividendYieldBps) ~/ 10000;
+  }
+
+  /// Combined expected annual passive income (interest + dividends).
+  int get projectedAnnualIncomeUgx =>
+      projectedAnnualInterestUgx + projectedAnnualDividendUgx;
 
   Json toJson() => {
         'id': id,
@@ -203,7 +365,28 @@ class WealthAsset {
         'archived': archived,
         'interestFrequency': interestFrequency.name,
         'interestRateBps': interestRateBps,
+        if (interestRateIsAnnual) 'interestRateIsAnnual': true,
+        if (providerLogo != null) 'providerLogo': providerLogo!.toJson(),
         'attachments': attachments.map((a) => a.toJson()).toList(),
+        if (accountHolder.isNotEmpty) 'accountHolder': accountHolder,
+        if (accountLabel.isNotEmpty) 'accountLabel': accountLabel,
+        if (parentAssetId != null && parentAssetId!.isNotEmpty)
+          'parentAssetId': parentAssetId,
+        if (isChildAccount) 'isChildAccount': true,
+        if (holderDateOfBirth != null)
+          'holderDateOfBirth': holderDateOfBirth!.toIso8601String(),
+        if (graduationAge != null) 'graduationAge': graduationAge,
+        if (graduatedAt != null)
+          'graduatedAt': graduatedAt!.toIso8601String(),
+        if (savingsBalanceUgx != null && savingsBalanceUgx! > 0)
+          'savingsBalanceUgx': savingsBalanceUgx,
+        if (shareCapitalUgx != null && shareCapitalUgx! > 0)
+          'shareCapitalUgx': shareCapitalUgx,
+        if (shareCount != null && shareCount! > 0) 'shareCount': shareCount,
+        if (shareParValueUgx != null && shareParValueUgx! > 0)
+          'shareParValueUgx': shareParValueUgx,
+        if (welfareReserveUgx != null && welfareReserveUgx! > 0)
+          'welfareReserveUgx': welfareReserveUgx,
         if (acquiredAt != null) 'acquiredAt': acquiredAt!.toIso8601String(),
         if (coOwners.isNotEmpty) 'coOwners': coOwners,
         if (liquidity.isNotEmpty) 'liquidity': liquidity,
@@ -264,9 +447,41 @@ class WealthAsset {
             (x) => x.name == j['interestFrequency'],
             orElse: () => InterestFrequency.none),
         interestRateBps: asInt(j['interestRateBps']),
+        interestRateIsAnnual: j['interestRateIsAnnual'] == true,
+        providerLogo: j['providerLogo'] is Map
+            ? AttachmentRef.fromJson(
+                Map<String, dynamic>.from(j['providerLogo'] as Map))
+            : null,
         attachments: (j['attachments'] as List<dynamic>? ?? const [])
             .map((e) => AttachmentRef.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
+        accountHolder: asString(j['accountHolder']),
+        accountLabel: asString(j['accountLabel']),
+        parentAssetId: (j['parentAssetId'] as String?)?.trim().isEmpty == true
+            ? null
+            : j['parentAssetId'] as String?,
+        isChildAccount: j['isChildAccount'] == true,
+        holderDateOfBirth: j['holderDateOfBirth'] == null
+            ? null
+            : readDate(j['holderDateOfBirth']),
+        graduationAge:
+            j['graduationAge'] == null ? null : asInt(j['graduationAge']),
+        graduatedAt:
+            j['graduatedAt'] == null ? null : readDate(j['graduatedAt']),
+        savingsBalanceUgx: j['savingsBalanceUgx'] == null
+            ? null
+            : asInt(j['savingsBalanceUgx']),
+        shareCapitalUgx:
+            j['shareCapitalUgx'] == null ? null : asInt(j['shareCapitalUgx']),
+        shareCount: j['shareCount'] is num
+            ? (j['shareCount'] as num).toDouble()
+            : double.tryParse(j['shareCount']?.toString() ?? ''),
+        shareParValueUgx: j['shareParValueUgx'] == null
+            ? null
+            : asInt(j['shareParValueUgx']),
+        welfareReserveUgx: j['welfareReserveUgx'] == null
+            ? null
+            : asInt(j['welfareReserveUgx']),
         acquiredAt: j['acquiredAt'] == null ? null : readDate(j['acquiredAt']),
         coOwners: asString(j['coOwners']),
         liquidity: asString(j['liquidity']),
@@ -319,7 +534,23 @@ class WealthAsset {
     String? category,
     InterestFrequency? interestFrequency,
     int? interestRateBps,
+    bool? interestRateIsAnnual,
+    AttachmentRef? providerLogo,
+    bool clearProviderLogo = false,
     List<AttachmentRef>? attachments,
+    String? accountHolder,
+    String? accountLabel,
+    String? parentAssetId,
+    bool clearParentAssetId = false,
+    bool? isChildAccount,
+    DateTime? holderDateOfBirth,
+    int? graduationAge,
+    DateTime? graduatedAt,
+    int? savingsBalanceUgx,
+    int? shareCapitalUgx,
+    double? shareCount,
+    int? shareParValueUgx,
+    int? welfareReserveUgx,
     DateTime? acquiredAt,
     String? coOwners,
     String? liquidity,
@@ -366,7 +597,23 @@ class WealthAsset {
         archived: archived ?? this.archived,
         interestFrequency: interestFrequency ?? this.interestFrequency,
         interestRateBps: interestRateBps ?? this.interestRateBps,
+        interestRateIsAnnual: interestRateIsAnnual ?? this.interestRateIsAnnual,
+        providerLogo:
+            clearProviderLogo ? null : (providerLogo ?? this.providerLogo),
         attachments: attachments ?? this.attachments,
+        accountHolder: accountHolder ?? this.accountHolder,
+        accountLabel: accountLabel ?? this.accountLabel,
+        parentAssetId:
+            clearParentAssetId ? null : (parentAssetId ?? this.parentAssetId),
+        isChildAccount: isChildAccount ?? this.isChildAccount,
+        holderDateOfBirth: holderDateOfBirth ?? this.holderDateOfBirth,
+        graduationAge: graduationAge ?? this.graduationAge,
+        graduatedAt: graduatedAt ?? this.graduatedAt,
+        savingsBalanceUgx: savingsBalanceUgx ?? this.savingsBalanceUgx,
+        shareCapitalUgx: shareCapitalUgx ?? this.shareCapitalUgx,
+        shareCount: shareCount ?? this.shareCount,
+        shareParValueUgx: shareParValueUgx ?? this.shareParValueUgx,
+        welfareReserveUgx: welfareReserveUgx ?? this.welfareReserveUgx,
         acquiredAt: acquiredAt ?? this.acquiredAt,
         coOwners: coOwners ?? this.coOwners,
         liquidity: liquidity ?? this.liquidity,

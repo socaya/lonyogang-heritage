@@ -7,6 +7,7 @@ import '../data/portfolio_store.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
 import 'components.dart';
+import 'form_options.dart';
 import 'online_scope.dart';
 import 'widgets.dart';
 import 'wealth_screens.dart';
@@ -207,9 +208,12 @@ class FxRatesScreen extends StatefulWidget {
 }
 
 class _FxRatesScreenState extends State<FxRatesScreen> {
+  final _formKey = GlobalKey<FormState>();
+  String _currencyChoice = 'USD';
   final currency = TextEditingController();
   final amount = TextEditingController();
   DateTime asOf = DateTime.now();
+  String _sourceChoice = '';
   final source = TextEditingController();
   bool _refreshing = false;
   String? _refreshError;
@@ -245,13 +249,20 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
   }
 
   Future<void> _submit() async {
-    final c = currency.text.trim().toUpperCase();
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final c = (_currencyChoice == kOtherOptionValue
+            ? currency.text
+            : _currencyChoice)
+        .trim()
+        .toUpperCase();
     final parsed = double.tryParse(amount.text.replaceAll(',', '').trim());
     if (c.length != 3 || parsed == null || parsed <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a 3-letter code and positive quote')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Enter a 3-letter code and positive quote')));
       return;
     }
+    final resolvedSource =
+        _sourceChoice == kOtherOptionValue ? source.text.trim() : _sourceChoice;
     final micros = (parsed * 1000000).round();
     final whole = parsed.round().clamp(1, 1 << 62);
     await widget.store.upsertFxRate(FxRate(
@@ -259,11 +270,12 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
       ugxPerUnit: whole,
       ugxPerUnitMicros: micros,
       asOf: asOf,
-      source: source.text.trim(),
+      source: resolvedSource,
     ));
     currency.clear();
     amount.clear();
     source.clear();
+    if (mounted) setState(() => _sourceChoice = '');
   }
 
   @override
@@ -280,7 +292,7 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
                 : 'Manual entries are kept locally. Tap Refresh from server to fold in signed quotes; older quotes remain auditable.',
             children: [
               if (remote != null) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 6),
                 PrimaryCTA(
                   label: _refreshing
                       ? 'Fetching server rates…'
@@ -295,48 +307,104 @@ class _FxRatesScreenState extends State<FxRatesScreen> {
                       child: Text(_refreshError!,
                           style:
                               const TextStyle(color: LG.negative, fontSize: 12))),
+                const SizedBox(height: 14),
               ],
-              const SizedBox(height: 18),
-              FormFieldBlock(
-                  title: 'Currency',
-                  child: TextField(
-                      controller: currency,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(hintText: 'USD / EUR / KES'))),
-              FormFieldBlock(
-                  title: 'UGX per unit',
-                  child: TextField(
-                      controller: amount,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                      ],
-                      decoration: const InputDecoration(hintText: '3,750.50'))),
-              FormFieldBlock(
-                  title: 'As of',
-                  child: SoftCard(
-                      onTap: () async {
-                        final v = await showDatePicker(
-                            context: context,
-                            initialDate: asOf,
-                            firstDate: DateTime(1990),
-                            lastDate: DateTime.now().add(const Duration(days: 365)));
-                        if (v != null) setState(() => asOf = v);
+              Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LGSelectWithOtherField(
+                      title: 'Currency',
+                      required: true,
+                      selectedValue: _currencyChoice,
+                      options: kForeignCurrencies
+                          .map((code) => LGSelectOption<String>(
+                                value: code,
+                                label: code,
+                                subtitle: kCurrencyDirectory[code],
+                              ))
+                          .toList(),
+                      customController: currency,
+                      hint: 'Select currency',
+                      otherLabel: 'Other ISO code…',
+                      customTitle: '3-letter currency code',
+                      customHint: 'e.g. JPY, CNY, NGN',
+                      customCapitalization: TextCapitalization.characters,
+                      searchable: true,
+                      customValidator: (v) {
+                        final raw = (v ?? '').trim().toUpperCase();
+                        return raw.length == 3
+                            ? null
+                            : 'Enter a 3-letter ISO code';
                       },
-                      child: Row(children: [
-                        const Icon(Icons.calendar_today_outlined, color: LG.sage),
-                        const SizedBox(width: 10),
-                        Text(LG.date(asOf))
-                      ]))),
-              FormFieldBlock(
-                  title: 'Source (optional)',
-                  child: TextField(
-                      controller: source,
-                      decoration:
-                          const InputDecoration(hintText: 'Bank statement, bureau...'))),
-              ElevatedButton(
-                  onPressed: _submit, child: const Text('Save FX rate')),
+                      onSelectedChanged: (v) =>
+                          setState(() => _currencyChoice = v),
+                    ),
+                    FormFieldBlock(
+                      title: 'UGX per unit',
+                      required: true,
+                      child: TextFormField(
+                        controller: amount,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration:
+                            const InputDecoration(hintText: '3,750.50'),
+                        validator: (v) {
+                          final parsed = double.tryParse(
+                              (v ?? '').replaceAll(',', '').trim());
+                          return parsed == null || parsed <= 0
+                              ? 'Enter a positive UGX rate'
+                              : null;
+                        },
+                      ),
+                    ),
+                    FormFieldBlock(
+                      title: 'Effective date',
+                      child: SoftCard(
+                        onTap: () async {
+                          final v = await showDatePicker(
+                              context: context,
+                              initialDate: asOf,
+                              firstDate: DateTime(1990),
+                              lastDate: DateTime.now()
+                                  .add(const Duration(days: 365)));
+                          if (v != null) setState(() => asOf = v);
+                        },
+                        child: Row(children: [
+                          const Icon(Icons.calendar_today_outlined,
+                              color: LG.sage),
+                          const SizedBox(width: 10),
+                          Text(LG.date(asOf)),
+                          const Spacer(),
+                          const Icon(Icons.chevron_right_rounded,
+                              color: LG.muted, size: 18),
+                        ]),
+                      ),
+                    ),
+                    LGSelectWithOtherField(
+                      title: 'Rate source (optional)',
+                      selectedValue: _sourceChoice,
+                      options: kFxRateSources
+                          .map((s) => LGSelectOption<String>(value: s, label: s))
+                          .toList(),
+                      customController: source,
+                      hint: 'Select rate source',
+                      customTitle: 'Custom rate source',
+                      customHint: 'e.g. Stanbic treasury desk, Forex bureau',
+                      allowClear: true,
+                      searchable: false,
+                      onSelectedChanged: (v) =>
+                          setState(() => _sourceChoice = v),
+                    ),
+                    ElevatedButton(
+                        onPressed: _submit, child: const Text('Save FX rate')),
+                  ],
+                ),
+              ),
               const SizedBox(height: 22),
               const SectionTitle('Recorded rates'),
               if (rates.isEmpty)
@@ -488,114 +556,178 @@ class _ScheduleFormState extends State<ScheduleForm> {
   Widget build(BuildContext context) {
     final assets =
         widget.store.state.assets.where((x) => !x.archived).toList();
+    final formTitle = widget.existing == null
+        ? 'New scheduled contribution'
+        : 'Edit scheduled contribution';
     return Scaffold(
-        appBar: AppBar(title: const BrandMark(height: 28)),
-        body: SafeArea(
-            child: Form(
-                key: form,
-                child: ListView(padding: const EdgeInsets.all(22), children: [
-                  PageHeading(
-                      widget.existing == null
-                          ? 'New scheduled contribution'
-                          : 'Edit scheduled contribution',
-                      subtitle:
-                          'A recurring ledger entry you commit to posting on each due date.'),
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                formTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            InfoHint(
+              title: formTitle,
+              message:
+                  'A recurring ledger entry you commit to posting on each due date.',
+              size: 17,
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Form(
+          key: form,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final hPad = LGLayout.horizontalPadding(w);
+              final maxW = LGLayout.maxContentWidth(w);
+              final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+              return ListView(
+                padding:
+                    EdgeInsets.fromLTRB(hPad + extra, 14, hPad + extra, 24),
+                children: [
                   FormFieldBlock(
-                      title: 'Name',
-                      child: TextFormField(
-                          controller: name,
-                          decoration: const InputDecoration(
-                              hintText: 'e.g. Monthly SACCO contribution'),
-                          validator: (v) =>
-                              v == null || v.trim().isEmpty ? 'Required' : null)),
+                    title: 'Name',
+                    required: true,
+                    child: TextFormField(
+                      controller: name,
+                      decoration: const InputDecoration(
+                          hintText: 'e.g. Monthly SACCO contribution'),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                  ),
                   FormFieldBlock(
-                      title: 'Amount (UGX)',
-                      child: TextFormField(
-                          controller: amount,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          validator: (v) {
-                            final n = int.tryParse((v ?? '').replaceAll(',', ''));
-                            return n == null || n <= 0
-                                ? 'Enter a positive UGX amount'
-                                : null;
-                          })),
+                    title: 'Amount (UGX)',
+                    required: true,
+                    child: TextFormField(
+                      controller: amount,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      validator: (v) {
+                        final n = int.tryParse((v ?? '').replaceAll(',', ''));
+                        return n == null || n <= 0
+                            ? 'Enter a positive UGX amount'
+                            : null;
+                      },
+                    ),
+                  ),
                   FormFieldBlock(
-                      title: 'Frequency',
-                      child: DropdownButtonFormField<ContributionFrequency>(
-                          initialValue: frequency,
-                          items: ContributionFrequency.values
-                              .map((f) =>
-                                  DropdownMenuItem(value: f, child: Text(f.name)))
-                              .toList(),
-                          onChanged: (v) =>
-                              setState(() => frequency = v ?? frequency))),
+                    title: 'Frequency',
+                    required: true,
+                    child: LGSelectField<ContributionFrequency>(
+                      value: frequency,
+                      sheetTitle: 'Contribution frequency',
+                      searchable: false,
+                      options: ContributionFrequency.values
+                          .map((f) => LGSelectOption<ContributionFrequency>(
+                              value: f, label: contributionFrequencyLabel(f)))
+                          .toList(),
+                      onChanged: (v) =>
+                          setState(() => frequency = v ?? frequency),
+                    ),
+                  ),
                   FormFieldBlock(
-                      title: 'Next due date',
-                      child: SoftCard(
-                          onTap: () async {
-                            final v = await showDatePicker(
-                                context: context,
-                                initialDate: nextFire,
-                                firstDate: DateTime.now()
-                                    .subtract(const Duration(days: 30)),
-                                lastDate: DateTime(2100));
-                            if (v != null) setState(() => nextFire = v);
-                          },
-                          child: Row(children: [
-                            const Icon(Icons.event_available_outlined,
-                                color: LG.sage),
-                            const SizedBox(width: 10),
-                            Text(LG.date(nextFire))
-                          ]))),
+                    title: 'Next due date',
+                    required: true,
+                    child: SoftCard(
+                      onTap: () async {
+                        final v = await showDatePicker(
+                            context: context,
+                            initialDate: nextFire,
+                            firstDate: DateTime.now()
+                                .subtract(const Duration(days: 30)),
+                            lastDate: DateTime(2100));
+                        if (v != null) setState(() => nextFire = v);
+                      },
+                      child: Row(children: [
+                        const Icon(Icons.event_available_outlined,
+                            color: LG.sage),
+                        const SizedBox(width: 10),
+                        Text(LG.date(nextFire)),
+                        const Spacer(),
+                        const Icon(Icons.chevron_right_rounded,
+                            color: LG.muted, size: 18),
+                      ]),
+                    ),
+                  ),
                   FormFieldBlock(
-                      title: 'Associated asset (optional)',
-                      child: DropdownButtonFormField<String?>(
-                          initialValue: assetId,
-                          items: [
-                            const DropdownMenuItem(
-                                value: null, child: Text('Portfolio-level')),
-                            ...assets.map((a) => DropdownMenuItem(
-                                value: a.id, child: Text(a.name)))
-                          ],
-                          onChanged: (v) => setState(() => assetId = v))),
+                    title: 'Associated asset (optional)',
+                    child: LGSelectField<String>(
+                      value: assets.any((a) => a.id == assetId)
+                          ? assetId
+                          : null,
+                      sheetTitle: 'Associated asset',
+                      hint: 'Portfolio-level',
+                      allowClear: true,
+                      clearLabel: 'Portfolio-level',
+                      options: assets
+                          .map((a) => LGSelectOption<String>(
+                                value: a.id,
+                                label: a.name,
+                                subtitle: a.accountNumber.isNotEmpty
+                                    ? 'Portfolio # ${a.accountNumber}'
+                                    : a.institution,
+                              ))
+                          .toList(),
+                      onChanged: (v) => setState(() => assetId = v),
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   ElevatedButton(
-                      onPressed: () async {
-                        if (!form.currentState!.validate()) return;
-                        final earliest =
-                            DateTime.now().subtract(const Duration(days: 30));
-                        if (nextFire.isBefore(earliest)) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Next due date can be at most 30 days in the past')));
-                          return;
-                        }
-                        final n = int.parse(amount.text.replaceAll(',', ''));
-                        await widget.store.upsertSchedule(ScheduledContribution(
-                            id: widget.existing?.id ?? makeId(),
-                            name: name.text.trim(),
-                            amountUgx: n,
-                            assetId: assetId,
-                            frequency: frequency,
-                            nextFire: nextFire,
-                            lastFired: widget.existing?.lastFired,
-                            active: widget.existing?.active ?? true));
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                      child: const Text('Save schedule')),
+                    onPressed: () async {
+                      if (!form.currentState!.validate()) return;
+                      final earliest =
+                          DateTime.now().subtract(const Duration(days: 30));
+                      if (nextFire.isBefore(earliest)) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Next due date can be at most 30 days in the past')));
+                        return;
+                      }
+                      final n = int.parse(amount.text.replaceAll(',', ''));
+                      await widget.store.upsertSchedule(ScheduledContribution(
+                          id: widget.existing?.id ?? makeId(),
+                          name: name.text.trim(),
+                          amountUgx: n,
+                          assetId: assetId,
+                          frequency: frequency,
+                          nextFire: nextFire,
+                          lastFired: widget.existing?.lastFired,
+                          active: widget.existing?.active ?? true));
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                    child: const Text('Save schedule'),
+                  ),
                   if (widget.existing != null) ...[
                     const SizedBox(height: 10),
                     TextButton(
-                        onPressed: () async {
-                          await widget.store.deleteSchedule(widget.existing!.id);
-                          if (context.mounted) Navigator.pop(context);
-                        },
-                        child: const Text('Delete schedule',
-                            style: TextStyle(color: LG.negative))),
+                      onPressed: () async {
+                        await widget.store.deleteSchedule(widget.existing!.id);
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                      child: const Text('Delete schedule',
+                          style: TextStyle(color: LG.negative)),
+                    ),
                   ],
-                ]))));
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 

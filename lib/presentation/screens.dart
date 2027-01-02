@@ -13,15 +13,30 @@ import 'legacy_screens.dart';
 import 'account_screens.dart';
 import 'analysis_screens.dart';
 import 'attachments_block.dart';
+import 'components.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
 import 'onboarding_screens.dart';
 import 'online_scope.dart';
+import 'provider_logos.dart';
 import 'report_actions.dart';
 import 'security_screens.dart';
 import '../data/report_generator.dart';
 
-Widget paddedBody(List<Widget> children)=>ListView(padding:const EdgeInsets.fromLTRB(22,18,22,28),children:children);
+Widget paddedBody(List<Widget> children) => LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final hPad = LGLayout.horizontalPadding(w);
+        final maxW = LGLayout.maxContentWidth(w);
+        final extra = maxW.isFinite && w > maxW ? (w - maxW) / 2 : 0.0;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(hPad + extra, 18, hPad + extra, 28),
+          children: children,
+        );
+      },
+    );
 
 class HomeScreen extends StatefulWidget {
   final PortfolioStore store;
@@ -137,56 +152,59 @@ class _HomeScreenState extends State<HomeScreen> {
               .displaySmall
               ?.copyWith(height: 1.05)),
       if (store.isDemoMode) ...[
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          decoration: BoxDecoration(
-            color: LG.goldSoft,
-            borderRadius: BorderRadius.circular(LG.r),
-            border: Border.all(color: LG.goldLine),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 14),
+        SoftCard(
+          color: LG.goldSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
             children: [
-              const Row(children: [
-                Icon(Icons.science_outlined, color: LG.goldDeep, size: 18),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Demo mode active (sample balances)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                      color: LG.navy,
+              const Icon(Icons.science_outlined, color: LG.goldDeep, size: 19),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Demo mode (sample data)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: LG.navy,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    InkWell(
+                      onTap: () => push(
+                        context,
+                        PortfolioSetupScreen(
+                          store: store,
+                          clearExistingData: true,
+                        ),
+                      ),
+                      child: const Text(
+                        'Exit demo & create real account',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: LG.goldDeep,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ]),
-              const SizedBox(height: 4),
-              const Text(
-                'Exit demo mode to clear sample records and start your real portfolio from UGX 0.',
-                style: TextStyle(fontSize: 12, color: LG.muted, height: 1.4),
               ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: LG.navy,
-                    foregroundColor: LG.white,
-                    minimumSize: const Size.fromHeight(40),
+              IconButton(
+                tooltip: 'Start real account',
+                onPressed: () => push(
+                  context,
+                  PortfolioSetupScreen(
+                    store: store,
+                    clearExistingData: true,
                   ),
-                  onPressed: () => push(
-                    context,
-                    PortfolioSetupScreen(
-                      store: store,
-                      clearExistingData: true,
-                    ),
-                  ),
-                  icon: const Icon(Icons.person_add_alt_1_outlined,
-                      size: 17, color: LG.goldLight),
-                  label: const Text('Exit demo & create real account'),
                 ),
+                icon: const Icon(Icons.arrow_forward_rounded,
+                    color: LG.navy, size: 19),
               ),
             ],
           ),
@@ -220,33 +238,56 @@ class _HomeScreenState extends State<HomeScreen> {
                 valueColor: total.liabilities > 0 ? LG.negative : null)),
       ]),
       const SizedBox(height: 14),
-      Row(children: [
-        Expanded(
-            child: _QuickAction(
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final actions = [
+            _QuickAction(
                 icon: Icons.add_rounded,
                 label: 'Add',
-                onTap: widget.onAdd)),
-        const SizedBox(width: 8),
-        Expanded(
-            child: _QuickAction(
+                onTap: widget.onAdd),
+            _QuickAction(
                 icon: Icons.receipt_long_outlined,
                 label: 'Expenses',
-                onTap: () => push(context, ExpensesScreen(store: store)))),
-        const SizedBox(width: 8),
-        Expanded(
-            child: _QuickAction(
+                onTap: () => push(context, ExpensesScreen(store: store))),
+            _QuickAction(
                 icon: Icons.description_outlined,
                 label: 'Statement',
                 onTap: () =>
-                    push(context, WealthStatementScreen(store: store)))),
-        const SizedBox(width: 8),
-        Expanded(
-            child: _QuickAction(
+                    push(context, WealthStatementScreen(store: store))),
+            _QuickAction(
                 icon: Icons.sync_rounded,
                 label: 'Sync',
                 onTap: () =>
-                    push(context, DataSyncStatusScreen(store: store)))),
-      ]),
+                    push(context, DataSyncStatusScreen(store: store))),
+          ];
+          if (constraints.maxWidth < 330) {
+            return Column(
+              children: [
+                Row(children: [
+                  Expanded(child: actions[0]),
+                  const SizedBox(width: 8),
+                  Expanded(child: actions[1]),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: actions[2]),
+                  const SizedBox(width: 8),
+                  Expanded(child: actions[3]),
+                ]),
+              ],
+            );
+          }
+          return Row(children: [
+            Expanded(child: actions[0]),
+            const SizedBox(width: 8),
+            Expanded(child: actions[1]),
+            const SizedBox(width: 8),
+            Expanded(child: actions[2]),
+            const SizedBox(width: 8),
+            Expanded(child: actions[3]),
+          ]);
+        },
+      ),
       if (appLock != null && !lockConfigured) ...[
         const SizedBox(height: 14),
         SoftCard(
@@ -297,18 +338,29 @@ class _HomeScreenState extends State<HomeScreen> {
             detail: 'Add an investment, property or savings account.',
             onAdd: widget.onAdd)
       else
-        ...assets.take(3).map((a) => Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: AssetTile(
-                asset: a,
-                onTap: () =>
-                    push(context, AssetDetails(store: store, asset: a))))),
+        ResponsiveGrid(
+          runSpacing: 10,
+          children: assets.take(4).map((a) {
+            final subs = subAccountsOf(a, store.state.assets).length;
+            final parent = a.parentAssetId == null
+                ? null
+                : store.state.assets
+                    .where((p) => p.id == a.parentAssetId)
+                    .firstOrNull;
+            return AssetTile(
+              asset: a,
+              store: store,
+              subAccountCount: subs,
+              parentName: parent?.name,
+              onTap: () =>
+                  push(context, AssetDetails(store: store, asset: a)),
+            );
+          }).toList(),
+        ),
       const SizedBox(height: 18),
       SyncOutboxBadge(store: store),
       const SizedBox(height: 18),
       HomeRecentActivity(store: store),
-      const SizedBox(height: 18),
-      const PrivacyBanner(),
     ]),
     );
   }
@@ -337,24 +389,34 @@ class _NetWorthHero extends StatelessWidget {
           ? 'Total net worth hidden. Tap the eye to reveal.'
           : 'Total net worth $netWorth, owner-attributable assets minus liabilities',
       child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(LG.r),
-          color: LG.navy,
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 20, 16, 22),
+        decoration: LG.heroDecoration,
+        padding: const EdgeInsets.fromLTRB(22, 22, 18, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Text('TOTAL NET WORTH', style: LG.eyebrow(color: LG.onDarkMuted)),
-              const SizedBox(width: 4),
-              InfoHint(
-                title: 'Total net worth',
-                message: subtitle,
-                color: LG.onDarkMuted,
-                size: 14,
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'TOTAL NET WORTH',
+                        softWrap: true,
+                        style: LG.eyebrow(color: LG.onDarkMuted),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    InfoHint(
+                      title: 'Total net worth',
+                      message: subtitle,
+                      color: LG.onDarkMuted,
+                      size: 14,
+                    ),
+                  ],
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               IconButton(
                 tooltip: masked ? 'Reveal' : 'Hide',
                 onPressed: onToggle,
@@ -537,6 +599,7 @@ enum _PortfolioSort { valueDesc, nameAsc, dateDesc }
 
 class _PortfolioScreenState extends State<PortfolioScreen> {
   AssetKind? filter;
+  bool showLiabilitiesOnly = false;
   _PortfolioSort sort = _PortfolioSort.valueDesc;
   @override
   Widget build(BuildContext context) {
@@ -549,6 +612,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         .where((x) =>
             !x.archived && (filter == null || x.kind == filter))
         .toList();
+    final liabilities = widget.store.state.liabilities
+        .where((d) => !d.archived)
+        .toList()
+      ..sort((a, b) => b.attributableUgx.compareTo(a.attributableUgx));
     switch (sort) {
       case _PortfolioSort.valueDesc:
         assets.sort((a, b) => ugxValue(b).compareTo(ugxValue(a)));
@@ -557,8 +624,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       case _PortfolioSort.dateDesc:
         assets.sort((a, b) => b.valuedAt.compareTo(a.valuedAt));
     }
-    final filteredTotal =
-        assets.fold<int>(0, (sum, a) => sum + ugxValue(a));
+    final filteredTotal = showLiabilitiesOnly
+        ? widget.store.totals.liabilities
+        : assets.fold<int>(0, (sum, a) => sum + ugxValue(a));
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
@@ -577,7 +645,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         const SizedBox(height: 8),
         PageHeading(
           'Your portfolio',
-          hint: 'Every active asset, property, and account in one view.',
+          hint: 'Every active asset, property, savings account, and liability in one unified view.',
           trailing: IconButton(
             tooltip: 'Search portfolio',
             onPressed: () =>
@@ -586,24 +654,28 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           ),
         ),
         Container(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-          decoration: BoxDecoration(
-            color: LG.navy,
-            borderRadius: BorderRadius.circular(LG.r),
-          ),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          decoration: LG.heroDecoration,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(children: [
-                Text(
-                  filter == null
-                      ? 'GROSS ATTRIBUTABLE ASSETS'
-                      : '${assetTitle(filter!).toUpperCase()} SUBTOTAL',
-                  style: LG.eyebrow(color: LG.onDarkMuted),
+                Expanded(
+                  child: Text(
+                    showLiabilitiesOnly
+                        ? 'OUTSTANDING LIABILITIES'
+                        : (filter == null
+                            ? 'GROSS ATTRIBUTABLE ASSETS'
+                            : '${assetTitle(filter!).toUpperCase()} SUBTOTAL'),
+                    softWrap: true,
+                    style: LG.eyebrow(color: LG.onDarkMuted),
+                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 10),
                 Text(
-                  '${assets.length} ${assets.length == 1 ? 'holding' : 'holdings'}',
+                  showLiabilitiesOnly
+                      ? '${liabilities.length} ${liabilities.length == 1 ? 'liability' : 'liabilities'}'
+                      : '${assets.length} ${assets.length == 1 ? 'holding' : 'holdings'}',
                   style: const TextStyle(
                       color: LG.onDarkMuted,
                       fontSize: 12,
@@ -628,69 +700,191 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           child: ListView(scrollDirection: Axis.horizontal, children: [
             LGFilterChip(
                 label: 'All assets',
-                selected: filter == null,
-                onTap: () => setState(() => filter = null)),
+                selected: !showLiabilitiesOnly && filter == null,
+                onTap: () => setState(() {
+                      showLiabilitiesOnly = false;
+                      filter = null;
+                    })),
             const SizedBox(width: 8),
             for (final k in AssetKind.values) ...[
               LGFilterChip(
                   label: assetTitle(k),
-                  selected: filter == k,
-                  onTap: () => setState(() => filter = k)),
+                  selected: !showLiabilitiesOnly && filter == k,
+                  onTap: () => setState(() {
+                        showLiabilitiesOnly = false;
+                        filter = k;
+                      })),
               const SizedBox(width: 8),
             ],
+            LGFilterChip(
+                label: 'Liabilities',
+                selected: showLiabilitiesOnly,
+                onTap: () => setState(() => showLiabilitiesOnly = true)),
           ]),
         ),
         const SizedBox(height: 16),
-        Row(children: [
-          Expanded(
-              child: Text('${assets.length} assets',
-                  style: Theme.of(context).textTheme.titleMedium)),
-          PopupMenuButton<_PortfolioSort>(
-            tooltip: 'Sort assets',
-            initialValue: sort,
-            onSelected: (v) => setState(() => sort = v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _PortfolioSort.valueDesc, child: Text('Highest value')),
-              PopupMenuItem(value: _PortfolioSort.nameAsc, child: Text('Name (A–Z)')),
-              PopupMenuItem(value: _PortfolioSort.dateDesc, child: Text('Recently valued')),
-            ],
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Icon(Icons.sort, size: 18, color: LG.muted),
+        if (showLiabilitiesOnly) ...[
+          Row(children: [
+            Expanded(
+              child: Text('${liabilities.length} liabilities',
+                  style: Theme.of(context).textTheme.titleMedium),
             ),
-          ),
-          Text(
-              LG.money(
-                  assets.fold<int>(0, (n, a) => n + a.attributableUgx),
-                  compact: true),
-              style: const TextStyle(
-                  fontWeight: FontWeight.w900, fontSize: 16)),
-        ]),
-        const SizedBox(height: 16),
-        if (assets.isEmpty)
-          const EmptySection(
-              title: 'Nothing here yet',
-              detail: 'Choose Add to create your first asset.')
-        else
-          ...assets.map((a) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: AssetTile(
+            TextButton.icon(
+              onPressed: () =>
+                  push(context, LiabilityForm(store: widget.store)),
+              icon: const Icon(Icons.add, size: 17),
+              label: const Text('Add loan'),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          if (liabilities.isEmpty)
+            EmptySection(
+              title: 'No active liabilities',
+              detail: 'Record a mortgage, SACCO loan, or credit balance.',
+              icon: Icons.account_balance_outlined,
+              onAdd: () => push(context, LiabilityForm(store: widget.store)),
+            )
+          else
+            ResponsiveGrid(
+              runSpacing: 10,
+              children: liabilities
+                  .map((d) => SoftCard(
+                        onTap: () => push(
+                          context,
+                          LiabilityDetailScreen(
+                              store: widget.store, liability: d),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                        child: Row(
+                          children: [
+                            const LGIconBadge(
+                              icon: Icons.account_balance_outlined,
+                              iconColor: LG.negative,
+                              background: LG.negativeSoft,
+                              size: 42,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    d.name,
+                                    softWrap: true,
+                                    style: const TextStyle(
+                                      fontFamily: LG.displayFont,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: LG.navy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    [
+                                      if (d.lender.isNotEmpty) d.lender,
+                                      if (d.category.isNotEmpty) d.category,
+                                    ].join(' · '),
+                                    style: const TextStyle(
+                                      color: LG.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              LG.moneyIn(d.attributableUgx, d.currency, true),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                color: LG.negative,
+                                fontFeatures: LG.tabular,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right_rounded,
+                                size: 18, color: LG.subtle),
+                          ],
+                        ),
+                      ))
+                  .toList(),
+            ),
+        ] else ...[
+          Row(children: [
+            Expanded(
+                child: Text('${assets.length} assets',
+                    style: Theme.of(context).textTheme.titleMedium)),
+            PopupMenuButton<_PortfolioSort>(
+              tooltip: 'Sort assets',
+              initialValue: sort,
+              onSelected: (v) => setState(() => sort = v),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                    value: _PortfolioSort.valueDesc,
+                    child: Text('Highest value')),
+                PopupMenuItem(
+                    value: _PortfolioSort.nameAsc, child: Text('Name (A–Z)')),
+                PopupMenuItem(
+                    value: _PortfolioSort.dateDesc,
+                    child: Text('Recently valued')),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Icon(Icons.sort, size: 18, color: LG.muted),
+              ),
+            ),
+            Text(
+                LG.money(
+                    assets.fold<int>(0, (n, a) => n + a.attributableUgx),
+                    compact: true),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w900, fontSize: 16)),
+          ]),
+          const SizedBox(height: 16),
+          if (assets.isEmpty)
+            const EmptySection(
+                title: 'Nothing here yet',
+                detail: 'Choose Add to create your first asset.')
+          else
+            ResponsiveGrid(
+              runSpacing: 10,
+              children: assets.map((a) {
+                final subs = subAccountsOf(a, widget.store.state.assets).length;
+                final parent = a.parentAssetId == null
+                    ? null
+                    : widget.store.state.assets
+                        .where((p) => p.id == a.parentAssetId)
+                        .firstOrNull;
+                return AssetTile(
                   asset: a,
+                  store: widget.store,
+                  subAccountCount: subs,
+                  parentName: parent?.name,
                   onTap: () {
                     HapticFeedback.selectionClick();
-                    push(context,
-                        AssetDetails(store: widget.store, asset: a));
-                  }))),
-        const SizedBox(height: 16),
-        SectionTitle('Liabilities',
-            action: TextButton(
-                onPressed: () =>
-                    push(context, DebtsScreen(store: widget.store)),
-                child: const Text('View all'))),
-        SoftCard(
-            child: InfoLabel(
-                label: 'Outstanding debt',
-                value: LG.money(widget.store.totals.liabilities))),
+                    push(context, AssetDetails(store: widget.store, asset: a));
+                  },
+                );
+              }).toList(),
+            ),
+          if (filter == null) ...[
+            const SizedBox(height: 16),
+            SectionTitle('Liabilities',
+                action: TextButton(
+                    onPressed: () =>
+                        setState(() => showLiabilitiesOnly = true),
+                    child: const Text('View all'))),
+            SoftCard(
+                onTap: () => setState(() => showLiabilitiesOnly = true),
+                child: InfoLabel(
+                    label: 'Outstanding debt',
+                    value: LG.money(widget.store.totals.liabilities),
+                    valueColor: widget.store.totals.liabilities > 0
+                        ? LG.negative
+                        : null)),
+          ],
+        ],
       ]),
     );
   }
@@ -714,16 +908,64 @@ class AssetDetails extends StatelessWidget {
             .where((e) => e.assetId == current.id && e.kind != EventKind.reversal)
             .toList()
           ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+        final subAccounts = subAccountsOf(current, store.state.assets);
+        final parentAccount = current.parentAssetId == null
+            ? null
+            : store.state.assets
+                .where((a) => a.id == current.parentAssetId && !a.archived)
+                .firstOrNull;
+        final projection = computeExpectedYield(current);
+        final childAge = current.holderAgeYears();
+        final canManageSubAccounts = !current.isSubAccount &&
+            (current.kind == AssetKind.investment ||
+                current.kind == AssetKind.savings);
         return ScreenPage(title: 'Asset details', children: [
-          Row(children: [
-            Icon(assetIcon(current.kind), color: LG.sage),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Text(current.name,
-                    style: Theme.of(context).textTheme.titleLarge))
-          ]),
-          const SizedBox(height: 20),
-          SoftCard(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ProviderLogoAvatar(asset: current, store: store, size: 50),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      current.name,
+                      softWrap: true,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    if (current.accountNumber.trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        'Portfolio # ${current.accountNumber.trim()}',
+                        style: const TextStyle(
+                          color: LG.goldDeep,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: LG.tabular,
+                        ),
+                      ),
+                    ],
+                    if (current.accountDisplayTag.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        current.accountDisplayTag,
+                        style: const TextStyle(
+                          color: LG.muted,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+              decoration: LG.heroDecoration,
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -733,22 +975,28 @@ class AssetDetails extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                color: LG.muted,
+                                color: LG.onDarkMuted,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8)),
                       ),
                       const SizedBox(width: 8),
-                      Pill(current.status.name),
+                      Pill(
+                        current.status.name,
+                        color: LG.white.withValues(alpha: 0.14),
+                        textColor: LG.onDark,
+                      ),
                     ]),
                     const SizedBox(height: 8),
-                    Text(LG.moneyIn(current.attributableUgx, current.currency),
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineMedium
-                            ?.copyWith(fontFeatures: LG.tabular)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                          LG.moneyIn(current.attributableUgx, current.currency),
+                          style: LG.financialHero(size: 28)),
+                    ),
                     if (current.unrealizedGainUgx != null) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
                       Text(
                         '${current.unrealizedGainUgx! >= 0 ? '+' : ''}${LG.moneyIn(current.unrealizedGainUgx!, current.currency)}'
                         ' (${current.unrealizedGainPct! >= 0 ? '+' : ''}${current.unrealizedGainPct!.toStringAsFixed(1)}% vs cost)',
@@ -757,16 +1005,352 @@ class AssetDetails extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           fontFeatures: LG.tabular,
                           color: current.unrealizedGainUgx! >= 0
-                              ? LG.positive
-                              : LG.negative,
+                              ? LG.goldLight
+                              : const Color(0xFFFFB4AB),
                         ),
                       ),
                     ],
+                    if (subAccounts.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                          height: 1,
+                          color: LG.gold.withValues(alpha: 0.35)),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Expanded(
+                          child: Text(
+                            'Combined with ${subAccounts.length} ${subAccounts.length == 1 ? 'sub-account' : 'sub-accounts'}',
+                            style: const TextStyle(
+                                color: LG.onDarkMuted, fontSize: 12),
+                          ),
+                        ),
+                        Text(
+                          LG.money(combinedWithSubAccountsUgx(
+                            current,
+                            store.state.assets,
+                            fxRates: store.state.fxRates,
+                          )),
+                          style: const TextStyle(
+                            color: LG.goldLight,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: LG.tabular,
+                          ),
+                        ),
+                      ]),
+                    ],
                   ])),
+          if (parentAccount != null) ...[
+            const SizedBox(height: 14),
+            SoftCard(
+              onTap: () => push(
+                  context, AssetDetails(store: store, asset: parentAccount)),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+              child: Row(children: [
+                const LGIconBadge(
+                  icon: Icons.account_tree_outlined,
+                  iconColor: LG.goldDeep,
+                  background: LG.goldSoft,
+                  size: 36,
+                  iconSize: 18,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'MANAGED UNDER MAIN ACCOUNT',
+                        style: TextStyle(
+                            color: LG.muted,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        parentAccount.accountDisplayTag.isNotEmpty
+                            ? '${parentAccount.name} (${parentAccount.accountDisplayTag})'
+                            : parentAccount.name,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: LG.navy),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: LG.subtle),
+              ]),
+            ),
+          ],
+          if (current.isChildAccount) ...[
+            const SizedBox(height: 16),
+            const SectionTitle('Child account & age limit'),
+            SoftCard(
+              color: current.isDueForGraduation() ? LG.goldSoft : LG.white,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (current.accountHolder.isNotEmpty)
+                    InfoLabel(
+                        label: 'Child / minor holder',
+                        value: current.accountHolder),
+                  if (current.holderDateOfBirth != null)
+                    InfoLabel(
+                        label: 'Date of birth',
+                        value: LG.date(current.holderDateOfBirth!)),
+                  if (childAge != null)
+                    InfoLabel(
+                      label: 'Current age',
+                      value: '$childAge years',
+                      valueColor: current.isDueForGraduation()
+                          ? LG.goldDeep
+                          : LG.navy,
+                    ),
+                  InfoLabel(
+                    label: 'Graduation age limit',
+                    value: '${current.effectiveGraduationAge} years',
+                  ),
+                  if (current.graduationDate != null)
+                    InfoLabel(
+                      label: 'Graduation date',
+                      value: LG.date(current.graduationDate!),
+                    ),
+                  if (current.isSubAccount) ...[
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: current.isDueForGraduation()
+                            ? LG.gold
+                            : LG.navy,
+                        foregroundColor: LG.white,
+                      ),
+                      onPressed: () async {
+                        final ok = await confirmActionSheet(
+                          context,
+                          title: 'Graduate to independent account?',
+                          consequence:
+                              'Removes "${current.name}" from its parent main account and promotes it into its own standalone account while preserving all balances, valuations, and transaction history.',
+                          confirmLabel: 'Graduate account',
+                        );
+                        if (!ok || !context.mounted) return;
+                        await store.graduateSubAccount(current);
+                        if (context.mounted) {
+                          snack(context,
+                              '${current.name} promoted to an independent account');
+                        }
+                      },
+                      icon: const Icon(Icons.school_outlined, size: 18),
+                      label: Text(current.isDueForGraduation()
+                          ? 'Age limit reached — graduate to own account'
+                          : 'Graduate to independent account'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (current.graduatedAt != null && !current.isChildAccount) ...[
+            const SizedBox(height: 14),
+            SoftCard(
+              color: LG.sageSoft,
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+              child: Row(children: [
+                const Icon(Icons.verified_outlined,
+                    color: LG.positive, size: 19),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Graduated to independent account on ${LG.date(current.graduatedAt!)}',
+                    style: const TextStyle(
+                        color: LG.positive,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ]),
+            ),
+          ],
+          if (projection.hasAnyProjection) ...[
+            const SizedBox(height: 18),
+            const SectionTitle(
+              'Expected interest & dividends',
+              hint:
+                  'Auto-computed from your recorded annual rate, payout frequency, and SACCO Savings vs Share Capital breakdown.',
+            ),
+            SoftCard(
+              color: LG.sageSoft,
+              child: Column(children: [
+                if (projection.periodInterestUgx > 0)
+                  InfoLabel(
+                    label:
+                        'Expected interest (${interestFrequencyLabel(current.interestFrequency).toLowerCase()})',
+                    value: LG.moneyIn(
+                        projection.periodInterestUgx, current.currency),
+                    valueColor: LG.positive,
+                  ),
+                if (projection.annualInterestUgx > 0)
+                  InfoLabel(
+                    label: current.hasSaccoBreakdown &&
+                            (current.savingsBalanceUgx ?? 0) > 0
+                        ? 'Projected annual interest (on Savings)'
+                        : 'Projected annual interest',
+                    value: LG.moneyIn(
+                        projection.annualInterestUgx, current.currency),
+                    valueColor: LG.navy,
+                  ),
+                if (projection.effectiveAnnualRatePct > 0 &&
+                    projection.periodsPerYear > 1)
+                  InfoLabel(
+                    label: 'Effective annual rate (compounded)',
+                    value:
+                        '${projection.effectiveAnnualRatePct.toStringAsFixed(2)}% p.a.',
+                  ),
+                if (projection.annualDividendUgx > 0)
+                  InfoLabel(
+                    label: current.hasSaccoBreakdown &&
+                            (current.shareCapitalUgx ?? 0) > 0
+                        ? 'Projected annual dividend (on Share Capital)'
+                        : 'Projected annual dividend',
+                    value: LG.moneyIn(
+                        projection.annualDividendUgx, current.currency),
+                    valueColor: LG.goldDeep,
+                  ),
+                if (projection.annualInterestUgx > 0 &&
+                    projection.annualDividendUgx > 0) ...[
+                  const Divider(),
+                  InfoLabel(
+                    label: 'Total projected annual income',
+                    value: LG.moneyIn(
+                        projection.totalAnnualIncomeUgx, current.currency),
+                    valueColor: LG.positive,
+                  ),
+                ],
+              ]),
+            ),
+          ],
+          if (current.hasSaccoBreakdown) ...[
+            const SizedBox(height: 18),
+            const SectionTitle(
+              'SACCO Savings & Share Capital',
+              hint:
+                  'Savings attract periodic interest while Share Capital attracts annual dividends.',
+            ),
+            SoftCard(
+              child: Column(children: [
+                if ((current.savingsBalanceUgx ?? 0) > 0)
+                  InfoLabel(
+                    label: 'Savings / deposits (interest-bearing)',
+                    value: LG.moneyIn(
+                        current.savingsBalanceUgx!, current.currency),
+                    valueColor: LG.sage,
+                  ),
+                if ((current.shareCapitalUgx ?? 0) > 0)
+                  InfoLabel(
+                    label: 'Share capital (dividend-bearing)',
+                    value: LG.moneyIn(
+                        current.shareCapitalUgx!, current.currency),
+                    valueColor: LG.goldDeep,
+                  ),
+                if (current.shareCount != null && current.shareCount! > 0)
+                  InfoLabel(
+                    label: 'SACCO shares held',
+                    value: current.shareParValueUgx != null &&
+                            current.shareParValueUgx! > 0
+                        ? '${ExpenseRecord.formatQty(current.shareCount!)} × ${LG.moneyIn(current.shareParValueUgx!, current.currency)}'
+                        : '${ExpenseRecord.formatQty(current.shareCount!)} shares',
+                  ),
+                if ((current.welfareReserveUgx ?? 0) > 0)
+                  InfoLabel(
+                    label: 'Welfare / reserve',
+                    value: LG.moneyIn(
+                        current.welfareReserveUgx!, current.currency),
+                  ),
+              ]),
+            ),
+          ],
+          if (canManageSubAccounts) ...[
+            const SizedBox(height: 18),
+            SectionTitle(
+              'Sub-accounts (${subAccounts.length})',
+              hint:
+                  'Sub-accounts managed under this Main account (e.g. SUB ACCOUNT 001 or child accounts with age-limit graduation).',
+              action: TextButton.icon(
+                onPressed: () => push(
+                  context,
+                  AssetForm(
+                    store: store,
+                    kind: current.kind,
+                    initialParentAsset: current,
+                  ),
+                ),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Add sub-account'),
+              ),
+            ),
+            if (subAccounts.isEmpty)
+              SoftCard(
+                onTap: () => push(
+                  context,
+                  AssetForm(
+                    store: store,
+                    kind: current.kind,
+                    initialParentAsset: current,
+                  ),
+                ),
+                child: const Row(children: [
+                  LGIconBadge(
+                    icon: Icons.account_tree_outlined,
+                    iconColor: LG.goldDeep,
+                    background: LG.goldSoft,
+                    size: 38,
+                    iconSize: 18,
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('No sub-accounts yet',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: LG.navy)),
+                        SizedBox(height: 2),
+                        Text(
+                          'Add SUB ACCOUNT 001 or a managed child account under this main account.',
+                          style: TextStyle(color: LG.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.add_circle_outline, color: LG.goldDeep, size: 20),
+                ]),
+              )
+            else
+              ResponsiveGrid(
+                runSpacing: 10,
+                children: subAccounts
+                    .map((sub) => AssetTile(
+                          asset: sub,
+                          store: store,
+                          onTap: () => push(
+                            context,
+                            AssetDetails(store: store, asset: sub),
+                          ),
+                        ))
+                    .toList(),
+              ),
+          ],
           const SizedBox(height: 16),
           SoftCard(
               child: Column(children: [
             InfoLabel(label: 'Asset class', value: assetTitle(current.kind)),
+            if (current.accountHolder.isNotEmpty)
+              InfoLabel(label: 'Account holder', value: current.accountHolder),
+            if (current.accountLabel.isNotEmpty)
+              InfoLabel(label: 'Account label', value: current.accountLabel),
             InfoLabel(
                 label: 'Category',
                 value: current.category.isEmpty
@@ -811,7 +1395,9 @@ class AssetDetails extends StatelessWidget {
             SoftCard(
               child: Column(children: [
                 if (current.ticker.isNotEmpty)
-                  InfoLabel(label: 'Ticker / ISIN', value: current.ticker),
+                  InfoLabel(
+                      label: 'Instrument / security code',
+                      value: current.ticker),
                 if (current.units != null)
                   InfoLabel(
                       label: 'Units / shares',
@@ -829,8 +1415,9 @@ class AssetDetails extends StatelessWidget {
                 if (current.interestFrequency != InterestFrequency.none)
                   InfoLabel(
                       label: 'Interest / coupon',
-                      value:
-                          '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
+                      value: current.interestRateIsAnnual
+                          ? '${(current.interestRateBps / 100).toStringAsFixed(2)}% p.a. (${interestFrequencyLabel(current.interestFrequency)})'
+                          : '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
                 if (current.riskProfile.isNotEmpty)
                   InfoLabel(label: 'Risk profile', value: current.riskProfile),
                 if (current.maturityDate != null)
@@ -908,8 +1495,14 @@ class AssetDetails extends StatelessWidget {
                 if (current.interestFrequency != InterestFrequency.none)
                   InfoLabel(
                       label: 'Interest rate',
+                      value: current.interestRateIsAnnual
+                          ? '${(current.interestRateBps / 100).toStringAsFixed(2)}% p.a. (${interestFrequencyLabel(current.interestFrequency)})'
+                          : '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
+                if (current.dividendYieldBps > 0)
+                  InfoLabel(
+                      label: 'Share capital dividend',
                       value:
-                          '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
+                          '${(current.dividendYieldBps / 100).toStringAsFixed(2)}% p.a.'),
                 if (current.minimumBalanceUgx != null &&
                     current.minimumBalanceUgx! > 0)
                   InfoLabel(
@@ -1479,11 +2072,10 @@ class ReportsScreen extends StatelessWidget {
   @override Widget build(BuildContext context) {
     final total=store.totals;
     return paddedBody([
-      const SizedBox(height:10),
-      PageHeading(
+      const SizedBox(height: 10),
+      const PageHeading(
         'Reports & insights',
-        subtitle:'Understand your financial standing, performance, and legacy.',
-        trailing:ReportActionsButton(store:store,kind:ReportKind.fullWealth),
+        subtitle: 'Understand your financial standing, performance, and legacy.',
       ),
       SoftCard(color:LG.navy,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
@@ -1550,7 +2142,7 @@ class ReportsScreen extends StatelessWidget {
         const Divider(),ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:const Icon(Icons.insights_outlined,color:LG.navy,size:20),
           title:const Text('Historical wealth trend',style:TextStyle(fontWeight:FontWeight.w600,fontSize:14)),trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),
           onTap:()=>push(context,HistoricalTrendScreen(store:store))),
-      ])),const SizedBox(height:16),const PrivacyBanner(),
+      ])),
     ]);
   }
 }
@@ -1767,73 +2359,36 @@ class MoreScreen extends StatelessWidget {
   final PortfolioStore store;
   const MoreScreen({super.key,required this.store});
   @override Widget build(BuildContext context)=>paddedBody([
-    const SizedBox(height:8),const PageHeading('More',subtitle:'Your wealth records, plans and preferences.'),
+    const SizedBox(height:8),const PageHeading('More',subtitle:'Tools, estate continuity, security, and app settings.'),
     SoftCard(onTap:()=>push(context,ProfileScreen(store:store)),child:Row(children:[
       CircleAvatar(backgroundColor:store.isDemoMode?LG.goldSoft:LG.sageSoft,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
         style:TextStyle(fontWeight:FontWeight.w800,color:store.isDemoMode?LG.goldDeep:LG.sage))),
       const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(store.state.ownerName.isEmpty?'Private portfolio':store.state.ownerName,style:const TextStyle(fontWeight:FontWeight.w800)),
-        const SizedBox(height:4),Text(store.isDemoMode?'Sample demo mode · Tap to create real account':(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio'),style:TextStyle(color:store.isDemoMode?LG.goldDeep:LG.muted,fontSize:12,fontWeight:store.isDemoMode?FontWeight.w600:FontWeight.w400))])),
+        const SizedBox(height:4),Text(store.isDemoMode?'Demo mode · Tap to create real account':(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio'),style:TextStyle(color:store.isDemoMode?LG.goldDeep:LG.muted,fontSize:12,fontWeight:store.isDemoMode?FontWeight.w600:FontWeight.w400))])),
       const Icon(Icons.chevron_right,color:LG.muted),
     ])),
-    if (store.isDemoMode) ...[
-      const SizedBox(height: 12),
-      SoftCard(
-        onTap: () => push(
-          context,
-          PortfolioSetupScreen(store: store, clearExistingData: true),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: const Row(children: [
-          Icon(Icons.person_add_alt_1_outlined, color: LG.goldDeep, size: 20),
-          SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Exit demo & create real account',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
-                        color: LG.navy)),
-                SizedBox(height: 2),
-                Text('Clear sample records and start fresh from UGX 0',
-                    style: TextStyle(color: LG.muted, fontSize: 12)),
-              ],
-            ),
-          ),
-          Icon(Icons.chevron_right, color: LG.muted, size: 18),
-        ]),
-      ),
-    ],
-    const SizedBox(height:22),const SectionTitle('Your financial position'),
+    const SizedBox(height:22),const SectionTitle('Daily tools & planning'),
     SoftCard(child:Column(children:[
       _moreItem(context,Icons.search_rounded,'Search portfolio',PortfolioSearchScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.account_balance_wallet_outlined,'Financial position',WealthStatementScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.savings_outlined,'Investments & savings',InvestmentOverviewScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.account_balance_outlined,'Liabilities',DebtsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.receipt_long_outlined,'Transactions',TransactionsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.payments_outlined,'Cash flow & income',CashFlowScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.home_work_outlined,'Property income',RentalIncomeScreen(store:store)),
       const Divider(),_moreItem(context,Icons.shopping_bag_outlined,'Daily expenses',ExpensesScreen(store:store)),
-    ])),
-    const SizedBox(height:22),const SectionTitle('Plan & protect'),
-    SoftCard(child:Column(children:[
-      _moreItem(context,Icons.track_changes_outlined,'Wealth goals',GoalsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.tune_outlined,'Target allocation',AllocationScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.receipt_long_outlined,'Transactions',TransactionsScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.savings_outlined,'Investments & savings',InvestmentOverviewScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.track_changes_outlined,'Wealth goals',GoalsScreen(store:store)),
       const Divider(),_moreItem(context,Icons.event_repeat_outlined,'Scheduled contributions',ScheduledContributionsScreen(store:store)),
       const Divider(),_moreItem(context,Icons.currency_exchange_outlined,'FX reference rates',FxRatesScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.family_restroom_outlined,'Beneficiaries & legacy',BeneficiariesScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.people_outline,'Trusted contacts',LegacyScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.folder_copy_outlined,'Document records',DocumentsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.notifications_none_outlined,'Notifications',NotificationsCenterScreen(store:store)),
       const Divider(),_moreItem(context,Icons.event_available_outlined,'Reminders',RemindersScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.folder_copy_outlined,'Document records',DocumentsScreen(store:store)),
     ])),
-    const SizedBox(height:22),const SectionTitle('Account & support'),
+    const SizedBox(height:22),const SectionTitle('Estate & continuity'),
     SoftCard(child:Column(children:[
-      _moreItem(context,Icons.person_outline,'Profile',ProfileScreen(store:store)),
+      _moreItem(context,Icons.family_restroom_outlined,'Beneficiaries & legacy',BeneficiariesScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.people_outline,'Trusted contacts',LegacyScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.notifications_none_outlined,'Notifications & alerts',NotificationsCenterScreen(store:store)),
+    ])),
+    const SizedBox(height:22),const SectionTitle('Security & system'),
+    SoftCard(child:Column(children:[
       if (AppLockScope.maybeOf(context) != null) ...[
-        const Divider(),
         _moreItem(
           context,
           Icons.phonelink_lock_outlined,
@@ -1843,14 +2398,13 @@ class MoreScreen extends StatelessWidget {
             appLock: AppLockScope.maybeOf(context)!,
           ),
         ),
+        const Divider(),
       ],
+      _moreItem(context,Icons.lock_outline,'Vault encryption',EncryptionSetupScreen(store:store)),
       const Divider(),_moreItem(context,Icons.shield_outlined,'Security & privacy',SecurityCenterScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.lock_outline,'Encryption',EncryptionSetupScreen(store:store)),
+      const Divider(),_moreItem(context,Icons.settings_outlined,'Data, backup & sync',SettingsScreen(store:store)),
       const Divider(),_moreItem(context,Icons.credit_card_outlined,'Subscription & billing',const SubscriptionScreen()),
-      const Divider(),_moreItem(context,Icons.archive_outlined,'Archived records',ArchivedRecordsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.storage_outlined,'Data & sync status',DataSyncStatusScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.settings_outlined,'Settings & data export',SettingsScreen(store:store)),
-      const Divider(),_moreItem(context,Icons.help_outline,'Help',const HelpCenterScreen()),
+      const Divider(),_moreItem(context,Icons.help_outline,'Help & guidance',const HelpCenterScreen()),
       const Divider(),_moreItem(context,Icons.info_outline,'About LonyoGang',const AboutScreen()),
       const Divider(),
       ListTile(
@@ -1876,7 +2430,7 @@ class MoreScreen extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right, color: LG.muted, size: 18),
         onTap: () => runLocalReset(context, store),
       ),
-    ])),const SizedBox(height:18),const PrivacyBanner(),
+    ])),
   ]);
   Widget _moreItem(BuildContext context,IconData icon,String name,Widget target)=>ListTile(
     dense:true,
@@ -1886,10 +2440,40 @@ class MoreScreen extends StatelessWidget {
 }
 
 class ScreenPage extends StatelessWidget {
-  final String title;final String? subtitle;final List<Widget> children;
-  const ScreenPage({super.key,required this.title,this.subtitle,required this.children});
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const BrandMark(height:28)),
-    body:SafeArea(child:paddedBody([PageHeading(title,subtitle:subtitle),...children])));
+  final String title;
+  final String? subtitle;
+  final List<Widget>? actions;
+  final List<Widget> children;
+  const ScreenPage({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.actions,
+    required this.children,
+  });
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(width: 4),
+                InfoHint(title: title, message: subtitle!, size: 17),
+              ],
+            ],
+          ),
+          actions: actions,
+        ),
+        body: SafeArea(child: paddedBody(children)),
+      );
 }
 
 void push(BuildContext context,Widget page)=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>page));

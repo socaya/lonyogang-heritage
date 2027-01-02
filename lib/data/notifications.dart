@@ -11,7 +11,13 @@ import '../domain/models.dart';
 /// platform permits it). The pure-Dart function [computeScheduledAlerts]
 /// builds these from the active portfolio so scheduling and UI listing
 /// share one source of truth.
-enum AlertKind { reminder, documentExpiry, scheduledContribution, staleValuation }
+enum AlertKind {
+  reminder,
+  documentExpiry,
+  scheduledContribution,
+  staleValuation,
+  childGraduation,
+}
 
 class ScheduledAlert {
   final String id;
@@ -148,6 +154,29 @@ List<ScheduledAlert> computeScheduledAlerts(
             : '${a.name} has not been revalued in a year',
         fireAt: fireAt,
         kind: AlertKind.staleValuation,
+      ));
+    }
+  }
+
+  // Child / minor sub-account age-limit graduation alerts
+  for (final a in state.assets.where((x) => !x.archived)) {
+    if (!a.isChildAccount || !a.isSubAccount) continue;
+    final gradDate = a.graduationDate;
+    if (gradDate == null) continue;
+    if (isDismissed('graduation', a.id, gradDate)) continue;
+    final due = a.isDueForGraduation(now);
+    final approaching = a.isApproachingGraduation(now, 90);
+    if (due || approaching) {
+      out.add(ScheduledAlert(
+        id: 'graduation-${a.id}',
+        title: due
+            ? 'Child sub-account ready to graduate'
+            : 'Child account age limit approaching',
+        body: due
+            ? '${a.name} reached age ${a.effectiveGraduationAge} — promote to an independent account'
+            : '${a.name} reaches age ${a.effectiveGraduationAge} on ${_formatDay(gradDate)}',
+        fireAt: due ? now : gradDate.subtract(const Duration(days: 30)),
+        kind: AlertKind.childGraduation,
       ));
     }
   }

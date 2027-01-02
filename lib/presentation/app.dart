@@ -57,28 +57,146 @@ class _AppRootState extends State<AppRoot> {
 }
 
 void openCreateSheet(BuildContext context,PortfolioStore store) {
-  showModalBottomSheet<void>(context:context,showDragHandle:true,backgroundColor:LG.canvas,
-    isScrollControlled:true,builder:(sheetContext)=>SafeArea(child:SingleChildScrollView(
-      padding:const EdgeInsets.fromLTRB(20,8,20,24),
-      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Add to your wealth',style:Theme.of(sheetContext).textTheme.titleLarge),const SizedBox(height:12),
-        ...[
-          (Icons.document_scanner_outlined,'Scan receipt (OCR)',()=>ExpenseForm(store:store,autoTriggerScan:true)),
-          (Icons.shopping_bag_outlined,'Daily expense',()=>ExpenseForm(store:store)),
-          (Icons.receipt_long_outlined,'Transaction',()=>EventForm(store:store)),
-          (Icons.trending_up_rounded,'Investment',()=>AssetForm(store:store,kind:AssetKind.investment)),
-          (Icons.home_outlined,'Property',()=>AssetForm(store:store,kind:AssetKind.property)),
-          (Icons.savings_outlined,'Savings',()=>AssetForm(store:store,kind:AssetKind.savings)),
-          (Icons.inventory_2_outlined,'Other asset',()=>AssetForm(store:store,kind:AssetKind.other)),
-          (Icons.account_balance_outlined,'Liability / loan',()=>LiabilityForm(store:store)),
-          (Icons.folder_outlined,'Document record',()=>DocumentFormScreen(store:store)),
-          (Icons.track_changes_outlined,'Wealth goal',()=>GoalForm(store:store)),
-        ].map((item)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:Icon(item.$1,color:LG.navy,size:20),title:Text(item.$2,style:const TextStyle(fontSize:14.5,fontWeight:FontWeight.w500)),
-          trailing:const Icon(Icons.chevron_right,color:LG.muted,size:18),onTap:(){
-            Navigator.pop(sheetContext);
-            Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>item.$3()));
-          })),
-      ]))));
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: LG.canvas,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (sheetContext) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Add to your wealth',
+                style: Theme.of(sheetContext).textTheme.titleLarge),
+            const SizedBox(height: 14),
+            Text('QUICK CAPTURE', style: LG.eyebrow()),
+            const SizedBox(height: 8),
+            SoftCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: Column(children: [
+                for (final item in [
+                  (
+                    Icons.document_scanner_outlined,
+                    'Scan receipt (OCR)',
+                    () => ExpenseForm(store: store, autoTriggerScan: true),
+                  ),
+                  (
+                    Icons.shopping_bag_outlined,
+                    'Daily expense',
+                    () => ExpenseForm(store: store),
+                  ),
+                  (
+                    Icons.receipt_long_outlined,
+                    'Transaction',
+                    () => EventForm(store: store),
+                  ),
+                ]) ...[
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: LGIconBadge(
+                      icon: item.$1,
+                      size: 36,
+                      iconSize: 18,
+                      iconColor: LG.goldDeep,
+                      background: LG.goldSoft,
+                    ),
+                    title: Text(item.$2,
+                        style: const TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded,
+                        color: LG.muted, size: 18),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => item.$3()),
+                      );
+                    },
+                  ),
+                  if (item.$2 != 'Transaction') const Divider(indent: 48),
+                ],
+              ]),
+            ),
+            const SizedBox(height: 16),
+            Text('PORTFOLIO & PLANNING', style: LG.eyebrow()),
+            const SizedBox(height: 8),
+            SoftCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: Column(children: [
+                for (final item in [
+                  (
+                    Icons.trending_up_rounded,
+                    'Investment',
+                    () => AssetForm(store: store, kind: AssetKind.investment),
+                  ),
+                  (
+                    Icons.savings_outlined,
+                    'Savings & SACCO',
+                    () => AssetForm(store: store, kind: AssetKind.savings),
+                  ),
+                  (
+                    Icons.home_outlined,
+                    'Property',
+                    () => AssetForm(store: store, kind: AssetKind.property),
+                  ),
+                  (
+                    Icons.inventory_2_outlined,
+                    'Other asset',
+                    () => AssetForm(store: store, kind: AssetKind.other),
+                  ),
+                  (
+                    Icons.account_balance_outlined,
+                    'Liability / loan',
+                    () => LiabilityForm(store: store),
+                  ),
+                  (
+                    Icons.folder_outlined,
+                    'Document record',
+                    () => DocumentFormScreen(store: store),
+                  ),
+                  (
+                    Icons.track_changes_outlined,
+                    'Wealth goal',
+                    () => GoalForm(store: store),
+                  ),
+                ]) ...[
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: LGIconBadge(
+                      icon: item.$1,
+                      size: 36,
+                      iconSize: 18,
+                    ),
+                    title: Text(item.$2,
+                        style: const TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded,
+                        color: LG.muted, size: 18),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => item.$3()),
+                      );
+                    },
+                  ),
+                  if (item.$2 != 'Wealth goal') const Divider(indent: 48),
+                ],
+              ]),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class WelcomeScreen extends StatelessWidget {
