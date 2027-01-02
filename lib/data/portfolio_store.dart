@@ -107,6 +107,10 @@ class PortfolioStore extends ChangeNotifier {
       );
   String? loadError;
   bool isDemo = false;
+  bool get isDemoMode =>
+      isDemo ||
+      _state.isDemo ||
+      _state.ownerName.trim().toLowerCase() == 'demo portfolio';
   bool _loaded = false;
   bool get isLoaded => _loaded;
   bool get isUnlocked => vault.isUnlocked;
@@ -119,6 +123,8 @@ class PortfolioStore extends ChangeNotifier {
       final raw = await vault.readPayload();
       if (raw != null) {
         _state = PortfolioState.fromJson(jsonDecode(raw) as Json);
+        isDemo = _state.isDemo ||
+            _state.ownerName.trim().toLowerCase() == 'demo portfolio';
       }
       loadError = null;
     } on StateError {
@@ -134,6 +140,8 @@ class PortfolioStore extends ChangeNotifier {
     final raw = await vault.unlock(passphrase);
     try {
       _state = PortfolioState.fromJson(jsonDecode(raw) as Json);
+      isDemo = _state.isDemo ||
+          _state.ownerName.trim().toLowerCase() == 'demo portfolio';
       loadError = null;
     } catch (_) {
       loadError = 'Vault unlocked, but contents could not be parsed.';
@@ -144,6 +152,8 @@ class PortfolioStore extends ChangeNotifier {
   Future<void> unlockWithBiometrics() async {
     final raw = await vault.unlockWithBiometricStash();
     _state = PortfolioState.fromJson(jsonDecode(raw) as Json);
+    isDemo = _state.isDemo ||
+        _state.ownerName.trim().toLowerCase() == 'demo portfolio';
     notifyListeners();
   }
 
@@ -269,6 +279,44 @@ class PortfolioStore extends ChangeNotifier {
     isDemo = false;
     _lastSavedAt = null;
     await _save();
+  }
+
+  /// Leaves demo mode (or resets any prior local records) and initializes a
+  /// brand-new empty real portfolio starting at UGX 0 under [ownerName],
+  /// optionally enabling AES-GCM 256 vault encryption with [passphrase].
+  Future<void> startFreshAccount({
+    required String ownerName,
+    String? passphrase,
+  }) async {
+    final trimmed = ownerName.trim();
+    if (trimmed.length < 2) {
+      throw ArgumentError('Owner name must be at least 2 characters');
+    }
+    if (!_loaded) await vault.load();
+    _loaded = true;
+    for (final ref in _allAttachments()) {
+      try {
+        await attachments.delete(ref);
+      } catch (_) {}
+    }
+    await AttachmentStore.cleanupTempPreviews();
+    await outbox?.clear();
+    try {
+      await vault.disablePassphrase(currentCleartext: '');
+    } on StateError {
+      // Vault had no passphrase; nothing to tear down.
+    }
+    isDemo = false;
+    _state = PortfolioState(
+      ownerName: trimmed,
+      onboardingDone: true,
+      isDemo: false,
+    );
+    _lastSavedAt = null;
+    await _save();
+    if (passphrase != null && passphrase.trim().length >= 10) {
+      await enablePassphrase(passphrase.trim());
+    }
   }
 
   Future<void> setOwner(String name) async {
@@ -1322,7 +1370,7 @@ class PortfolioStore extends ChangeNotifier {
     _loaded = true;
     final now = DateTime.now();
     isDemo = true;
-    _state = PortfolioState(ownerName: 'Demo portfolio', onboardingDone: true, assets: [
+    _state = PortfolioState(ownerName: 'Demo portfolio', onboardingDone: true, isDemo: true, assets: [
       WealthAsset(id: 'investment-unit-trust', name: 'Unit Trust', kind: AssetKind.investment,
           category: 'Unit trust', valueUgx: 70000000, costUgx: 65000000,
           valuedAt: now, status: RecordStatus.estimated),
@@ -1346,6 +1394,7 @@ class PortfolioStore extends ChangeNotifier {
   PortfolioState _replace({
     String? ownerName,
     bool? onboardingDone,
+    bool? isDemo,
     List<WealthAsset>? assets,
     List<Liability>? liabilities,
     List<LedgerEvent>? events,
@@ -1366,6 +1415,7 @@ class PortfolioStore extends ChangeNotifier {
       PortfolioState(
           ownerName: ownerName ?? _state.ownerName,
           onboardingDone: onboardingDone ?? _state.onboardingDone,
+          isDemo: isDemo ?? _state.isDemo,
           assets: assets ?? _state.assets,
           liabilities: liabilities ?? _state.liabilities,
           events: events ?? _state.events,

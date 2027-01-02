@@ -220,9 +220,11 @@ class _LonyoGangAppState extends State<LonyoGangApp>
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        _backgroundedAt ??= DateTime.now();
-        if (_hasAnyProtection && !_privacyObscured && mounted) {
-          setState(() => _privacyObscured = true);
+        if (!_appLock.isExternalPickerActive) {
+          _backgroundedAt ??= DateTime.now();
+          if (_hasAnyProtection && !_privacyObscured && mounted) {
+            setState(() => _privacyObscured = true);
+          }
         }
         _syncTimer?.cancel();
         _syncTimer = null;
@@ -231,7 +233,9 @@ class _LonyoGangAppState extends State<LonyoGangApp>
         _idleTimer?.cancel();
         _idleTimer = null;
         unawaited(AttachmentStore.cleanupTempPreviews());
-        if (state == AppLifecycleState.detached && _hasAnyProtection) {
+        if (state == AppLifecycleState.detached &&
+            _hasAnyProtection &&
+            !_appLock.isExternalPickerActive) {
           unawaited(_lockNow(reason: LockReason.background));
         }
         break;
@@ -241,7 +245,9 @@ class _LonyoGangAppState extends State<LonyoGangApp>
         }
         final pausedAt = _backgroundedAt;
         _backgroundedAt = null;
-        if (pausedAt != null && _hasAnyProtection) {
+        if (_appLock.isExternalPickerActive) {
+          _resetIdleTimer();
+        } else if (pausedAt != null && _hasAnyProtection) {
           final away = DateTime.now().difference(pausedAt);
           final idleDur = _appLock.idleTimeout.duration;
           final hitBackgroundLock =
@@ -261,7 +267,10 @@ class _LonyoGangAppState extends State<LonyoGangApp>
         _startSyncTimer();
         break;
       case AppLifecycleState.inactive:
-        if (_hasAnyProtection && !_privacyObscured && mounted) {
+        if (_hasAnyProtection &&
+            !_privacyObscured &&
+            !_appLock.isExternalPickerActive &&
+            mounted) {
           setState(() => _privacyObscured = true);
         }
         break;
@@ -388,25 +397,65 @@ class _LonyoGangAppState extends State<LonyoGangApp>
             child: AnimatedBuilder(
               animation: Listenable.merge([widget.store.vault, _appLock]),
               builder: (context, _) {
-                if (_appLock.isLocked) {
-                  return AppLockScreen(
-                    store: widget.store,
-                    appLock: _appLock,
-                  );
-                }
-                if (_privacyObscured) {
-                  return const Scaffold(
-                    backgroundColor: LG.navy,
-                    body: Center(
-                      child: Icon(Icons.lock_outline_rounded,
-                          color: LG.gold, size: 42),
+                final showLock = _appLock.isLocked;
+                final showUnlock = !showLock &&
+                    widget.store.isLoaded &&
+                    !widget.store.isUnlocked;
+                final showVeil = !showLock && !showUnlock && _privacyObscured;
+                final covered = showLock || showUnlock || showVeil;
+                // Keep `child` (the Navigator) mounted underneath overlays so
+                // backgrounding, opening system pickers, or locking the app
+                // never disposes active routes or unsaved forms.
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    TickerMode(
+                      enabled: !covered,
+                      child: IgnorePointer(
+                        ignoring: covered,
+                        child: ExcludeSemantics(
+                          excluding: covered,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
                     ),
-                  );
-                }
-                if (widget.store.isLoaded && !widget.store.isUnlocked) {
-                  return UnlockScreen(store: widget.store);
-                }
-                return child ?? const SizedBox.shrink();
+                    if (showLock)
+                      Positioned.fill(
+                        child: HeroControllerScope.none(
+                          child: Navigator(
+                            key: const ValueKey('app-lock-overlay-nav'),
+                            onGenerateRoute: (_) => MaterialPageRoute<void>(
+                              builder: (_) => AppLockScreen(
+                                store: widget.store,
+                                appLock: _appLock,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (showUnlock)
+                      Positioned.fill(
+                        child: HeroControllerScope.none(
+                          child: Navigator(
+                            key: const ValueKey('vault-unlock-overlay-nav'),
+                            onGenerateRoute: (_) => MaterialPageRoute<void>(
+                              builder: (_) => UnlockScreen(store: widget.store),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (showVeil)
+                      const Positioned.fill(
+                        child: Scaffold(
+                          backgroundColor: LG.navy,
+                          body: Center(
+                            child: Icon(Icons.lock_outline_rounded,
+                                color: LG.gold, size: 42),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
               },
             ),
           ),

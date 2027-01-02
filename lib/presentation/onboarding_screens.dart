@@ -89,7 +89,8 @@ class _SplashScreenState extends State<SplashScreen> {
 /// to live in the app but requires a truthful gated label.
 class CreateAccountStep1Screen extends StatefulWidget {
   final void Function(CreateAccountDraft draft)? onContinue;
-  const CreateAccountStep1Screen({super.key, this.onContinue});
+  final PortfolioStore? store;
+  const CreateAccountStep1Screen({super.key, this.onContinue, this.store});
   @override
   State<CreateAccountStep1Screen> createState() => _CreateAccountStep1ScreenState();
 }
@@ -196,7 +197,10 @@ class _CreateAccountStep1ScreenState extends State<CreateAccountStep1Screen> {
               widget.onContinue?.call(draft);
               if (!context.mounted) return;
               Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => CreateAccountStep2Screen(draft: draft)));
+                  builder: (_) => CreateAccountStep2Screen(
+                        draft: draft,
+                        store: widget.store,
+                      )));
             },
           ),
           const SizedBox(height: 10),
@@ -258,7 +262,8 @@ class CreateAccountDraft {
 /// posture choices and makes it explicit the device is the whole scope.
 class CreateAccountStep2Screen extends StatefulWidget {
   final CreateAccountDraft draft;
-  const CreateAccountStep2Screen({super.key, required this.draft});
+  final PortfolioStore? store;
+  const CreateAccountStep2Screen({super.key, required this.draft, this.store});
   @override
   State<CreateAccountStep2Screen> createState() => _CreateAccountStep2ScreenState();
 }
@@ -287,8 +292,44 @@ class _CreateAccountStep2ScreenState extends State<CreateAccountStep2Screen> {
     }
     final draft = widget.draft.copyWith(password: password.text);
     if (remote == null || scope == null) {
-      // Preview path — no backend configured. Skip signUp and jump to the
-      // OTP design-preview screen (any 6 digits accepted downstream).
+      final localStore = widget.store;
+      if (localStore != null) {
+        // Real on-device encrypted account starting cleanly from UGX 0.
+        setState(() {
+          _busy = true;
+          _error = null;
+        });
+        try {
+          await localStore.startFreshAccount(
+            ownerName: draft.fullName,
+            passphrase: password.text,
+          );
+          if (!mounted) return;
+          final appLock = AppLockScope.maybeOf(context);
+          if (appLock != null && !appLock.isEnabled) {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) =>
+                  AppLockSetupScreen(appLock: appLock, allowSkip: true),
+            ));
+          }
+          if (!mounted) return;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Encrypted account created — starting fresh from UGX 0.'),
+          ));
+          return;
+        } catch (err) {
+          if (mounted) {
+            setState(() {
+              _busy = false;
+              _error = 'Could not create account: $err';
+            });
+          }
+          return;
+        }
+      }
+      // Preview path when rendered standalone without a store.
       Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => OtpVerificationScreen(
                 channel: draft.email,
@@ -315,6 +356,7 @@ class _CreateAccountStep2ScreenState extends State<CreateAccountStep2Screen> {
           builder: (_) => OtpVerificationScreen(
                 channel: draft.email,
                 draft: enriched,
+                store: widget.store,
               )));
     } on HttpException catch (err) {
       setState(() {
@@ -448,7 +490,13 @@ class _OptionTile extends StatelessWidget {
 class OtpVerificationScreen extends StatefulWidget {
   final String channel;
   final CreateAccountDraft? draft;
-  const OtpVerificationScreen({super.key, required this.channel, this.draft});
+  final PortfolioStore? store;
+  const OtpVerificationScreen({
+    super.key,
+    required this.channel,
+    this.draft,
+    this.store,
+  });
   @override
   State<OtpVerificationScreen> createState() => _OtpVerificationScreenState();
 }
@@ -528,6 +576,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           deviceId: deviceId,
         );
         await scope.credentials.save(creds);
+      }
+      if (widget.store != null &&
+          (widget.store!.isDemoMode || !widget.store!.state.onboardingDone)) {
+        await widget.store!.startFreshAccount(
+          ownerName: draft.fullName,
+          passphrase: draft.password,
+        );
       }
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -1109,7 +1164,12 @@ class _PasswordResetCompleteScreenState
 /// data is persisted through [PortfolioStore.setOwner] on the final step.
 class PortfolioSetupScreen extends StatefulWidget {
   final PortfolioStore store;
-  const PortfolioSetupScreen({super.key, required this.store});
+  final bool clearExistingData;
+  const PortfolioSetupScreen({
+    super.key,
+    required this.store,
+    this.clearExistingData = false,
+  });
   @override
   State<PortfolioSetupScreen> createState() => _PortfolioSetupScreenState();
 }
@@ -1130,7 +1190,11 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
     if (name.text.trim().length < 2) return;
     setState(() => saving = true);
     try {
-      await widget.store.setOwner(name.text);
+      if (widget.clearExistingData || widget.store.isDemoMode) {
+        await widget.store.startFreshAccount(ownerName: name.text);
+      } else {
+        await widget.store.setOwner(name.text);
+      }
       if (!mounted) return;
       final appLock = AppLockScope.maybeOf(context);
       if (appLock != null && !appLock.isEnabled) {
@@ -1140,6 +1204,9 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
       }
       if (!mounted) return;
       Navigator.of(context).popUntil((r) => r.isFirst);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Real portfolio ready — starting fresh from UGX 0.'),
+      ));
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -1265,13 +1332,17 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
           InfoLabel(label: 'Currency', value: 'UGX'),
           InfoLabel(label: 'Tracked categories', value: picks.join(', ')),
           const InfoLabel(label: 'Storage', value: 'On this device only'),
-          const InfoLabel(label: 'Account type', value: 'Local preview'),
+          const InfoLabel(label: 'Account type', value: 'Private on-device account'),
+          const InfoLabel(label: 'Starting balance', value: 'UGX 0'),
         ])),
         const SizedBox(height: 14),
-        const SecurityNotice(
-          title: 'No fake balances will be loaded',
-          message:
-              'We create an empty portfolio. You can optionally load the SRS demonstration data from Settings later.',
+        SecurityNotice(
+          title: (widget.clearExistingData || widget.store.isDemoMode)
+              ? 'Demo data will be removed'
+              : 'No fake balances will be loaded',
+          message: (widget.clearExistingData || widget.store.isDemoMode)
+              ? 'All sample demo entries will be cleared so your real portfolio starts cleanly at UGX 0.'
+              : 'We create an empty portfolio starting at UGX 0. You can optionally load sample data from Settings later.',
         ),
         const SizedBox(height: 22),
         PrimaryCTA(

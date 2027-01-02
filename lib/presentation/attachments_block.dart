@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../domain/models.dart';
@@ -702,7 +703,10 @@ class _AttachmentsBlockState extends State<AttachmentsBlock> {
       _error = null;
     });
     try {
-      final file = await pickAction();
+      final appLock = AppLockScope.maybeOf(context);
+      final file = appLock != null
+          ? await appLock.runWithExternalPicker(pickAction)
+          : await pickAction();
       if (file != null) {
         HapticFeedback.selectionClick();
         final bytes = await File(file.path).readAsBytes();

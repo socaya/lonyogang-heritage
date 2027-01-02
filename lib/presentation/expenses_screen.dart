@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
 import '../data/report_generator.dart';
@@ -14,6 +15,7 @@ import '../domain/models.dart';
 import 'attachments_block.dart';
 import 'components.dart';
 import 'forms.dart' show kOtherSentinel, parseDecimalAmount, requireDecimalAmount;
+import 'live_receipt_scanner_screen.dart';
 import 'report_actions.dart';
 import 'widgets.dart';
 
@@ -1127,6 +1129,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
                 title: 'Category',
                 required: true,
                 child: DropdownButtonFormField<String>(
+                  key: ValueKey('expense-cat-$category'),
                   initialValue: category.isEmpty ? null : category,
                   isExpanded: true,
                   items: [
@@ -1180,6 +1183,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
                       child: FormFieldBlock(
                         title: 'Unit',
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('expense-unit-$unit'),
                           initialValue: unit,
                           isExpanded: true,
                           items: _kUnits
@@ -1365,6 +1369,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
                 title: 'Payment method',
                 required: true,
                 child: DropdownButtonFormField<String>(
+                  key: ValueKey('expense-pm-$paymentMethod'),
                   initialValue: _kPaymentMethods.contains(paymentMethod)
                       ? paymentMethod
                       : 'Cash',
@@ -1506,16 +1511,13 @@ class _ExpenseFormState extends State<ExpenseForm> {
   Future<void> _attachFromCamera() async {
     try {
       setState(() => _attaching = true);
-      final picker = ImagePicker();
-      final shot = await picker.pickImage(
-        source: ImageSource.camera,
-        imageQuality: 88,
+      final capture = await Navigator.of(context).push<LiveReceiptCapture>(
+        MaterialPageRoute<LiveReceiptCapture>(
+          builder: (_) => const LiveReceiptScannerScreen(autoScanDefault: true),
+        ),
       );
-      if (shot != null) {
-        final mime = guessMimeType(shot.name) == 'application/octet-stream'
-            ? 'image/jpeg'
-            : guessMimeType(shot.name);
-        await _ingestFile(shot.path, shot.name, mime: mime, runOcr: true);
+      if (capture != null && mounted) {
+        await _ingestLiveCapture(capture);
       }
     } on PlatformException catch (e) {
       _snack('Camera unavailable: ${e.message}');
@@ -1526,14 +1528,44 @@ class _ExpenseFormState extends State<ExpenseForm> {
     }
   }
 
+  Future<void> _ingestLiveCapture(LiveReceiptCapture capture) async {
+    final bytes = await File(capture.imagePath).readAsBytes();
+    final ref = await widget.store.writeExpenseReceipt(
+      expenseId: _expenseId,
+      bytes: bytes,
+      filename: capture.filename,
+      mimeType: capture.mimeType,
+    );
+    if (!mounted) return;
+    _pendingReceipts.add(ref);
+    final ocr = capture.ocr;
+    setState(() {
+      receipt = ref;
+      _ocrResult = ocr;
+      if (ocr.hasExtractedFields) {
+        _applyOcrValues(ocr, overwrite: false);
+      }
+    });
+    if (ocr.hasExtractedFields) {
+      _snack('Receipt saved & applied: ${ocr.summary()}');
+    } else if (ocr.hasText) {
+      _snack('Receipt scan attached — tap OCR card to inspect text.');
+    } else {
+      _snack('Receipt scan saved as encrypted attachment.');
+    }
+  }
+
   Future<void> _attachFromGallery() async {
     try {
       setState(() => _attaching = true);
-      final picker = ImagePicker();
-      final shot = await picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 88,
-      );
+      final appLock = AppLockScope.maybeOf(context);
+      Future<XFile?> pick() => ImagePicker().pickImage(
+            source: ImageSource.gallery,
+            imageQuality: 88,
+          );
+      final shot = appLock != null
+          ? await appLock.runWithExternalPicker(pick)
+          : await pick();
       if (shot != null) {
         final mime = guessMimeType(shot.name) == 'application/octet-stream'
             ? 'image/jpeg'
@@ -1550,9 +1582,13 @@ class _ExpenseFormState extends State<ExpenseForm> {
   Future<void> _attachFromFiles() async {
     try {
       setState(() => _attaching = true);
-      final pick = await FilePicker.platform
-          .pickFiles(type: FileType.any, withData: false);
-      final file = pick?.files.single;
+      final appLock = AppLockScope.maybeOf(context);
+      Future<FilePickerResult?> pick() =>
+          FilePicker.platform.pickFiles(type: FileType.any, withData: false);
+      final res = appLock != null
+          ? await appLock.runWithExternalPicker(pick)
+          : await pick();
+      final file = res?.files.single;
       if (file?.path != null) {
         final mime = guessMimeType(file!.name);
         await _ingestFile(
@@ -1833,9 +1869,11 @@ class _ReceiptPicker extends StatelessWidget {
                             style: const TextStyle(
                                 fontWeight: FontWeight.w700, fontSize: 13.5)),
                         Text(
-                            '${_sizeHuman(receipt!.sizeBytes)} · ${receipt!.mimeType}',
+                            'Saved scan attachment · ${_sizeHuman(receipt!.sizeBytes)}',
                             style: const TextStyle(
-                                color: LG.muted, fontSize: 11.5)),
+                                color: LG.positive,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600)),
                       ]),
                 ),
                 IconButton(

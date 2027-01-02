@@ -653,6 +653,7 @@ class ReminderRecord {
 class PortfolioState {
   final String ownerName;
   final bool onboardingDone;
+  final bool isDemo;
   final List<WealthAsset> assets;
   final List<Liability> liabilities;
   final List<LedgerEvent> events;
@@ -676,7 +677,7 @@ class PortfolioState {
   /// forms show them as a dropdown so the second write is a tap instead
   /// of a re-type, while still accepting a new "Other..." entry.
   final Set<String> knownInstitutions;
-  const PortfolioState({this.ownerName='',this.onboardingDone=false,this.assets=const [],this.liabilities=const [],
+  const PortfolioState({this.ownerName='',this.onboardingDone=false,this.isDemo=false,this.assets=const [],this.liabilities=const [],
     this.events=const [],this.goals=const [],this.contacts=const [],this.reminders=const [],
     this.documents=const [],this.beneficiaries=const [],this.valuations=const [],
     this.expenses=const [],
@@ -686,6 +687,7 @@ class PortfolioState {
     this.dismissedAlertKeys=const <String>{},
     this.knownInstitutions=const <String>{}});
   Json toJson()=>{'schemaVersion':2,'ownerName':ownerName,'onboardingDone':onboardingDone,
+    if (isDemo) 'isDemo':true,
     'assets':assets.map((x)=>x.toJson()).toList(),'liabilities':liabilities.map((x)=>x.toJson()).toList(),
     'events':events.map((x)=>x.toJson()).toList(),'goals':goals.map((x)=>x.toJson()).toList(),
     'contacts':contacts.map((x)=>x.toJson()).toList(),'reminders':reminders.map((x)=>x.toJson()).toList(),
@@ -710,6 +712,7 @@ class PortfolioState {
       weightsRaw.forEach((k,x){weights[k.toString()]=asInt(x).clamp(0,10000).toInt();});
     }
     return PortfolioState(ownerName:asString(j['ownerName']),onboardingDone:j['onboardingDone']==true,
+      isDemo:j['isDemo']==true,
       assets:read('assets',WealthAsset.fromJson),liabilities:read('liabilities',Liability.fromJson),
       events:read('events',LedgerEvent.fromJson),goals:read('goals',WealthGoal.fromJson),
       contacts:read('contacts',LegacyContact.fromJson),reminders:read('reminders',ReminderRecord.fromJson),

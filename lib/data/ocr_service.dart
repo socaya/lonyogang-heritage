@@ -265,6 +265,27 @@ class OcrService {
     return layout.$2;
   }
 
+  /// Converts an ML Kit [RecognizedText] result into [OcrPositionedLine]s.
+  static List<OcrPositionedLine> extractPositionedLines(
+      RecognizedText recognized) {
+    final positioned = <OcrPositionedLine>[];
+    for (final block in recognized.blocks) {
+      for (final line in block.lines) {
+        final box = line.boundingBox;
+        final txt = line.text.trim();
+        if (txt.isEmpty) continue;
+        positioned.add(OcrPositionedLine(
+          text: txt,
+          left: box.left,
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+        ));
+      }
+    }
+    return positioned;
+  }
+
   /// Returns both spatial [OcrPositionedLine]s and fallback raw text from ML Kit.
   static Future<(List<OcrPositionedLine>, String)> recognizeLayout(
       String imagePath) async {
@@ -277,22 +298,7 @@ class OcrService {
     try {
       final inputImage = InputImage.fromFilePath(imagePath);
       final recognized = await recognizer.processImage(inputImage);
-      final positioned = <OcrPositionedLine>[];
-      for (final block in recognized.blocks) {
-        for (final line in block.lines) {
-          final box = line.boundingBox;
-          final txt = line.text.trim();
-          if (txt.isEmpty) continue;
-          positioned.add(OcrPositionedLine(
-            text: txt,
-            left: box.left,
-            top: box.top,
-            right: box.right,
-            bottom: box.bottom,
-          ));
-        }
-      }
-      return (positioned, recognized.text.trim());
+      return (extractPositionedLines(recognized), recognized.text.trim());
     } catch (e) {
       debugPrint('On-device OCR failed: $e');
       return (const <OcrPositionedLine>[], '');
@@ -301,6 +307,80 @@ class OcrService {
         await recognizer.close();
       } catch (_) {}
     }
+  }
+
+  /// Runs on-device ML Kit OCR on a live camera [InputImage] frame, reusing
+  /// [recognizer] across frames for low-latency real-time receipt reading.
+  static Future<OcrScanResult> scanReceiptFromInputImage(
+    InputImage inputImage, {
+    TextRecognizer? recognizer,
+  }) async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) {
+      return const OcrScanResult(rawText: '');
+    }
+    final ownsRecognizer = recognizer == null;
+    final active =
+        recognizer ?? TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final recognized = await active.processImage(inputImage);
+      final lines = extractPositionedLines(recognized);
+      if (lines.isNotEmpty) {
+        return OcrTextParser.parseReceiptFromLayout(lines);
+      }
+      return OcrTextParser.parseReceipt(recognized.text.trim());
+    } catch (e) {
+      debugPrint('Live OCR frame failed: $e');
+      return const OcrScanResult(rawText: '');
+    } finally {
+      if (ownsRecognizer) {
+        try {
+          await active.close();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Merges a high-resolution capture [primary] with a live-stream [secondary]
+  /// scan so no field or line item read live is lost if the final still frame
+  /// had slight motion blur or glare.
+  static OcrScanResult mergeResults(
+    OcrScanResult primary,
+    OcrScanResult? secondary,
+  ) {
+    if (secondary == null || !secondary.hasText) return primary;
+    if (!primary.hasText) return secondary;
+
+    final chosenItems = primary.items.length >= secondary.items.length
+        ? primary.items
+        : secondary.items;
+    final rawText = primary.rawText.length >= secondary.rawText.length
+        ? primary.rawText
+        : secondary.rawText;
+
+    return OcrScanResult(
+      rawText: rawText,
+      amountUgx: primary.amountUgx ?? secondary.amountUgx,
+      subtotalUgx: primary.subtotalUgx ?? secondary.subtotalUgx,
+      discountUgx: primary.discountUgx ?? secondary.discountUgx,
+      taxUgx: primary.taxUgx ?? secondary.taxUgx,
+      currency: primary.currency ?? secondary.currency,
+      merchant: primary.merchant ?? secondary.merchant,
+      description: primary.description ?? secondary.description,
+      date: primary.date ?? secondary.date,
+      expiryDate: primary.expiryDate ?? secondary.expiryDate,
+      category: primary.category ?? secondary.category,
+      paymentMethod: primary.paymentMethod ?? secondary.paymentMethod,
+      documentTitle: primary.documentTitle ?? secondary.documentTitle,
+      documentCategory: primary.documentCategory ?? secondary.documentCategory,
+      referenceNumber: primary.referenceNumber ?? secondary.referenceNumber,
+      items: chosenItems,
+      suggestedTarget: primary.hasExtractedFields
+          ? primary.suggestedTarget
+          : secondary.suggestedTarget,
+      suggestedEventKind:
+          primary.suggestedEventKind ?? secondary.suggestedEventKind,
+      looksHandwritten: primary.looksHandwritten || secondary.looksHandwritten,
+    );
   }
 
   /// Recognizes text on [imagePath] using spatial layout reconstruction and
@@ -321,6 +401,200 @@ class OcrService {
         ? OcrLayoutReconstructor.reconstructRows(lines)
         : fallback;
     return OcrTextParser.parseDocument(text);
+  }
+}
+
+/// Real-time progress stages for the in-app live receipt scanner.
+enum LiveScanStage {
+  searching,
+  reading,
+  stabilizing,
+  ready,
+}
+
+/// Snapshot emitted after each live camera OCR frame so the scanner HUD can
+/// show detected fields and trigger auto-capture once readings stabilize.
+class LiveScanSnapshot {
+  final LiveScanStage stage;
+  final OcrScanResult? bestResult;
+  final int stableFrames;
+  final int requiredFrames;
+  final List<String> detectedFields;
+  final String statusText;
+
+  const LiveScanSnapshot({
+    required this.stage,
+    required this.bestResult,
+    required this.stableFrames,
+    required this.requiredFrames,
+    required this.detectedFields,
+    required this.statusText,
+  });
+
+  bool get shouldAutoCapture => stage == LiveScanStage.ready;
+}
+
+/// Tracks consecutive live OCR frames and signals auto-capture once the
+/// receipt's total amount and supporting expense details stabilize cleanly.
+class LiveReceiptStabilityTracker {
+  LiveReceiptStabilityTracker({
+    this.requiredConsistentFrames = 2,
+    this.amountOnlyFallbackFrames = 3,
+  });
+
+  final int requiredConsistentFrames;
+  final int amountOnlyFallbackFrames;
+
+  int? _lastAmountUgx;
+  int _consistentFullFrames = 0;
+  int _consistentAmountFrames = 0;
+  int _emptyStreak = 0;
+  OcrScanResult? _bestResult;
+
+  OcrScanResult? get bestResult => _bestResult;
+
+  void reset() {
+    _lastAmountUgx = null;
+    _consistentFullFrames = 0;
+    _consistentAmountFrames = 0;
+    _emptyStreak = 0;
+    _bestResult = null;
+  }
+
+  static bool hasSupportingDetail(OcrScanResult r) =>
+      r.items.isNotEmpty ||
+      (r.merchant != null && r.merchant!.trim().isNotEmpty) ||
+      (r.referenceNumber != null && r.referenceNumber!.trim().isNotEmpty) ||
+      r.date != null ||
+      (r.category != null && r.category!.trim().isNotEmpty) ||
+      (r.description != null && r.description!.trim().isNotEmpty);
+
+  static List<String> detectedFieldLabels(OcrScanResult? r) {
+    if (r == null) return const [];
+    final out = <String>[];
+    if (r.amountUgx != null && r.amountUgx! > 0) {
+      out.add('${r.currency ?? 'UGX'} ${OcrScanResult._fmtInt(r.amountUgx!)}');
+    }
+    if (r.merchant != null && r.merchant!.trim().isNotEmpty) {
+      out.add(r.merchant!.trim());
+    }
+    if (r.items.isNotEmpty) {
+      out.add('${r.items.length} ${r.items.length == 1 ? 'item' : 'items'}');
+    }
+    if (r.referenceNumber != null && r.referenceNumber!.trim().isNotEmpty) {
+      out.add('#${r.referenceNumber!.trim()}');
+    }
+    if (r.date != null) {
+      final d = r.date!;
+      out.add(
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
+    }
+    if (r.category != null && r.category!.trim().isNotEmpty) {
+      out.add(r.category!.trim());
+    }
+    return out;
+  }
+
+  static int _richnessScore(OcrScanResult r) {
+    var score = 0;
+    if (r.amountUgx != null && r.amountUgx! > 0) score += 4;
+    if (r.items.isNotEmpty) score += 3 + math.min(r.items.length, 6);
+    if (r.merchant != null && r.merchant!.trim().isNotEmpty) score += 2;
+    if (r.referenceNumber != null && r.referenceNumber!.trim().isNotEmpty) {
+      score += 2;
+    }
+    if (r.date != null) score += 2;
+    if (r.category != null && r.category!.trim().isNotEmpty) score += 1;
+    if (r.taxUgx != null && r.taxUgx! > 0) score += 1;
+    if (r.discountUgx != null && r.discountUgx! > 0) score += 1;
+    if (r.paymentMethod != null && r.paymentMethod!.trim().isNotEmpty) {
+      score += 1;
+    }
+    return score;
+  }
+
+  LiveScanSnapshot ingest(OcrScanResult frame) {
+    if (!frame.hasText) {
+      _emptyStreak += 1;
+      if (_emptyStreak >= 3) {
+        reset();
+      }
+      return LiveScanSnapshot(
+        stage: _bestResult == null
+            ? LiveScanStage.searching
+            : LiveScanStage.reading,
+        bestResult: _bestResult,
+        stableFrames: _consistentFullFrames,
+        requiredFrames: requiredConsistentFrames,
+        detectedFields: detectedFieldLabels(_bestResult),
+        statusText: _bestResult == null
+            ? 'Point camera at receipt — reading live…'
+            : 'Keep receipt inside frame…',
+      );
+    }
+
+    _emptyStreak = 0;
+
+    // Accumulate best known fields when amount is consistent or richer.
+    if (_bestResult == null) {
+      _bestResult = frame;
+    } else if (frame.amountUgx != null &&
+        (_bestResult!.amountUgx == null ||
+            frame.amountUgx == _bestResult!.amountUgx)) {
+      _bestResult = _richnessScore(frame) >= _richnessScore(_bestResult!)
+          ? OcrService.mergeResults(frame, _bestResult)
+          : OcrService.mergeResults(_bestResult!, frame);
+    } else if (_richnessScore(frame) > _richnessScore(_bestResult!)) {
+      _bestResult = frame;
+    }
+
+    final merged = _bestResult!;
+    final amt = frame.amountUgx;
+    if (amt != null && amt > 0) {
+      if (_lastAmountUgx == amt) {
+        _consistentAmountFrames += 1;
+        if (hasSupportingDetail(merged)) {
+          _consistentFullFrames += 1;
+        }
+      } else {
+        _lastAmountUgx = amt;
+        _consistentAmountFrames = 1;
+        _consistentFullFrames = hasSupportingDetail(merged) ? 1 : 0;
+      }
+
+      if (_consistentFullFrames >= requiredConsistentFrames ||
+          _consistentAmountFrames >= amountOnlyFallbackFrames) {
+        return LiveScanSnapshot(
+          stage: LiveScanStage.ready,
+          bestResult: merged,
+          stableFrames: requiredConsistentFrames,
+          requiredFrames: requiredConsistentFrames,
+          detectedFields: detectedFieldLabels(merged),
+          statusText: 'Receipt read — capturing & attaching scan…',
+        );
+      }
+
+      return LiveScanSnapshot(
+        stage: LiveScanStage.stabilizing,
+        bestResult: merged,
+        stableFrames: math.max(_consistentFullFrames, 1),
+        requiredFrames: requiredConsistentFrames,
+        detectedFields: detectedFieldLabels(merged),
+        statusText: 'Hold steady — verifying total & receipt details…',
+      );
+    }
+
+    // Text visible, still waiting for clear total amount.
+    _consistentFullFrames = 0;
+    _consistentAmountFrames = 0;
+    return LiveScanSnapshot(
+      stage: LiveScanStage.reading,
+      bestResult: merged,
+      stableFrames: 0,
+      requiredFrames: requiredConsistentFrames,
+      detectedFields: detectedFieldLabels(merged),
+      statusText: 'Reading receipt text — include total amount in view…',
+    );
   }
 }
 

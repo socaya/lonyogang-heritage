@@ -87,8 +87,10 @@ class AppLockService extends ChangeNotifier {
   bool _sessionLoggedOutByIdle = false;
   int _failedAttempts = 0;
   DateTime? _cooldownUntil;
+  int _externalPickerDepth = 0;
 
   bool get isLoaded => _loaded;
+  bool get isExternalPickerActive => _externalPickerDepth > 0;
   bool get hasPin => _hasPin;
   bool get biometricEnabled => _biometricEnabled;
   bool get isEnabled => _hasPin || _biometricEnabled;
@@ -302,6 +304,19 @@ class AppLockService extends ChangeNotifier {
     _autoLogoutOnIdle = enabled;
     await _savePrefs();
     notifyListeners();
+  }
+
+  /// Temporarily suppresses background auto-lock & privacy veil while the app
+  /// hands control to an intentional OS picker (gallery, file chooser, share
+  /// sheet, or fallback system camera) so returning to the app never discards
+  /// or interrupts the active form.
+  Future<T> runWithExternalPicker<T>(Future<T> Function() action) async {
+    _externalPickerDepth += 1;
+    try {
+      return await action();
+    } finally {
+      _externalPickerDepth = (_externalPickerDepth - 1).clamp(0, 999);
+    }
   }
 
   /// Immediately locks the app if any lock method is configured.

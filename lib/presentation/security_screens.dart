@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/biometric.dart';
 import '../data/portfolio_store.dart';
 import 'components.dart';
@@ -8,9 +10,30 @@ import 'online_scope.dart';
 import 'widgets.dart';
 import 'wealth_screens.dart';
 
+/// Strips Android IME composing spans on every edit so Gboard / Samsung
+/// Keyboard cannot buffer or re-append previously deleted/backspaced text
+/// when the user edits or retries a passphrase.
+class _NoComposingFormatter extends TextInputFormatter {
+  const _NoComposingFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    if (newValue.composing == TextRange.empty) return newValue;
+    return newValue.copyWith(composing: TextRange.empty);
+  }
+}
+
+const List<TextInputFormatter> _kPassphraseFormatters = [
+  _NoComposingFormatter(),
+];
+
 /// First screen shown whenever the vault has a passphrase set and no key is
-/// in memory. Gated by [AppRoot] so the rest of the UI never renders stale
-/// cleartext from a previous session.
+/// in memory. Rendered as the single top-level overlay by [LonyoGangApp] so
+/// the rest of the UI never renders stale cleartext and keyboard focus is
+/// never contested by a duplicate unlock widget.
 class UnlockScreen extends StatefulWidget {
   final PortfolioStore store;
   const UnlockScreen({super.key, required this.store});
@@ -23,12 +46,14 @@ class _UnlockScreenState extends State<UnlockScreen> {
   final form = GlobalKey<FormState>();
   final biometric = BiometricGateway();
   bool working = false;
+  bool obscure = true;
   String? error;
   bool biometricAvailable = false;
 
   @override
   void initState() {
     super.initState();
+    passphrase.clear();
     _checkBiometric();
   }
 
@@ -43,6 +68,15 @@ class _UnlockScreenState extends State<UnlockScreen> {
     super.dispose();
   }
 
+  void _clearPassphrase() {
+    passphrase.value = const TextEditingValue(
+      text: '',
+      selection: TextSelection.collapsed(offset: 0),
+      composing: TextRange.empty,
+    );
+    if (error != null) setState(() => error = null);
+  }
+
   Future<void> _submit() async {
     if (!form.currentState!.validate()) return;
     setState(() {
@@ -50,9 +84,19 @@ class _UnlockScreenState extends State<UnlockScreen> {
       error = null;
     });
     try {
-      await widget.store.unlock(passphrase.text);
+      final candidate = passphrase.text;
+      await widget.store.unlock(candidate);
+      passphrase.value = TextEditingValue.empty;
+    } on ArgumentError {
+      if (mounted) {
+        // Clear stale IME buffer completely so retrying never appends to
+        // earlier characters.
+        passphrase.value = TextEditingValue.empty;
+        setState(() => error =
+            'Incorrect passphrase. Field cleared — tap the eye icon while typing to verify.');
+      }
     } catch (e) {
-      setState(() => error = 'Could not unlock: $e');
+      if (mounted) setState(() => error = 'Could not unlock: $e');
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -96,9 +140,56 @@ class _UnlockScreenState extends State<UnlockScreen> {
                     title: 'Passphrase',
                     child: TextFormField(
                       controller: passphrase,
-                      autofocus: true,
-                      obscureText: true,
-                      decoration: const InputDecoration(hintText: '••••••••'),
+                      obscureText: obscure,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      autofillHints: null,
+                      inputFormatters: _kPassphraseFormatters,
+                      keyboardType: obscure
+                          ? TextInputType.text
+                          : TextInputType.visiblePassword,
+                      spellCheckConfiguration:
+                          const SpellCheckConfiguration.disabled(),
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) {
+                        if (error != null) setState(() => error = null);
+                      },
+                      onFieldSubmitted: (_) {
+                        if (!working) _submit();
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'Enter your passphrase',
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: passphrase,
+                              builder: (_, val, __) => val.text.isEmpty
+                                  ? const SizedBox.shrink()
+                                  : IconButton(
+                                      tooltip: 'Clear passphrase',
+                                      onPressed: _clearPassphrase,
+                                      icon: const Icon(Icons.close_rounded,
+                                          color: LG.muted, size: 18),
+                                    ),
+                            ),
+                            IconButton(
+                              tooltip:
+                                  obscure ? 'Show passphrase' : 'Hide passphrase',
+                              onPressed: () =>
+                                  setState(() => obscure = !obscure),
+                              icon: Icon(
+                                obscure
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                color: LG.muted,
+                                size: 20,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       validator: (v) => (v == null || v.length < 8)
                           ? 'At least 8 characters'
                           : null,
@@ -121,7 +212,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                 ],
                 const SizedBox(height: 24),
                 const Text(
-                    'Lost your passphrase? Encrypted local data cannot be decrypted without it. You can redeem a Shamir recovery share if online recovery was set up, or reset this device to restore from a backup.',
+                    'Lost your passphrase? Encrypted local data cannot be decrypted without it. You can redeem a Shamir recovery share if online recovery was set up, or sign out and reset this database to 0.',
                     style: TextStyle(fontSize: 12, color: LG.muted, height: 1.5)),
                 const SizedBox(height: 12),
                 if (OnlineScope.maybeOf(context)?.sync != null)
@@ -134,7 +225,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                 Center(
                   child: TextButton(
                     onPressed: working ? null : _resetDevice,
-                    child: const Text('Reset local portfolio',
+                    child: const Text('Sign out & reset database to 0',
                         style: TextStyle(color: LG.negative)),
                   ),
                 ),
@@ -232,18 +323,25 @@ class _UnlockScreenState extends State<UnlockScreen> {
   Future<void> _resetDevice() async {
     final confirmed = await confirmActionSheet(
       context,
-      title: 'Reset this device?',
+      title: 'Sign out & reset database to 0?',
       consequence:
-          'Permanently erases the encrypted local portfolio, passphrase, and cached attachments on this device so you can start fresh or import a JSON backup.',
-      confirmLabel: 'Reset local portfolio',
+          'Signs out of any online session and permanently erases the encrypted local database, passphrase, PIN lock, and cached attachments on this device so you can start fresh from UGX 0.',
+      confirmLabel: 'Reset database to 0',
     );
     if (!confirmed || !mounted) return;
+    final scope = OnlineScope.maybeOf(context);
+    final appLock = AppLockScope.maybeOf(context);
     setState(() {
       working = true;
       error = null;
     });
     try {
+      if (scope != null) {
+        await scope.credentials.clear();
+        await scope.sync?.wipeLocalCredentials();
+      }
       await widget.store.resetLocal();
+      await appLock?.resetAll();
     } catch (e) {
       if (mounted) setState(() => error = 'Reset failed: $e');
     } finally {
@@ -261,6 +359,7 @@ class EncryptionSetupScreen extends StatefulWidget {
 
 class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   final passphrase = TextEditingController();
+  final currentPassphrase = TextEditingController();
   final biometricPassphrase = TextEditingController();
   final confirm = TextEditingController();
   final newPassphrase = TextEditingController();
@@ -269,6 +368,9 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   final biometric = BiometricGateway();
   bool working = false;
   bool biometricAvailable = false;
+  bool obscureEnable = true;
+  bool obscureBio = true;
+  bool obscureChange = true;
   String? message;
   bool messageIsError = false;
 
@@ -283,6 +385,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   @override
   void dispose() {
     passphrase.dispose();
+    currentPassphrase.dispose();
     biometricPassphrase.dispose();
     confirm.dispose();
     newPassphrase.dispose();
@@ -291,7 +394,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
   }
 
   Future<void> _changePassphrase() async {
-    if (passphrase.text.length < 8 || newPassphrase.text.length < 8) {
+    if (currentPassphrase.text.length < 8 || newPassphrase.text.length < 8) {
       setState(() {
         message = 'Both passphrases must be at least 8 characters';
         messageIsError = true;
@@ -313,7 +416,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
     try {
       final nextPass = newPassphrase.text;
       await widget.store.changePassphrase(
-        currentPassphrase: passphrase.text,
+        currentPassphrase: currentPassphrase.text,
         newPassphrase: nextPass,
       );
       if (mounted) {
@@ -329,7 +432,7 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
           } catch (_) {}
         }
       }
-      passphrase.clear();
+      currentPassphrase.clear();
       newPassphrase.clear();
       confirmNewPassphrase.clear();
       if (mounted) {
@@ -518,10 +621,37 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                       FormFieldBlock(
                           title: 'Choose a passphrase',
                           help:
-                              'At least 8 characters. There is no recovery.',
+                              'At least 8 characters. Tap the eye icon to verify spelling before saving.',
                           child: TextFormField(
                               controller: passphrase,
-                              obscureText: true,
+                              obscureText: obscureEnable,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enableIMEPersonalizedLearning: false,
+                              autofillHints: null,
+                              inputFormatters: _kPassphraseFormatters,
+                              keyboardType: obscureEnable
+                                  ? TextInputType.text
+                                  : TextInputType.visiblePassword,
+                              spellCheckConfiguration:
+                                  const SpellCheckConfiguration.disabled(),
+                              decoration: InputDecoration(
+                                hintText: 'At least 8 characters',
+                                suffixIcon: IconButton(
+                                  tooltip: obscureEnable
+                                      ? 'Show passphrase'
+                                      : 'Hide passphrase',
+                                  onPressed: () => setState(
+                                      () => obscureEnable = !obscureEnable),
+                                  icon: Icon(
+                                    obscureEnable
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    color: LG.muted,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
                               validator: (v) => (v == null || v.length < 8)
                                   ? 'At least 8 characters'
                                   : null)),
@@ -529,7 +659,20 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                           title: 'Confirm passphrase',
                           child: TextFormField(
                               controller: confirm,
-                              obscureText: true,
+                              obscureText: obscureEnable,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enableIMEPersonalizedLearning: false,
+                              autofillHints: null,
+                              inputFormatters: _kPassphraseFormatters,
+                              keyboardType: obscureEnable
+                                  ? TextInputType.text
+                                  : TextInputType.visiblePassword,
+                              spellCheckConfiguration:
+                                  const SpellCheckConfiguration.disabled(),
+                              decoration: const InputDecoration(
+                                hintText: 'Re-enter passphrase',
+                              ),
                               validator: (v) => (v == null || v.length < 8)
                                   ? 'At least 8 characters'
                                   : null)),
@@ -546,9 +689,34 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                           'Verify your passphrase once more to allow biometrics to unlock the vault on this device.',
                       child: TextFormField(
                           controller: biometricPassphrase,
-                          obscureText: true,
-                          decoration:
-                              const InputDecoration(hintText: 'Current passphrase'))),
+                          obscureText: obscureBio,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          enableIMEPersonalizedLearning: false,
+                          autofillHints: null,
+                          inputFormatters: _kPassphraseFormatters,
+                          keyboardType: obscureBio
+                              ? TextInputType.text
+                              : TextInputType.visiblePassword,
+                          spellCheckConfiguration:
+                              const SpellCheckConfiguration.disabled(),
+                          decoration: InputDecoration(
+                            hintText: 'Current passphrase',
+                            suffixIcon: IconButton(
+                              tooltip: obscureBio
+                                  ? 'Show passphrase'
+                                  : 'Hide passphrase',
+                              onPressed: () =>
+                                  setState(() => obscureBio = !obscureBio),
+                              icon: Icon(
+                                obscureBio
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                color: LG.muted,
+                                size: 20,
+                              ),
+                            ),
+                          ))),
                   OutlinedButton.icon(
                       onPressed: working ? null : _linkBiometric,
                       icon: const Icon(Icons.fingerprint),
@@ -580,9 +748,35 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                 FormFieldBlock(
                   title: 'Current passphrase',
                   child: TextFormField(
-                    controller: passphrase,
-                    obscureText: true,
-                    decoration: const InputDecoration(hintText: 'Current passphrase'),
+                    controller: currentPassphrase,
+                    obscureText: obscureChange,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    autofillHints: null,
+                    inputFormatters: _kPassphraseFormatters,
+                    keyboardType: obscureChange
+                        ? TextInputType.text
+                        : TextInputType.visiblePassword,
+                    spellCheckConfiguration:
+                        const SpellCheckConfiguration.disabled(),
+                    decoration: InputDecoration(
+                      hintText: 'Current passphrase',
+                      suffixIcon: IconButton(
+                        tooltip: obscureChange
+                            ? 'Show passphrases'
+                            : 'Hide passphrases',
+                        onPressed: () =>
+                            setState(() => obscureChange = !obscureChange),
+                        icon: Icon(
+                          obscureChange
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          color: LG.muted,
+                          size: 20,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 FormFieldBlock(
@@ -590,7 +784,17 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                   help: 'Re-encrypts your portfolio and all attachments in place.',
                   child: TextFormField(
                     controller: newPassphrase,
-                    obscureText: true,
+                    obscureText: obscureChange,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    autofillHints: null,
+                    inputFormatters: _kPassphraseFormatters,
+                    keyboardType: obscureChange
+                        ? TextInputType.text
+                        : TextInputType.visiblePassword,
+                    spellCheckConfiguration:
+                        const SpellCheckConfiguration.disabled(),
                     decoration: const InputDecoration(hintText: 'At least 8 characters'),
                   ),
                 ),
@@ -598,7 +802,17 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
                   title: 'Confirm new passphrase',
                   child: TextFormField(
                     controller: confirmNewPassphrase,
-                    obscureText: true,
+                    obscureText: obscureChange,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    autofillHints: null,
+                    inputFormatters: _kPassphraseFormatters,
+                    keyboardType: obscureChange
+                        ? TextInputType.text
+                        : TextInputType.visiblePassword,
+                    spellCheckConfiguration:
+                        const SpellCheckConfiguration.disabled(),
                   ),
                 ),
                 OutlinedButton(

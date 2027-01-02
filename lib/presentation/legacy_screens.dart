@@ -14,12 +14,14 @@ import '../data/remote_sync.dart';
 import '../data/report_generator.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
+import 'account_screens.dart';
 import 'analysis_screens.dart';
 import 'app_lock_screen.dart';
 import 'attachments_block.dart';
 import 'components.dart';
 import 'detail_screens.dart';
 import 'forms.dart';
+import 'onboarding_screens.dart';
 import 'online_privacy_screen.dart';
 import 'online_scope.dart';
 import 'report_actions.dart';
@@ -1094,11 +1096,83 @@ class _ProfileScreenState extends State<ProfileScreen> {
     Builder(builder:(context){
       final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
       final encOn=widget.store.vault.hasPassphrase;
-      return SoftCard(child:Column(children:[
-        InfoLabel(label:'Account mode',value:hasOnline?'Online E2E sync enabled':'On-device vault'),
-        InfoLabel(label:'Local encryption',value:encOn?'AES-GCM 256 active':'Unencrypted'),
-        InfoLabel(label:'Cloud sync',value:hasOnline?'Configured':'Local-only'),
-      ]));
+      final demo=widget.store.isDemoMode;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SoftCard(child:Column(children:[
+            InfoLabel(label:'Account mode',value:demo?'Sample demo mode':(hasOnline?'Online E2E sync enabled':'Private on-device vault')),
+            InfoLabel(label:'Local encryption',value:encOn?'AES-GCM 256 active':'Unencrypted'),
+            InfoLabel(label:'Cloud sync',value:hasOnline?'Configured':'Local-only'),
+          ])),
+          const SizedBox(height: 16),
+          SoftCard(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => PortfolioSetupScreen(
+                store: widget.store,
+                clearExistingData: true,
+              ),
+            )),
+            child: Row(children: [
+              Icon(
+                demo ? Icons.person_add_alt_1_outlined : Icons.restart_alt,
+                color: demo ? LG.goldDeep : LG.navy,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      demo
+                          ? 'Exit demo & create real account'
+                          : 'Start a fresh empty portfolio',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: LG.navy,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      demo
+                          ? 'Removes sample data and creates your real portfolio starting from UGX 0.'
+                          : 'Clears local data on this device and sets up a brand-new portfolio from UGX 0.',
+                      style: const TextStyle(color: LG.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: LG.muted, size: 18),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => runSignOut(context, widget.store),
+                  icon: const Icon(Icons.logout_rounded, size: 17),
+                  label: const Text('Sign out'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: LG.negative,
+                    side: const BorderSide(color: LG.negative),
+                  ),
+                  onPressed: () => runLocalReset(context, widget.store),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                  label: const Text('Reset to 0'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
     }),
   ]);
 }

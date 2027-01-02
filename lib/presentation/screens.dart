@@ -15,6 +15,7 @@ import 'analysis_screens.dart';
 import 'attachments_block.dart';
 import 'detail_screens.dart';
 import 'expenses_screen.dart';
+import 'onboarding_screens.dart';
 import 'online_scope.dart';
 import 'report_actions.dart';
 import 'security_screens.dart';
@@ -135,6 +136,62 @@ class _HomeScreenState extends State<HomeScreen> {
               .textTheme
               .displaySmall
               ?.copyWith(height: 1.05)),
+      if (store.isDemoMode) ...[
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: LG.goldSoft,
+            borderRadius: BorderRadius.circular(LG.r),
+            border: Border.all(color: LG.goldLine),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(children: [
+                Icon(Icons.science_outlined, color: LG.goldDeep, size: 18),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Demo mode active (sample balances)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: LG.navy,
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              const Text(
+                'Exit demo mode to clear sample records and start your real portfolio from UGX 0.',
+                style: TextStyle(fontSize: 12, color: LG.muted, height: 1.4),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: LG.navy,
+                    foregroundColor: LG.white,
+                    minimumSize: const Size.fromHeight(40),
+                  ),
+                  onPressed: () => push(
+                    context,
+                    PortfolioSetupScreen(
+                      store: store,
+                      clearExistingData: true,
+                    ),
+                  ),
+                  icon: const Icon(Icons.person_add_alt_1_outlined,
+                      size: 17, color: LG.goldLight),
+                  label: const Text('Exit demo & create real account'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
       const SizedBox(height: 22),
       _NetWorthHero(
         netWorth: _formatMoney(total.netWorth),
@@ -1712,13 +1769,43 @@ class MoreScreen extends StatelessWidget {
   @override Widget build(BuildContext context)=>paddedBody([
     const SizedBox(height:8),const PageHeading('More',subtitle:'Your wealth records, plans and preferences.'),
     SoftCard(onTap:()=>push(context,ProfileScreen(store:store)),child:Row(children:[
-      CircleAvatar(backgroundColor:LG.sageSoft,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
-        style:const TextStyle(fontWeight:FontWeight.w800,color:LG.sage))),
+      CircleAvatar(backgroundColor:store.isDemoMode?LG.goldSoft:LG.sageSoft,child:Text(store.state.ownerName.isEmpty?'LG':store.state.ownerName.substring(0,1).toUpperCase(),
+        style:TextStyle(fontWeight:FontWeight.w800,color:store.isDemoMode?LG.goldDeep:LG.sage))),
       const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(store.state.ownerName.isEmpty?'Private portfolio':store.state.ownerName,style:const TextStyle(fontWeight:FontWeight.w800)),
-        const SizedBox(height:4),Text(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio',style:const TextStyle(color:LG.muted,fontSize:12))])),
+        const SizedBox(height:4),Text(store.isDemoMode?'Sample demo mode · Tap to create real account':(OnlineScope.maybeOf(context)?.sync!=null?'E2E encrypted portfolio':'On-device portfolio'),style:TextStyle(color:store.isDemoMode?LG.goldDeep:LG.muted,fontSize:12,fontWeight:store.isDemoMode?FontWeight.w600:FontWeight.w400))])),
       const Icon(Icons.chevron_right,color:LG.muted),
     ])),
+    if (store.isDemoMode) ...[
+      const SizedBox(height: 12),
+      SoftCard(
+        onTap: () => push(
+          context,
+          PortfolioSetupScreen(store: store, clearExistingData: true),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: const Row(children: [
+          Icon(Icons.person_add_alt_1_outlined, color: LG.goldDeep, size: 20),
+          SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Exit demo & create real account',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: LG.navy)),
+                SizedBox(height: 2),
+                Text('Clear sample records and start fresh from UGX 0',
+                    style: TextStyle(color: LG.muted, fontSize: 12)),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, color: LG.muted, size: 18),
+        ]),
+      ),
+    ],
     const SizedBox(height:22),const SectionTitle('Your financial position'),
     SoftCard(child:Column(children:[
       _moreItem(context,Icons.search_rounded,'Search portfolio',PortfolioSearchScreen(store:store)),
@@ -1765,6 +1852,30 @@ class MoreScreen extends StatelessWidget {
       const Divider(),_moreItem(context,Icons.settings_outlined,'Settings & data export',SettingsScreen(store:store)),
       const Divider(),_moreItem(context,Icons.help_outline,'Help',const HelpCenterScreen()),
       const Divider(),_moreItem(context,Icons.info_outline,'About LonyoGang',const AboutScreen()),
+      const Divider(),
+      ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.logout_rounded, color: LG.navy, size: 20),
+        title: const Text('Sign out',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        trailing: const Icon(Icons.chevron_right, color: LG.muted, size: 18),
+        onTap: () => runSignOut(context, store),
+      ),
+      const Divider(),
+      ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.delete_sweep_outlined,
+            color: LG.negative, size: 20),
+        title: const Text('Reset database to 0',
+            style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                color: LG.negative)),
+        trailing: const Icon(Icons.chevron_right, color: LG.muted, size: 18),
+        onTap: () => runLocalReset(context, store),
+      ),
     ])),const SizedBox(height:18),const PrivacyBanner(),
   ]);
   Widget _moreItem(BuildContext context,IconData icon,String name,Widget target)=>ListTile(

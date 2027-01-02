@@ -15,6 +15,7 @@ import 'account_screens.dart';
 import 'attachments_block.dart';
 import 'bank_providers_screen.dart';
 import 'components.dart';
+import 'onboarding_screens.dart';
 import 'online_scope.dart';
 import 'wealth_screens.dart';
 import 'widgets.dart';
@@ -2670,6 +2671,10 @@ class SettingsScreen extends StatelessWidget {
       const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.download_outlined,color:LG.navy),
       title:const Text('Import portfolio JSON'),subtitle:const Text('Pick a .json backup file or paste JSON'),
       trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:()=>_import(context,store)),
+      const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.person_add_alt_1_outlined,color:LG.goldDeep),
+      title:Text(store.isDemoMode?'Exit demo & create real account':'Start fresh empty portfolio (UGX 0)'),
+      subtitle:Text(store.isDemoMode?'Clear sample data and set up your real portfolio from 0':'Erase local entries and begin a brand-new portfolio from 0'),
+      trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:()=>push(context,PortfolioSetupScreen(store:store,clearExistingData:true))),
       const Divider(),ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.science_outlined,color:LG.sage),
       title:const Text('Load demo portfolio'),subtitle:const Text('Replaces local records with sample SRS data'),
       trailing:const Icon(Icons.chevron_right,color:LG.muted),onTap:()async{
@@ -2696,9 +2701,16 @@ class SettingsScreen extends StatelessWidget {
         onTap:()=>push(context,DataSyncStatusScreen(store:store))),
       const Divider(),
       ListTile(contentPadding:EdgeInsets.zero,
-        leading:const Icon(Icons.restart_alt,color:LG.negative),
-        title:const Text('Reset portfolio',style:TextStyle(color:LG.negative,fontWeight:FontWeight.w800)),
-        subtitle:const Text('Remove every local record, attachment and passphrase'),
+        leading:const Icon(Icons.logout_rounded,color:LG.navy),
+        title:const Text('Sign out & lock',style:TextStyle(fontWeight:FontWeight.w700)),
+        subtitle:const Text('End online session and lock vault without deleting local data'),
+        trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        onTap:()=>runSignOut(context,store)),
+      const Divider(),
+      ListTile(contentPadding:EdgeInsets.zero,
+        leading:const Icon(Icons.delete_sweep_outlined,color:LG.negative),
+        title:const Text('Reset database to 0',style:TextStyle(color:LG.negative,fontWeight:FontWeight.w800)),
+        subtitle:const Text('Sign out and remove every local record, attachment, PIN and passphrase'),
         onTap:()=>runLocalReset(context,store)),
     ])),
     // Bank aggregation is purely an online surface; only show the entry
@@ -2725,7 +2737,7 @@ class SettingsScreen extends StatelessWidget {
       final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
       return SoftCard(child:Column(children:[
         const InfoLabel(label:'App',value:'LonyoGang Heritage'),
-        const InfoLabel(label:'Version',value:'0.5.2'),
+        const InfoLabel(label:'Version',value:'0.5.4'),
         const InfoLabel(label:'Default currency',value:'UGX'),
         InfoLabel(label:'Cloud synchronization',value:hasOnline?'Configured (E2E encrypted)':'Local-only mode'),
         const InfoLabel(label:'Encrypted local storage',value:'User-configurable (AES-GCM 256)'),

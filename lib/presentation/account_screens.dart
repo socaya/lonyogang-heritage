@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/portfolio_store.dart';
 import '../data/remote_sync.dart';
 import '../data/resource_hydrator.dart';
@@ -89,7 +90,7 @@ class DataSyncStatusScreen extends StatelessWidget {
                   const Divider(),
                   InfoLabel(
                       label: 'Demo data loaded',
-                      value: store.isDemo ? 'Yes' : 'No'),
+                      value: store.isDemoMode ? 'Yes' : 'No'),
                   const Divider(),
                   InfoLabel(
                       label: 'Last saved',
@@ -464,19 +465,123 @@ class _ResourceHydrateCtaState extends State<_ResourceHydrateCta> {
   }
 }
 
+/// Presents a clean Sign Out sheet offering either:
+/// - **Sign out & lock**: revokes any online session and locks the local vault
+///   / App Lock without erasing local data.
+/// - **Sign out & reset database to 0**: signs out and erases every local
+///   record, attachment, passphrase, and PIN so the app starts cleanly at 0.
+Future<void> runSignOut(BuildContext context, PortfolioStore store) async {
+  final scope = OnlineScope.maybeOf(context);
+  final appLockScope = AppLockScope.scopeOf(context);
+  final appLock = appLockScope?.notifier;
+  final hasLock = (appLock?.isEnabled ?? false) || store.vault.hasPassphrase;
+
+  final choice = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: LG.white,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Sign out', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              hasLock
+                  ? 'Sign out of online sync and lock this device, or reset the local database to 0.'
+                  : 'Clear any online session or erase all local records to reset this database to 0.',
+              style: const TextStyle(fontSize: 12.5, color: LG.muted),
+            ),
+            const SizedBox(height: 14),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.logout_rounded,
+                  color: LG.navy, size: 20),
+              title: Text(
+                hasLock ? 'Sign out & lock app' : 'Sign out of online session',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                hasLock
+                    ? 'Keeps your local portfolio safe and locks the screen immediately'
+                    : 'Clears online credentials while keeping your local portfolio',
+                style: const TextStyle(fontSize: 12, color: LG.muted),
+              ),
+              onTap: () => Navigator.pop(ctx, 'lock'),
+            ),
+            const Divider(),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.delete_sweep_outlined,
+                  color: LG.negative, size: 20),
+              title: const Text(
+                'Sign out & reset database to 0',
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, color: LG.negative),
+              ),
+              subtitle: const Text(
+                'Clears online session and erases all local records, attachments, PIN & encryption',
+                style: TextStyle(fontSize: 12, color: LG.muted),
+              ),
+              onTap: () => Navigator.pop(ctx, 'reset'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+  if (choice == 'reset') {
+    await runLocalReset(context, store);
+    return;
+  }
+
+  // Sign out online session (if connected) and lock app/vault.
+  if (scope != null) {
+    await scope.credentials.clear();
+    await scope.sync?.wipeLocalCredentials();
+  }
+  await store.outbox?.clear();
+
+  if (appLockScope?.onLockNow != null && hasLock) {
+    await appLockScope!.onLockNow!(reason: LockReason.manual);
+  } else {
+    appLock?.lock(reason: LockReason.manual);
+    await store.lockVault();
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text(hasLock
+        ? 'Signed out and locked.'
+        : 'Signed out of online session. Enable PIN or encryption in More to lock the app.'),
+  ));
+}
+
 Future<void> runLocalReset(BuildContext context, PortfolioStore store) async {
   final confirmed = await confirmActionSheet(
     context,
-    title: 'Reset local portfolio?',
+    title: 'Reset database to 0?',
     consequence:
-        'Every asset, liability, ledger entry, expense, valuation, schedule, document record and encrypted attachment on this device will be removed. Encryption will be turned off. An unencrypted JSON export can be imported again afterwards. This cannot be undone.',
-    confirmLabel: 'Reset everything',
+        'Signs out of any online session and permanently removes every asset, liability, transaction, expense, valuation, schedule, document record, encrypted attachment, vault passphrase, and App Lock PIN on this device. Your database will reset cleanly to UGX 0. This cannot be undone.',
+    confirmLabel: 'Reset database to 0',
   );
-  if (!confirmed) return;
+  if (!confirmed || !context.mounted) return;
+  final scope = OnlineScope.maybeOf(context);
+  final appLock = AppLockScope.maybeOf(context);
+  if (scope != null) {
+    await scope.credentials.clear();
+    await scope.sync?.wipeLocalCredentials();
+  }
   await store.resetLocal();
+  await appLock?.resetAll();
   if (!context.mounted) return;
   Navigator.of(context).popUntil((r) => r.isFirst);
   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
       content: Text(
-          'Local portfolio reset. You can start over or import a JSON export.')));
+          'Database reset to 0 and signed out. Create a fresh portfolio or import a backup.')));
 }
