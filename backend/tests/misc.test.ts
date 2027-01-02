@@ -87,9 +87,13 @@ describe('Recovery service', () => {
       headers: { authorization: `Bearer ${accessToken}` },
     });
     expect(redeem.statusCode).toBe(200);
-    const { serverShare } = redeem.json<{ serverShare: string }>();
+    const { serverShare, wrapKey: redeemedWrapKey } = redeem.json<{
+      serverShare: string;
+      wrapKey: string;
+    }>();
     const reconstructed = RecoveryService.combine([deviceShare, serverShare]);
     expect(reconstructed.equals(Buffer.from(wrapKey, 'base64'))).toBe(true);
+    expect(redeemedWrapKey).toBe(wrapKey);
   });
 
   it('rejects a mismatched printable share and audits the failure', async () => {

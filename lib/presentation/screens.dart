@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/portfolio_store.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
+import 'app_lock_screen.dart';
 import 'widgets.dart';
 import 'forms.dart';
 import 'wealth_screens.dart';
@@ -58,6 +60,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ? 'there'
         : store.state.ownerName.split(' ').first;
     final alertCount = buildLocalAlerts(store.state, DateTime.now()).length;
+    final appLock = AppLockScope.maybeOf(context);
+    final lockConfigured =
+        (appLock?.isEnabled ?? false) || store.vault.hasPassphrase;
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
@@ -76,6 +81,31 @@ class _HomeScreenState extends State<HomeScreen> {
       Row(children: [
         const BrandMark(height: 32),
         const Spacer(),
+        IconButton(
+            tooltip: lockConfigured ? 'Lock app now' : 'Set up PIN & biometrics',
+            onPressed: () async {
+              HapticFeedback.selectionClick();
+              if (lockConfigured) {
+                final lockNow = AppLockScope.scopeOf(context)?.onLockNow;
+                if (lockNow != null) {
+                  await lockNow(reason: LockReason.manual);
+                } else {
+                  appLock?.lock(reason: LockReason.manual);
+                  await store.lockVault();
+                }
+              } else if (appLock != null) {
+                push(context, AppLockSetupScreen(appLock: appLock));
+              } else {
+                push(context, EncryptionSetupScreen(store: store));
+              }
+            },
+            icon: Icon(
+              lockConfigured
+                  ? Icons.lock_outline_rounded
+                  : Icons.lock_open_rounded,
+              color: lockConfigured ? LG.navy : LG.negative,
+              size: 21,
+            )),
         IconButton(
             tooltip: 'Search',
             onPressed: () =>
@@ -160,6 +190,33 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () =>
                     push(context, DataSyncStatusScreen(store: store)))),
       ]),
+      if (appLock != null && !lockConfigured) ...[
+        const SizedBox(height: 14),
+        SoftCard(
+          onTap: () => push(context, AppLockSetupScreen(appLock: appLock)),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: const Row(children: [
+            Icon(Icons.gpp_maybe_outlined, color: LG.negative, size: 20),
+            SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('App lock is off',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                          color: LG.navy)),
+                  SizedBox(height: 2),
+                  Text('Set up 6-digit PIN, biometrics & idle auto-lock',
+                      style: TextStyle(color: LG.muted, fontSize: 12)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: LG.muted, size: 18),
+          ]),
+        ),
+      ],
       const SizedBox(height: 24),
       SectionTitle('Wealth composition',
           action: TextButton(
@@ -255,7 +312,16 @@ class _NetWorthHero extends StatelessWidget {
                 constraints: const BoxConstraints(),
               ),
             ]),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            Container(
+              width: 32,
+              height: 2,
+              decoration: BoxDecoration(
+                color: LG.gold,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+            const SizedBox(height: 10),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
@@ -417,20 +483,25 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   _PortfolioSort sort = _PortfolioSort.valueDesc;
   @override
   Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final rates = widget.store.state.fxRates;
+    int ugxValue(WealthAsset a) =>
+        convertToUgx(a.attributableUgx, a.currency, now, rates) ??
+        a.attributableUgx;
     final assets = widget.store.state.assets
         .where((x) =>
             !x.archived && (filter == null || x.kind == filter))
         .toList();
     switch (sort) {
       case _PortfolioSort.valueDesc:
-        assets.sort((a, b) => b.attributableUgx.compareTo(a.attributableUgx));
+        assets.sort((a, b) => ugxValue(b).compareTo(ugxValue(a)));
       case _PortfolioSort.nameAsc:
         assets.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       case _PortfolioSort.dateDesc:
         assets.sort((a, b) => b.valuedAt.compareTo(a.valuedAt));
     }
     final filteredTotal =
-        assets.fold<int>(0, (sum, a) => sum + a.attributableUgx);
+        assets.fold<int>(0, (sum, a) => sum + ugxValue(a));
     return RefreshIndicator(
       color: LG.gold,
       backgroundColor: LG.white,
@@ -614,11 +685,26 @@ class AssetDetails extends StatelessWidget {
                       Pill(current.status.name),
                     ]),
                     const SizedBox(height: 8),
-                    Text(LG.money(current.attributableUgx),
+                    Text(LG.moneyIn(current.attributableUgx, current.currency),
                         style: Theme.of(context)
                             .textTheme
                             .headlineMedium
                             ?.copyWith(fontFeatures: LG.tabular)),
+                    if (current.unrealizedGainUgx != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${current.unrealizedGainUgx! >= 0 ? '+' : ''}${LG.moneyIn(current.unrealizedGainUgx!, current.currency)}'
+                        ' (${current.unrealizedGainPct! >= 0 ? '+' : ''}${current.unrealizedGainPct!.toStringAsFixed(1)}% vs cost)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: LG.tabular,
+                          color: current.unrealizedGainUgx! >= 0
+                              ? LG.positive
+                              : LG.negative,
+                        ),
+                      ),
+                    ],
                   ])),
           const SizedBox(height: 16),
           SoftCard(
@@ -631,14 +717,23 @@ class AssetDetails extends StatelessWidget {
                     : current.category),
             InfoLabel(
                 label: 'Full estimated / stated value',
-                value: LG.money(current.valueUgx)),
+                value: LG.moneyIn(current.valueUgx, current.currency)),
             InfoLabel(
                 label: 'Economic ownership',
                 value: '${(current.ownershipBps / 100).toStringAsFixed(2)}%'),
             InfoLabel(label: 'Valuation as of', value: LG.date(current.valuedAt)),
-            InfoLabel(label: 'Recorded value source', value: current.status.name),
+            InfoLabel(
+                label: 'Recorded value source',
+                value: switch (current.status) {
+                  RecordStatus.estimated => 'Estimated',
+                  RecordStatus.userEntered => 'User-entered',
+                  RecordStatus.verified => 'Verified',
+                  RecordStatus.stale => 'Stale',
+                }),
             if (current.costUgx > 0)
-              InfoLabel(label: 'Original cost', value: LG.money(current.costUgx)),
+              InfoLabel(
+                  label: 'Original cost',
+                  value: LG.moneyIn(current.costUgx, current.currency)),
             if (current.institution.isNotEmpty)
               InfoLabel(label: 'Institution', value: current.institution),
             if (current.accountNumber.isNotEmpty)
@@ -646,6 +741,199 @@ class AssetDetails extends StatelessWidget {
             if (current.location.isNotEmpty)
               InfoLabel(label: 'Location', value: current.location),
           ])),
+          if (current.kind == AssetKind.investment &&
+              (current.ticker.isNotEmpty ||
+                  current.units != null ||
+                  current.unitPriceUgx != null ||
+                  current.maturityDate != null ||
+                  current.dividendYieldBps > 0 ||
+                  current.riskProfile.isNotEmpty ||
+                  current.interestRateBps > 0)) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Investment profile'),
+            SoftCard(
+              child: Column(children: [
+                if (current.ticker.isNotEmpty)
+                  InfoLabel(label: 'Ticker / ISIN', value: current.ticker),
+                if (current.units != null)
+                  InfoLabel(
+                      label: 'Units / shares',
+                      value: ExpenseRecord.formatQty(current.units!)),
+                if (current.unitPriceUgx != null)
+                  InfoLabel(
+                      label: 'Unit price',
+                      value:
+                          LG.moneyIn(current.unitPriceUgx!, current.currency)),
+                if (current.dividendYieldBps > 0)
+                  InfoLabel(
+                      label: 'Expected dividend yield',
+                      value:
+                          '${(current.dividendYieldBps / 100).toStringAsFixed(2)}% p.a.'),
+                if (current.interestFrequency != InterestFrequency.none)
+                  InfoLabel(
+                      label: 'Interest / coupon',
+                      value:
+                          '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
+                if (current.riskProfile.isNotEmpty)
+                  InfoLabel(label: 'Risk profile', value: current.riskProfile),
+                if (current.maturityDate != null)
+                  InfoLabel(
+                      label: 'Maturity date',
+                      value: LG.date(current.maturityDate!)),
+              ]),
+            ),
+          ],
+          if (current.kind == AssetKind.property &&
+              (current.tenureType.isNotEmpty ||
+                  current.titleNumber.isNotEmpty ||
+                  current.landSize.isNotEmpty ||
+                  current.occupancyStatus.isNotEmpty ||
+                  current.monthlyRentUgx != null ||
+                  current.tenantName.isNotEmpty ||
+                  current.leaseExpiryDate != null ||
+                  current.annualPropertyTaxUgx != null)) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Property & title details'),
+            SoftCard(
+              child: Column(children: [
+                if (current.tenureType.isNotEmpty)
+                  InfoLabel(label: 'Land tenure', value: current.tenureType),
+                if (current.titleNumber.isNotEmpty)
+                  InfoLabel(
+                      label: 'Title / Block & Plot',
+                      value: current.titleNumber),
+                if (current.landSize.isNotEmpty)
+                  InfoLabel(label: 'Land / floor area', value: current.landSize),
+                if (current.occupancyStatus.isNotEmpty)
+                  InfoLabel(
+                      label: 'Occupancy', value: current.occupancyStatus),
+                if (current.monthlyRentUgx != null &&
+                    current.monthlyRentUgx! > 0)
+                  InfoLabel(
+                      label: 'Expected monthly rent',
+                      value:
+                          LG.moneyIn(current.monthlyRentUgx!, current.currency)),
+                if (current.grossRentalYieldPct != null)
+                  InfoLabel(
+                      label: 'Gross rental yield',
+                      value:
+                          '${current.grossRentalYieldPct!.toStringAsFixed(2)}% p.a.'),
+                if (current.tenantName.isNotEmpty)
+                  InfoLabel(
+                      label: 'Tenant / manager', value: current.tenantName),
+                if (current.leaseExpiryDate != null)
+                  InfoLabel(
+                      label: 'Lease / tenancy expiry',
+                      value: LG.date(current.leaseExpiryDate!)),
+                if (current.annualPropertyTaxUgx != null &&
+                    current.annualPropertyTaxUgx! > 0)
+                  InfoLabel(
+                      label: 'Annual property rates',
+                      value: LG.moneyIn(
+                          current.annualPropertyTaxUgx!, current.currency)),
+              ]),
+            ),
+          ],
+          if (current.kind == AssetKind.savings &&
+              (current.branchOrChannel.isNotEmpty ||
+                  current.minimumBalanceUgx != null ||
+                  current.maturityDate != null ||
+                  current.isEmergencyFund ||
+                  current.interestRateBps > 0)) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Savings terms'),
+            SoftCard(
+              child: Column(children: [
+                if (current.branchOrChannel.isNotEmpty)
+                  InfoLabel(
+                      label: 'Branch / channel',
+                      value: current.branchOrChannel),
+                if (current.interestFrequency != InterestFrequency.none)
+                  InfoLabel(
+                      label: 'Interest rate',
+                      value:
+                          '${(current.interestRateBps / 100).toStringAsFixed(2)}% (${interestFrequencyLabel(current.interestFrequency)})'),
+                if (current.minimumBalanceUgx != null &&
+                    current.minimumBalanceUgx! > 0)
+                  InfoLabel(
+                      label: 'Minimum / locked balance',
+                      value: LG.moneyIn(
+                          current.minimumBalanceUgx!, current.currency)),
+                if (current.maturityDate != null)
+                  InfoLabel(
+                      label: 'Maturity date',
+                      value: LG.date(current.maturityDate!)),
+                if (current.isEmergencyFund)
+                  const InfoLabel(
+                      label: 'Emergency reserve', value: 'Yes'),
+              ]),
+            ),
+          ],
+          if (current.kind == AssetKind.other &&
+              (current.makeModelYear.isNotEmpty ||
+                  current.serialOrRegNumber.isNotEmpty ||
+                  current.condition.isNotEmpty ||
+                  current.depreciationRateBps > 0)) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Asset specifications'),
+            SoftCard(
+              child: Column(children: [
+                if (current.makeModelYear.isNotEmpty)
+                  InfoLabel(
+                      label: 'Make / model / year',
+                      value: current.makeModelYear),
+                if (current.serialOrRegNumber.isNotEmpty)
+                  InfoLabel(
+                      label: 'Reg / serial / VIN',
+                      value: current.serialOrRegNumber),
+                if (current.condition.isNotEmpty)
+                  InfoLabel(label: 'Condition', value: current.condition),
+                if (current.depreciationRateBps > 0)
+                  InfoLabel(
+                      label: 'Annual depreciation',
+                      value:
+                          '${(current.depreciationRateBps / 100).toStringAsFixed(2)}% p.a.'),
+              ]),
+            ),
+          ],
+          if (current.acquiredAt != null ||
+              current.liquidity.isNotEmpty ||
+              current.coOwners.isNotEmpty ||
+              current.custodianContact.isNotEmpty ||
+              (current.insuredValueUgx != null &&
+                  current.insuredValueUgx! > 0) ||
+              current.insurancePolicyRef.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionTitle('Ownership, insurance & custody'),
+            SoftCard(
+              child: Column(children: [
+                if (current.acquiredAt != null)
+                  InfoLabel(
+                      label: 'Acquired on',
+                      value: LG.date(current.acquiredAt!)),
+                if (current.liquidity.isNotEmpty)
+                  InfoLabel(label: 'Liquidity', value: current.liquidity),
+                if (current.coOwners.isNotEmpty)
+                  InfoLabel(
+                      label: 'Co-owners / joint holders',
+                      value: current.coOwners),
+                if (current.custodianContact.isNotEmpty)
+                  InfoLabel(
+                      label: 'Custodian / advisor',
+                      value: current.custodianContact),
+                if (current.insuredValueUgx != null &&
+                    current.insuredValueUgx! > 0)
+                  InfoLabel(
+                      label: 'Insured value',
+                      value: LG.moneyIn(
+                          current.insuredValueUgx!, current.currency)),
+                if (current.insurancePolicyRef.isNotEmpty)
+                  InfoLabel(
+                      label: 'Insurance policy ref',
+                      value: current.insurancePolicyRef),
+              ]),
+            ),
+          ],
           if (current.kind == AssetKind.property) ...[
             const SizedBox(height: 18),
             const SectionTitle('Property equity'),
@@ -1146,7 +1434,10 @@ class ReportsScreen extends StatelessWidget {
           const SizedBox(width:4),
           const InfoHint(title:'Net worth basis',message:'Based on current user-entered and estimated values recorded in your portfolio.',color:LG.onDarkMuted,size:14),
         ]),
-        const SizedBox(height:8),Text(LG.money(total.netWorth),style:LG.financialHero(size:28)),
+        const SizedBox(height:8),
+        Container(width:28,height:2,color:LG.gold),
+        const SizedBox(height:8),
+        Text(LG.money(total.netWorth),style:LG.financialHero(size:28)),
       ])),
       const SizedBox(height:12),
       ReportContextBar(store:store,kind:ReportKind.fullWealth),
@@ -1233,7 +1524,14 @@ class ReturnsList extends StatelessWidget {
             child:Row(children:[Expanded(child:Text(rows[i].$1.name,
               style:const TextStyle(fontWeight:FontWeight.w600,fontSize:14))),
               Text('TWR ${fmt(rows[i].$2.twr)}  ·  XIRR ${fmt(rows[i].$2.xirr)}',
-                style:LG.financialCell(size:12.5)),
+                style:LG.financialCell(
+                  size:12.5,
+                  color: (rows[i].$2.twr ?? rows[i].$2.xirr ?? 0) > 0
+                      ? LG.positive
+                      : ((rows[i].$2.twr ?? rows[i].$2.xirr ?? 0) < 0
+                          ? LG.negative
+                          : LG.ink),
+                )),
               const SizedBox(width:6),
               const Icon(Icons.chevron_right,color:LG.muted,size:18)]))),
         if(i<rows.length-1)const Divider(),
@@ -1361,9 +1659,38 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 Column(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      Text(LG.money(e.amountUgx, compact: true),
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w800)),
+                                      () {
+                                        final isOutflow = [
+                                          EventKind.withdrawal,
+                                          EventKind.expense,
+                                          EventKind.fee,
+                                          EventKind.tax,
+                                        ].contains(e.kind);
+                                        final isInflow = [
+                                          EventKind.dividend,
+                                          EventKind.interest,
+                                          EventKind.rent,
+                                          EventKind.contribution,
+                                        ].contains(e.kind);
+                                        final prefix = isOutflow
+                                            ? '- '
+                                            : (isInflow ? '+ ' : '');
+                                        final color = reversed
+                                            ? LG.muted
+                                            : (isOutflow
+                                                ? LG.negative
+                                                : (isInflow
+                                                    ? LG.positive
+                                                    : LG.navy));
+                                        return Text(
+                                          '$prefix${LG.money(e.amountUgx, compact: true)}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            color: color,
+                                            fontFeatures: LG.tabular,
+                                          ),
+                                        );
+                                      }(),
                                       const SizedBox(height: 4),
                                       const Icon(Icons.chevron_right,
                                           color: LG.muted, size: 18),
@@ -1418,6 +1745,18 @@ class MoreScreen extends StatelessWidget {
     const SizedBox(height:22),const SectionTitle('Account & support'),
     SoftCard(child:Column(children:[
       _moreItem(context,Icons.person_outline,'Profile',ProfileScreen(store:store)),
+      if (AppLockScope.maybeOf(context) != null) ...[
+        const Divider(),
+        _moreItem(
+          context,
+          Icons.phonelink_lock_outlined,
+          'App lock & auto-logout',
+          AppLockSettingsScreen(
+            store: store,
+            appLock: AppLockScope.maybeOf(context)!,
+          ),
+        ),
+      ],
       const Divider(),_moreItem(context,Icons.shield_outlined,'Security & privacy',SecurityCenterScreen(store:store)),
       const Divider(),_moreItem(context,Icons.lock_outline,'Encryption',EncryptionSetupScreen(store:store)),
       const Divider(),_moreItem(context,Icons.credit_card_outlined,'Subscription & billing',const SubscriptionScreen()),

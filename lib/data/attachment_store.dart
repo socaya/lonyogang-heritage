@@ -34,6 +34,12 @@ class AttachmentStore {
     return dir;
   }
 
+  Future<bool> exists(AttachmentRef ref) async {
+    if (ref.relativePath.isEmpty) return false;
+    final dir = await _dir();
+    return File('${dir.path}/${ref.relativePath}').existsSync();
+  }
+
   Future<AttachmentRef> write({
     required String documentId,
     required List<int> bytes,

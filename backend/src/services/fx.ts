@@ -137,9 +137,15 @@ export class FxService {
   /** Pulls the most recent cached rate for each requested currency so
    *  `/fx/rates` keeps returning data even when the upstream is down. */
   private async staleFallback(currencies: string[], asOfKey: string): Promise<FxRate[]> {
-    const stale = await queryMany<{ currency: string; as_of: Date; ugx_per_unit: string; source: string }>(
+    const stale = await queryMany<{
+      currency: string;
+      as_of: Date;
+      ugx_per_unit: string;
+      ugx_per_unit_micros: string | null;
+      source: string;
+    }>(
       this.db,
-      `select currency, as_of, ugx_per_unit, source
+      `select currency, as_of, ugx_per_unit, ugx_per_unit_micros, source
          from fx_rates_cache
          where currency = any($1) and as_of <= $2
          order by as_of desc`,
@@ -152,6 +158,9 @@ export class FxService {
         currency: row.currency,
         asOf: row.as_of.toISOString().slice(0, 10),
         ugxPerUnit: Number(row.ugx_per_unit),
+        ...(row.ugx_per_unit_micros != null
+          ? { ugxPerUnitMicros: Number(row.ugx_per_unit_micros) }
+          : {}),
         source: `${row.source} (stale fallback)`,
       });
     }
@@ -163,10 +172,11 @@ export class FxService {
       currency: string;
       as_of: Date;
       ugx_per_unit: string;
+      ugx_per_unit_micros: string | null;
       source: string;
     }>(
       this.db,
-      `select currency, as_of, ugx_per_unit, source
+      `select currency, as_of, ugx_per_unit, ugx_per_unit_micros, source
          from fx_rates_cache
          where currency = $1
          order by as_of desc limit 1`,
@@ -177,6 +187,9 @@ export class FxService {
       currency: row.currency,
       asOf: row.as_of.toISOString().slice(0, 10),
       ugxPerUnit: Number(row.ugx_per_unit),
+      ...(row.ugx_per_unit_micros != null
+        ? { ugxPerUnitMicros: Number(row.ugx_per_unit_micros) }
+        : {}),
       source: row.source,
     };
   }
@@ -194,12 +207,17 @@ export class ExchangerateHostProvider implements FxProvider {
 
   async fetchRates(currencies: string[], asOf: Date): Promise<FxRate[]> {
     const dateKey = asOf.toISOString().slice(0, 10);
-    const params = new URLSearchParams({
-      base: 'UGX',
-      symbols: currencies.join(','),
-      ...(this.apiKey ? { access_key: this.apiKey } : {}),
-    });
-    const url = `${this.base}/${dateKey}?${params.toString()}`;
+    const url = this.apiKey
+      ? `${this.base}/historical?${new URLSearchParams({
+          date: dateKey,
+          source: 'UGX',
+          currencies: currencies.join(','),
+          access_key: this.apiKey,
+        }).toString()}`
+      : `${this.base}/${dateKey}?${new URLSearchParams({
+          base: 'UGX',
+          symbols: currencies.join(','),
+        }).toString()}`;
     const { statusCode, body } = await request(url, {
       headersTimeout: 10_000,
       bodyTimeout: 15_000,

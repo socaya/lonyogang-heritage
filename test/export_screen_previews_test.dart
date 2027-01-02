@@ -6,10 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lonyogang_heritage/core/design.dart';
+import 'package:lonyogang_heritage/core/secure_storage.dart';
+import 'package:lonyogang_heritage/data/app_lock.dart';
 import 'package:lonyogang_heritage/data/portfolio_store.dart';
 import 'package:lonyogang_heritage/domain/models.dart';
 import 'package:lonyogang_heritage/presentation/account_screens.dart';
 import 'package:lonyogang_heritage/presentation/analysis_screens.dart';
+import 'package:lonyogang_heritage/presentation/app_lock_screen.dart';
 import 'package:lonyogang_heritage/presentation/detail_screens.dart';
 import 'package:lonyogang_heritage/presentation/expenses_screen.dart';
 import 'package:lonyogang_heritage/presentation/forms.dart';
@@ -99,6 +102,9 @@ void main(){
     final sample=store.state.assets.firstWhere((a)=>a.id=='property-rental');
     const draft=CreateAccountDraft(
       fullName:'Example Owner',email:'owner@example.com',phone:'+256 700 123 456');
+    final previewLock = AppLockService(secureStorage: InMemorySecureKvStore());
+    await tester.runAsync(() => previewLock.setPin('482910'));
+    previewLock.lock(reason: LockReason.idle);
     final pages=<(String,Widget)>[
       ('01-create-account-step-1',const CreateAccountStep1Screen()),
       ('02-create-account-step-2',const CreateAccountStep2Screen(draft:draft)),
@@ -149,6 +155,8 @@ void main(){
       ('40-expense-receipt',ExpenseDetailScreen(store:store,expense:sampleExpense)),
       ('41-new-expense-form',ExpenseForm(store:store)),
       ('42-portfolio',Scaffold(body:PortfolioScreen(store:store))),
+      ('43-app-lock-pin',AppLockScreen(store:store,appLock:previewLock)),
+      ('44-app-lock-settings',AppLockSettingsScreen(store:store,appLock:previewLock)),
     ];
     final dir=Directory('build/ui-previews');
     if(!dir.existsSync())dir.createSync(recursive:true);

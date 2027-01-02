@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/notifications.dart';
 import '../data/ocr_service.dart';
 import '../data/portfolio_store.dart';
@@ -14,6 +15,7 @@ import '../data/report_generator.dart';
 import '../domain/finance.dart';
 import '../domain/models.dart';
 import 'analysis_screens.dart';
+import 'app_lock_screen.dart';
 import 'attachments_block.dart';
 import 'components.dart';
 import 'detail_screens.dart';
@@ -135,7 +137,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       Text(
                         '$expiringSoon',
                         style: TextStyle(
-                          color: expiringSoon > 0 ? LG.goldSoft : LG.white,
+                          color: expiringSoon > 0 ? LG.goldLight : LG.white,
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
                           fontFeatures: LG.tabular,
@@ -1035,17 +1037,17 @@ class NotificationPreferencesScreen extends StatelessWidget {
       SoftCard(child:Column(children:[
         SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Upcoming reminders'),
           subtitle:const Text('Tasks due in the next 30 days'),
-          value:options.upcomingReminders,activeTrackColor:LG.sageSoft,
+          value:options.upcomingReminders,
           onChanged:(v)=>store.updateNotificationOptions(options.copyWith(upcomingReminders:v))),
         const Divider(),
         SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Document expirations'),
           subtitle:const Text('Renewals due within 60 days'),
-          value:options.expiringDocuments,activeTrackColor:LG.sageSoft,
+          value:options.expiringDocuments,
           onChanged:(v)=>store.updateNotificationOptions(options.copyWith(expiringDocuments:v))),
         const Divider(),
         SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Stale asset values'),
           subtitle:const Text('Valuations older than one year'),
-          value:options.staleValuations,activeTrackColor:LG.sageSoft,
+          value:options.staleValuations,
           onChanged:(v)=>store.updateNotificationOptions(options.copyWith(staleValuations:v))),
       ])),const SizedBox(height:18),
       if(store.state.dismissedAlertKeys.isNotEmpty)...[
@@ -1104,38 +1106,83 @@ class _ProfileScreenState extends State<ProfileScreen> {
 class SecurityCenterScreen extends StatelessWidget {
   final PortfolioStore store;
   const SecurityCenterScreen({super.key,required this.store});
-  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:store,builder:(context,_){
-    final encryptionOn=store.vault.hasPassphrase;
-    final biometricLinked=store.vault.hasBiometricStash;
-    return WealthPage(
-      title:'Security & privacy',
-      subtitle:encryptionOn
-        ?'Your vault is encrypted on this device with AES-GCM 256 under a passphrase-derived key.'
-        :'Your portfolio is currently stored in cleartext on this device. Enable a passphrase under Encryption to protect it.',
-      children:[
-      const SectionTitle('Security readiness'),
-      SoftCard(child:Column(children:[
-        InfoLabel(label:'Passphrase lock',
-          value:encryptionOn?'Enabled':'Not set',
-          valueColor:encryptionOn?LG.navy:LG.muted),
-        InfoLabel(label:'Biometric unlock',
-          value:biometricLinked?'Linked':'Not linked',
-          valueColor:biometricLinked?LG.navy:LG.muted),
-        const InfoLabel(label:'Encryption algorithm',value:'AES-GCM 256'),
-        const InfoLabel(label:'Key derivation',value:'PBKDF2-HMAC-SHA256 · 120,000 rounds'),
-        Builder(builder:(context){
-          final hasOnline=OnlineScope.maybeOf(context)?.sync!=null;
-          return Column(children:[
-            InfoLabel(label:'Cloud backup',value:hasOnline?'Optional E2E sync':'Not connected'),
-            InfoLabel(label:'Multi-device sync',value:hasOnline?'Available':'Not connected'),
-          ]);
-        }),
-        const InfoLabel(label:'Data import / export',value:'Manual JSON (unencrypted)'),
-      ])),
-      const SizedBox(height:18),
-      ElevatedButton.icon(onPressed:()=>openWealthPage(context,EncryptionSetupScreen(store:store)),
-        icon:Icon(encryptionOn?Icons.manage_accounts:Icons.lock),
-        label:Text(encryptionOn?'Manage encryption':'Enable encryption')),
+  @override Widget build(BuildContext context){
+    final appLock = AppLockScope.maybeOf(context);
+    return AnimatedBuilder(
+      animation: appLock == null ? store : Listenable.merge([store, appLock]),
+      builder: (context, _) {
+        final encryptionOn = store.vault.hasPassphrase;
+        final biometricLinked =
+            store.vault.hasBiometricStash || (appLock?.biometricEnabled ?? false);
+        final pinOn = appLock?.hasPin ?? false;
+        return WealthPage(
+          title: 'Security & privacy',
+          subtitle: (pinOn || encryptionOn)
+              ? 'Your app is protected with local authentication, idle auto-lock, and AES-GCM 256 encryption.'
+              : 'No app lock is active yet. Enable a 6-digit PIN, biometrics, and idle auto-lock to protect your portfolio.',
+          children: [
+            const SectionTitle('Security readiness'),
+            SoftCard(child: Column(children: [
+              InfoLabel(
+                label: '6-digit PIN lock',
+                value: pinOn ? 'Enabled' : 'Not set',
+                valueColor: pinOn ? LG.navy : LG.negative,
+              ),
+              InfoLabel(
+                label: 'Biometric unlock',
+                value: biometricLinked ? 'Enabled' : 'Not enabled',
+                valueColor: biometricLinked ? LG.navy : LG.muted,
+              ),
+              if (appLock != null)
+                InfoLabel(
+                  label: 'Auto-lock on idle',
+                  value: appLock.idleTimeout.label,
+                ),
+              InfoLabel(
+                label: 'Passphrase vault',
+                value: encryptionOn ? 'AES-GCM 256' : 'Not set',
+                valueColor: encryptionOn ? LG.navy : LG.muted,
+              ),
+              const InfoLabel(
+                label: 'Key derivation',
+                value: 'PBKDF2-HMAC-SHA256 · 120,000 rounds',
+              ),
+              Builder(builder: (context) {
+                final hasOnline = OnlineScope.maybeOf(context)?.sync != null;
+                return Column(children: [
+                  InfoLabel(
+                      label: 'Cloud backup',
+                      value: hasOnline ? 'Optional E2E sync' : 'Not connected'),
+                  InfoLabel(
+                      label: 'Multi-device sync',
+                      value: hasOnline ? 'Available' : 'Not connected'),
+                ]);
+              }),
+            ])),
+            const SizedBox(height: 18),
+            if (appLock != null) ...[
+              ElevatedButton.icon(
+                onPressed: () => openWealthPage(
+                  context,
+                  AppLockSettingsScreen(store: store, appLock: appLock),
+                ),
+                icon: Icon(pinOn ? Icons.phonelink_lock : Icons.lock_outline),
+                label: Text(
+                  pinOn
+                      ? 'Manage app lock & auto-logout'
+                      : 'Enable PIN, biometrics & auto-lock',
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            OutlinedButton.icon(
+              onPressed: () =>
+                  openWealthPage(context, EncryptionSetupScreen(store: store)),
+              icon: Icon(encryptionOn ? Icons.manage_accounts : Icons.lock),
+              label: Text(encryptionOn
+                  ? 'Manage vault encryption'
+                  : 'Enable vault passphrase'),
+            ),
       const SizedBox(height:10),
       OutlinedButton.icon(onPressed:()=>openWealthPage(context,SettingsScreen(store:store)),
         icon:const Icon(Icons.settings_backup_restore),label:const Text('Data management settings')),
@@ -1166,10 +1213,12 @@ class SecurityCenterScreen extends StatelessWidget {
         ]);
       }),
       const SizedBox(height:18),const Text(
-        'This device is the only place holding your passphrase or derived key — there is no server-side recovery. Keep an unencrypted JSON export in a safe physical location.',
+        'This device is the only place holding your PIN, passphrase, or derived key — there is no server-side recovery. Keep a JSON backup in a safe physical location.',
         style:TextStyle(color:LG.muted,fontSize:12,height:1.55)),
     ]);
-  });
+      },
+    );
+  }
 }
 
 class SubscriptionScreen extends StatefulWidget {

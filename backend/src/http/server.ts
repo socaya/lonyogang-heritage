@@ -203,6 +203,9 @@ export async function buildServer(
         paths: [
           'req.headers.authorization',
           'req.headers.cookie',
+          'req.headers["x-ops-token"]',
+          'req.headers["verif-hash"]',
+          'req.headers["stripe-signature"]',
           '*.password',
           '*.password_hash',
           '*.totp_secret',
@@ -212,6 +215,13 @@ export async function buildServer(
           '*.accessToken',
           '*.wrapped_content_key',
           '*.wrappedContentKey',
+          '*.recoveryWrappedKey',
+          '*.printableShare',
+          '*.serverShare',
+          '*.wrapKey',
+          '*.providerToken',
+          '*.code',
+          '*.token',
         ],
         censor: '[redacted]',
       },
@@ -255,10 +265,20 @@ export async function buildServer(
     max: 180,
     timeWindow: '1 minute',
     allowList: [],
-    // Never key on raw unverified Authorization header (would let an attacker
-    // bypass login/signup rate limits by randomizing a dummy Bearer header).
-    keyGenerator: (req) => {
+    // Cryptographically verify Bearer JWT if present so authenticated users
+    // behind shared mobile carrier CGNAT get independent per-account buckets,
+    // while invalid/randomized headers fall back to IP bucketing.
+    keyGenerator: async (req) => {
       if (req.auth?.accountId) return `acct:${req.auth.accountId}`;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const claims = await deps.identity.tokens.verifyAccess(authHeader.slice(7));
+          if (claims.sub) return `acct:${claims.sub}`;
+        } catch {
+          // Invalid/expired token — fall back to IP bucket.
+        }
+      }
       return `ip:${req.ip}`;
     },
   });
@@ -293,8 +313,14 @@ export async function buildServer(
     });
   });
 
-  // Deep readiness check (DB + KMS + S3). Protected by x-ops-token when set.
+  let lastKmsOkAt = 0;
+
+  // Deep readiness check (DB + KMS + S3). Protected by x-ops-token in production
+  // or whenever OPS_SHARED_SECRET is configured.
   app.get('/healthz/ready', async (req, reply) => {
+    if (config.NODE_ENV === 'production' && !config.OPS_SHARED_SECRET) {
+      return reply.code(503).send({ error: 'ops_not_configured' });
+    }
     if (config.OPS_SHARED_SECRET) {
       const presented = String(req.headers['x-ops-token'] ?? '');
       const expected = Buffer.from(config.OPS_SHARED_SECRET, 'utf8');
@@ -319,8 +345,12 @@ export async function buildServer(
     const kmsTimer = start();
     try {
       if (!options.kms) throw new Error('no kms configured');
-      const probe = await options.kms.seal(Buffer.from('healthcheck'));
-      await options.kms.unseal(probe);
+      // Cache KMS probe for 60s to avoid unnecessary AWS KMS API charges/throttling.
+      if (Date.now() - lastKmsOkAt > 60_000) {
+        const probe = await options.kms.seal(Buffer.from('healthcheck'));
+        await options.kms.unseal(probe);
+        lastKmsOkAt = Date.now();
+      }
       checks['kms'] = { status: 'ok', latencyMs: stop(kmsTimer) };
     } catch (err) {
       checks['kms'] = { status: 'degraded', latencyMs: stop(kmsTimer), error: (err as Error).message };
@@ -359,7 +389,7 @@ export async function buildServer(
     identity: deps.identity,
     db,
   });
-  await registerMiscRoutes(app, { ...deps, db });
+  await registerMiscRoutes(app, { ...deps, db, config });
   await registerResourceRoutes(app, {
     identity: deps.identity,
     resources: deps.resources,

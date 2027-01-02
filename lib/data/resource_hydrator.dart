@@ -66,6 +66,9 @@ class ResourceHydrator {
     int skipped = 0;
     for (final kind in _hydrationOrder) {
       final rows = await remote.listResources(kind, includeDeleted: true);
+      // For ledger_event, apply non-reversals first and defer any failed rows
+      // (such as reversals whose target arrived later in the page) to a second pass.
+      final deferred = <RemoteSyncEventRecord>[];
       for (final row in rows) {
         if (row.isDeleted) {
           // Wrap tombstones in applyingRemote so hydrating a deletion from
@@ -92,14 +95,31 @@ class ResourceHydrator {
           createdAt: row.createdAt,
         );
         try {
-          final applied1 = await reducer.apply(record);
+          final applied1 = await reducer.apply(record, ignoreDeviceEcho: true);
           if (applied1) {
             applied += 1;
           } else {
             skipped += 1;
           }
         } catch (err) {
-          debugPrint('[resource_hydrator] skipped ${row.kind}/${row.id}: $err');
+          if (kind == 'ledger_event') {
+            deferred.add(record);
+          } else {
+            debugPrint('[resource_hydrator] skipped ${row.kind}/${row.id}: $err');
+            skipped += 1;
+          }
+        }
+      }
+      for (final record in deferred) {
+        try {
+          final applied1 = await reducer.apply(record, ignoreDeviceEcho: true);
+          if (applied1) {
+            applied += 1;
+          } else {
+            skipped += 1;
+          }
+        } catch (err) {
+          debugPrint('[resource_hydrator] skipped deferred ${record.id}: $err');
           skipped += 1;
         }
       }
@@ -195,6 +215,10 @@ class ResourceHydrator {
           await store.removeFxRate(currency, asOf);
           return true;
         }
+      case 'alert_dismissal':
+        if (!store.state.dismissedAlertKeys.contains(id)) return false;
+        await store.removeDismissedAlertKey(id);
+        return true;
       default:
         return false;
     }

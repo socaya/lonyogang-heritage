@@ -69,16 +69,114 @@ class WealthAsset {
   /// are.
   final List<AttachmentRef> attachments;
 
-  const WealthAsset({required this.id, required this.name, required this.kind, this.category = '', required this.valueUgx,
+  // ── Common institutional / heritage attributes ───────────────────────────
+  final DateTime? acquiredAt; // Purchase / acquisition date.
+  final String coOwners; // Joint holders / co-owner names.
+  final String liquidity; // Liquid, Semi-liquid, Illiquid, Locked-in.
+  final String custodianContact; // Relationship manager, broker, advocate, caretaker.
+  final int? insuredValueUgx; // Insured sum (property, vehicle, equipment, art).
+  final String insurancePolicyRef; // Policy / certificate reference.
+
+  // ── Investment-specific attributes ───────────────────────────────────────
+  final String ticker; // Ticker / ISIN / Security code (e.g. MTNUG, UG0000001533, VOO).
+  final double? units; // Shares / units / tokens held.
+  final int? unitPriceUgx; // Current price per unit in [currency].
+  final DateTime? maturityDate; // Bond / T-bill / Fixed deposit maturity date.
+  final int dividendYieldBps; // Expected annual dividend / distribution yield in bps.
+  final String riskProfile; // Low, Moderate, Growth, High.
+
+  // ── Property / real-estate-specific attributes ───────────────────────────
+  final String tenureType; // Freehold, Mailo, Leasehold, Customary, Condominium.
+  final String titleNumber; // Certificate of Title / Block & Plot / LRV / FRV.
+  final String landSize; // e.g. "0.25 acres", "50 decimals", "240 sqm".
+  final String occupancyStatus; // Owner-occupied, Rented / tenanted, Vacant, Under development.
+  final int? monthlyRentUgx; // Expected monthly rent in [currency].
+  final String tenantName; // Current tenant or property manager.
+  final DateTime? leaseExpiryDate; // Tenancy or leasehold expiry date.
+  final int? annualPropertyTaxUgx; // Annual KCCA / municipal rates or ground rent.
+
+  // ── Savings-specific attributes ──────────────────────────────────────────
+  final String branchOrChannel; // Bank branch, SACCO branch, or mobile wallet.
+  final int? minimumBalanceUgx; // Minimum required or locked balance.
+  final bool isEmergencyFund; // Designated household emergency reserve.
+
+  // ── Other-asset-specific attributes (Vehicles, Equipment, Collectibles, IP)
+  final String serialOrRegNumber; // Plate number, VIN, chassis, serial, or trademark no.
+  final String makeModelYear; // e.g. "Toyota Land Cruiser Prado 2019".
+  final String condition; // New, Excellent, Good, Fair, Needs repair.
+  final int depreciationRateBps; // Optional annual depreciation rate in bps.
+
+  const WealthAsset({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.category = '',
+    required this.valueUgx,
     this.currency = 'UGX',
-    this.ownershipBps = 10000, this.costUgx = 0, this.institution = '', this.accountNumber = '',
+    this.ownershipBps = 10000,
+    this.costUgx = 0,
+    this.institution = '',
+    this.accountNumber = '',
     this.location = '',
-    this.status = RecordStatus.userEntered, required this.valuedAt, this.notes = '', this.archived = false,
+    this.status = RecordStatus.userEntered,
+    required this.valuedAt,
+    this.notes = '',
+    this.archived = false,
     this.interestFrequency = InterestFrequency.none,
     this.interestRateBps = 0,
-    this.attachments = const []});
+    this.attachments = const [],
+    this.acquiredAt,
+    this.coOwners = '',
+    this.liquidity = '',
+    this.custodianContact = '',
+    this.insuredValueUgx,
+    this.insurancePolicyRef = '',
+    this.ticker = '',
+    this.units,
+    this.unitPriceUgx,
+    this.maturityDate,
+    this.dividendYieldBps = 0,
+    this.riskProfile = '',
+    this.tenureType = '',
+    this.titleNumber = '',
+    this.landSize = '',
+    this.occupancyStatus = '',
+    this.monthlyRentUgx,
+    this.tenantName = '',
+    this.leaseExpiryDate,
+    this.annualPropertyTaxUgx,
+    this.branchOrChannel = '',
+    this.minimumBalanceUgx,
+    this.isEmergencyFund = false,
+    this.serialOrRegNumber = '',
+    this.makeModelYear = '',
+    this.condition = '',
+    this.depreciationRateBps = 0,
+  });
 
   int get attributableUgx => (valueUgx * ownershipBps) ~/ 10000;
+
+  /// Unrealized gain or loss when acquisition cost is recorded.
+  int? get unrealizedGainUgx => costUgx > 0 ? valueUgx - costUgx : null;
+
+  double? get unrealizedGainPct =>
+      costUgx > 0 ? ((valueUgx - costUgx) / costUgx) * 100 : null;
+
+  /// Annualized gross rental yield (%) for income-producing properties.
+  double? get grossRentalYieldPct =>
+      (monthlyRentUgx != null && monthlyRentUgx! > 0 && valueUgx > 0)
+          ? ((monthlyRentUgx! * 12) / valueUgx) * 100
+          : null;
+
+  /// Best concise identifier for register tables & exports (ticker, title no.,
+  /// reg/serial no., or account reference).
+  String get primaryIdentifier {
+    if (ticker.trim().isNotEmpty) return ticker.trim();
+    if (titleNumber.trim().isNotEmpty) return titleNumber.trim();
+    if (serialOrRegNumber.trim().isNotEmpty) return serialOrRegNumber.trim();
+    return accountNumber.trim();
+  }
+
   /// Projected interest for one period at the stored frequency on the
   /// attributable value. Pure helper for the UI pre-fill; the user can
   /// override before posting.
@@ -86,39 +184,217 @@ class WealthAsset {
       interestRateBps == 0 || interestFrequency == InterestFrequency.none
           ? 0
           : (attributableUgx * interestRateBps) ~/ 10000;
-  Json toJson() => {'id':id,'name':name,'kind':kind.name,'category':category,'valueUgx':valueUgx,
-    if(currency!='UGX')'currency':currency,
-    'ownershipBps':ownershipBps,'costUgx':costUgx,'institution':institution,
-    'accountNumber':accountNumber,'location':location,
-    'status':status.name,'valuedAt':valuedAt.toIso8601String(),'notes':notes,'archived':archived,
-    'interestFrequency':interestFrequency.name,
-    'interestRateBps':interestRateBps,
-    'attachments':attachments.map((a)=>a.toJson()).toList()};
+
+  Json toJson() => {
+        'id': id,
+        'name': name,
+        'kind': kind.name,
+        'category': category,
+        'valueUgx': valueUgx,
+        if (currency != 'UGX') 'currency': currency,
+        'ownershipBps': ownershipBps,
+        'costUgx': costUgx,
+        'institution': institution,
+        'accountNumber': accountNumber,
+        'location': location,
+        'status': status.name,
+        'valuedAt': valuedAt.toIso8601String(),
+        'notes': notes,
+        'archived': archived,
+        'interestFrequency': interestFrequency.name,
+        'interestRateBps': interestRateBps,
+        'attachments': attachments.map((a) => a.toJson()).toList(),
+        if (acquiredAt != null) 'acquiredAt': acquiredAt!.toIso8601String(),
+        if (coOwners.isNotEmpty) 'coOwners': coOwners,
+        if (liquidity.isNotEmpty) 'liquidity': liquidity,
+        if (custodianContact.isNotEmpty) 'custodianContact': custodianContact,
+        if (insuredValueUgx != null && insuredValueUgx! > 0)
+          'insuredValueUgx': insuredValueUgx,
+        if (insurancePolicyRef.isNotEmpty)
+          'insurancePolicyRef': insurancePolicyRef,
+        if (ticker.isNotEmpty) 'ticker': ticker,
+        if (units != null) 'units': units,
+        if (unitPriceUgx != null) 'unitPriceUgx': unitPriceUgx,
+        if (maturityDate != null)
+          'maturityDate': maturityDate!.toIso8601String(),
+        if (dividendYieldBps > 0) 'dividendYieldBps': dividendYieldBps,
+        if (riskProfile.isNotEmpty) 'riskProfile': riskProfile,
+        if (tenureType.isNotEmpty) 'tenureType': tenureType,
+        if (titleNumber.isNotEmpty) 'titleNumber': titleNumber,
+        if (landSize.isNotEmpty) 'landSize': landSize,
+        if (occupancyStatus.isNotEmpty) 'occupancyStatus': occupancyStatus,
+        if (monthlyRentUgx != null && monthlyRentUgx! > 0)
+          'monthlyRentUgx': monthlyRentUgx,
+        if (tenantName.isNotEmpty) 'tenantName': tenantName,
+        if (leaseExpiryDate != null)
+          'leaseExpiryDate': leaseExpiryDate!.toIso8601String(),
+        if (annualPropertyTaxUgx != null && annualPropertyTaxUgx! > 0)
+          'annualPropertyTaxUgx': annualPropertyTaxUgx,
+        if (branchOrChannel.isNotEmpty) 'branchOrChannel': branchOrChannel,
+        if (minimumBalanceUgx != null && minimumBalanceUgx! > 0)
+          'minimumBalanceUgx': minimumBalanceUgx,
+        if (isEmergencyFund) 'isEmergencyFund': true,
+        if (serialOrRegNumber.isNotEmpty)
+          'serialOrRegNumber': serialOrRegNumber,
+        if (makeModelYear.isNotEmpty) 'makeModelYear': makeModelYear,
+        if (condition.isNotEmpty) 'condition': condition,
+        if (depreciationRateBps > 0) 'depreciationRateBps': depreciationRateBps,
+      };
+
   factory WealthAsset.fromJson(Json j) => WealthAsset(
-    id:asString(j['id']),name:asString(j['name']),
-    kind:AssetKind.values.firstWhere((x)=>x.name==j['kind'],orElse:()=>AssetKind.other),
-    category:asString(j['category']),valueUgx:asInt(j['valueUgx']),
-    currency:asString(j['currency'],'UGX').toUpperCase(),
-    ownershipBps:asInt(j['ownershipBps'],10000).clamp(0,10000).toInt(),costUgx:asInt(j['costUgx']),
-    institution:asString(j['institution']),accountNumber:asString(j['accountNumber']),
-    location:asString(j['location']),
-    status:RecordStatus.values.firstWhere((x)=>x.name==j['status'],orElse:()=>RecordStatus.userEntered),
-    valuedAt:readDate(j['valuedAt']),notes:asString(j['notes']),archived:j['archived']==true,
-    interestFrequency:InterestFrequency.values.firstWhere(
-        (x)=>x.name==j['interestFrequency'],orElse:()=>InterestFrequency.none),
-    interestRateBps:asInt(j['interestRateBps']),
-    attachments:(j['attachments'] as List<dynamic>? ?? const [])
-      .map((e)=>AttachmentRef.fromJson(Map<String,dynamic>.from(e as Map))).toList());
-  WealthAsset copyWith({bool? archived,int? valueUgx,String? currency,DateTime? valuedAt,RecordStatus? status,String? accountNumber,String? institution,String? category,InterestFrequency? interestFrequency,int? interestRateBps,List<AttachmentRef>? attachments}) => WealthAsset(id:id,name:name,kind:kind,
-    category:category??this.category,valueUgx:valueUgx??this.valueUgx,
-    currency:currency??this.currency,
-    ownershipBps:ownershipBps,costUgx:costUgx,institution:institution??this.institution,
-    accountNumber:accountNumber??this.accountNumber,
-    location:location,status:status??this.status,
-    valuedAt:valuedAt??this.valuedAt,notes:notes,archived:archived??this.archived,
-    interestFrequency:interestFrequency??this.interestFrequency,
-    interestRateBps:interestRateBps??this.interestRateBps,
-    attachments:attachments??this.attachments);
+        id: asString(j['id']),
+        name: asString(j['name']),
+        kind: AssetKind.values
+            .firstWhere((x) => x.name == j['kind'], orElse: () => AssetKind.other),
+        category: asString(j['category']),
+        valueUgx: asInt(j['valueUgx']),
+        currency: asString(j['currency'], 'UGX').toUpperCase(),
+        ownershipBps: asInt(j['ownershipBps'], 10000).clamp(0, 10000).toInt(),
+        costUgx: asInt(j['costUgx']),
+        institution: asString(j['institution']),
+        accountNumber: asString(j['accountNumber']),
+        location: asString(j['location']),
+        status: RecordStatus.values.firstWhere(
+            (x) => x.name == j['status'],
+            orElse: () => RecordStatus.userEntered),
+        valuedAt: readDate(j['valuedAt']),
+        notes: asString(j['notes']),
+        archived: j['archived'] == true,
+        interestFrequency: InterestFrequency.values.firstWhere(
+            (x) => x.name == j['interestFrequency'],
+            orElse: () => InterestFrequency.none),
+        interestRateBps: asInt(j['interestRateBps']),
+        attachments: (j['attachments'] as List<dynamic>? ?? const [])
+            .map((e) => AttachmentRef.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        acquiredAt: j['acquiredAt'] == null ? null : readDate(j['acquiredAt']),
+        coOwners: asString(j['coOwners']),
+        liquidity: asString(j['liquidity']),
+        custodianContact: asString(j['custodianContact']),
+        insuredValueUgx:
+            j['insuredValueUgx'] == null ? null : asInt(j['insuredValueUgx']),
+        insurancePolicyRef: asString(j['insurancePolicyRef']),
+        ticker: asString(j['ticker']),
+        units: j['units'] is num
+            ? (j['units'] as num).toDouble()
+            : double.tryParse(j['units']?.toString() ?? ''),
+        unitPriceUgx:
+            j['unitPriceUgx'] == null ? null : asInt(j['unitPriceUgx']),
+        maturityDate:
+            j['maturityDate'] == null ? null : readDate(j['maturityDate']),
+        dividendYieldBps: asInt(j['dividendYieldBps']),
+        riskProfile: asString(j['riskProfile']),
+        tenureType: asString(j['tenureType']),
+        titleNumber: asString(j['titleNumber']),
+        landSize: asString(j['landSize']),
+        occupancyStatus: asString(j['occupancyStatus']),
+        monthlyRentUgx:
+            j['monthlyRentUgx'] == null ? null : asInt(j['monthlyRentUgx']),
+        tenantName: asString(j['tenantName']),
+        leaseExpiryDate: j['leaseExpiryDate'] == null
+            ? null
+            : readDate(j['leaseExpiryDate']),
+        annualPropertyTaxUgx: j['annualPropertyTaxUgx'] == null
+            ? null
+            : asInt(j['annualPropertyTaxUgx']),
+        branchOrChannel: asString(j['branchOrChannel']),
+        minimumBalanceUgx: j['minimumBalanceUgx'] == null
+            ? null
+            : asInt(j['minimumBalanceUgx']),
+        isEmergencyFund: j['isEmergencyFund'] == true,
+        serialOrRegNumber: asString(j['serialOrRegNumber']),
+        makeModelYear: asString(j['makeModelYear']),
+        condition: asString(j['condition']),
+        depreciationRateBps: asInt(j['depreciationRateBps']),
+      );
+
+  WealthAsset copyWith({
+    bool? archived,
+    int? valueUgx,
+    String? currency,
+    DateTime? valuedAt,
+    RecordStatus? status,
+    String? accountNumber,
+    String? institution,
+    String? category,
+    InterestFrequency? interestFrequency,
+    int? interestRateBps,
+    List<AttachmentRef>? attachments,
+    DateTime? acquiredAt,
+    String? coOwners,
+    String? liquidity,
+    String? custodianContact,
+    int? insuredValueUgx,
+    String? insurancePolicyRef,
+    String? ticker,
+    double? units,
+    int? unitPriceUgx,
+    DateTime? maturityDate,
+    int? dividendYieldBps,
+    String? riskProfile,
+    String? tenureType,
+    String? titleNumber,
+    String? landSize,
+    String? occupancyStatus,
+    int? monthlyRentUgx,
+    String? tenantName,
+    DateTime? leaseExpiryDate,
+    int? annualPropertyTaxUgx,
+    String? branchOrChannel,
+    int? minimumBalanceUgx,
+    bool? isEmergencyFund,
+    String? serialOrRegNumber,
+    String? makeModelYear,
+    String? condition,
+    int? depreciationRateBps,
+  }) =>
+      WealthAsset(
+        id: id,
+        name: name,
+        kind: kind,
+        category: category ?? this.category,
+        valueUgx: valueUgx ?? this.valueUgx,
+        currency: currency ?? this.currency,
+        ownershipBps: ownershipBps,
+        costUgx: costUgx,
+        institution: institution ?? this.institution,
+        accountNumber: accountNumber ?? this.accountNumber,
+        location: location,
+        status: status ?? this.status,
+        valuedAt: valuedAt ?? this.valuedAt,
+        notes: notes,
+        archived: archived ?? this.archived,
+        interestFrequency: interestFrequency ?? this.interestFrequency,
+        interestRateBps: interestRateBps ?? this.interestRateBps,
+        attachments: attachments ?? this.attachments,
+        acquiredAt: acquiredAt ?? this.acquiredAt,
+        coOwners: coOwners ?? this.coOwners,
+        liquidity: liquidity ?? this.liquidity,
+        custodianContact: custodianContact ?? this.custodianContact,
+        insuredValueUgx: insuredValueUgx ?? this.insuredValueUgx,
+        insurancePolicyRef: insurancePolicyRef ?? this.insurancePolicyRef,
+        ticker: ticker ?? this.ticker,
+        units: units ?? this.units,
+        unitPriceUgx: unitPriceUgx ?? this.unitPriceUgx,
+        maturityDate: maturityDate ?? this.maturityDate,
+        dividendYieldBps: dividendYieldBps ?? this.dividendYieldBps,
+        riskProfile: riskProfile ?? this.riskProfile,
+        tenureType: tenureType ?? this.tenureType,
+        titleNumber: titleNumber ?? this.titleNumber,
+        landSize: landSize ?? this.landSize,
+        occupancyStatus: occupancyStatus ?? this.occupancyStatus,
+        monthlyRentUgx: monthlyRentUgx ?? this.monthlyRentUgx,
+        tenantName: tenantName ?? this.tenantName,
+        leaseExpiryDate: leaseExpiryDate ?? this.leaseExpiryDate,
+        annualPropertyTaxUgx: annualPropertyTaxUgx ?? this.annualPropertyTaxUgx,
+        branchOrChannel: branchOrChannel ?? this.branchOrChannel,
+        minimumBalanceUgx: minimumBalanceUgx ?? this.minimumBalanceUgx,
+        isEmergencyFund: isEmergencyFund ?? this.isEmergencyFund,
+        serialOrRegNumber: serialOrRegNumber ?? this.serialOrRegNumber,
+        makeModelYear: makeModelYear ?? this.makeModelYear,
+        condition: condition ?? this.condition,
+        depreciationRateBps: depreciationRateBps ?? this.depreciationRateBps,
+      );
 }
 
 class Liability {
@@ -136,6 +412,14 @@ class Liability {
   final DateTime? dueAt;
   final String notes;
   final bool archived;
+  // ── Debt / facility terms ────────────────────────────────────────────────
+  final int interestRateBps; // Annual APR in basis points (1850 = 18.50%).
+  final int? monthlyPaymentUgx; // Scheduled monthly installment.
+  final int? paymentDayOfMonth; // Day of month repayment is due (1–31).
+  final DateTime? startDate; // Origination / draw-down date.
+  final String collateral; // Security / pledged asset description.
+  final String coBorrowers; // Joint borrowers or guarantors.
+
   const Liability({
     required this.id,
     required this.name,
@@ -151,8 +435,23 @@ class Liability {
     this.dueAt,
     this.notes = '',
     this.archived = false,
+    this.interestRateBps = 0,
+    this.monthlyPaymentUgx,
+    this.paymentDayOfMonth,
+    this.startDate,
+    this.collateral = '',
+    this.coBorrowers = '',
   });
+
   int get attributableUgx => (outstandingUgx * ownershipBps) ~/ 10000;
+
+  int? get paidOffUgx => principalUgx > 0
+      ? (principalUgx - outstandingUgx).clamp(0, principalUgx)
+      : null;
+
+  double? get paidOffPct =>
+      principalUgx > 0 ? ((paidOffUgx ?? 0) / principalUgx) * 100 : null;
+
   Json toJson() => {
         'id': id,
         'name': name,
@@ -168,6 +467,13 @@ class Liability {
         'dueAt': dueAt?.toIso8601String(),
         'notes': notes,
         'archived': archived,
+        if (interestRateBps > 0) 'interestRateBps': interestRateBps,
+        if (monthlyPaymentUgx != null && monthlyPaymentUgx! > 0)
+          'monthlyPaymentUgx': monthlyPaymentUgx,
+        if (paymentDayOfMonth != null) 'paymentDayOfMonth': paymentDayOfMonth,
+        if (startDate != null) 'startDate': startDate!.toIso8601String(),
+        if (collateral.isNotEmpty) 'collateral': collateral,
+        if (coBorrowers.isNotEmpty) 'coBorrowers': coBorrowers,
       };
   factory Liability.fromJson(Json j) => Liability(
         id: asString(j['id']),
@@ -184,6 +490,16 @@ class Liability {
         dueAt: j['dueAt'] == null ? null : readDate(j['dueAt']),
         notes: asString(j['notes']),
         archived: j['archived'] == true,
+        interestRateBps: asInt(j['interestRateBps']),
+        monthlyPaymentUgx: j['monthlyPaymentUgx'] == null
+            ? null
+            : asInt(j['monthlyPaymentUgx']),
+        paymentDayOfMonth: j['paymentDayOfMonth'] == null
+            ? null
+            : asInt(j['paymentDayOfMonth']).clamp(1, 31).toInt(),
+        startDate: j['startDate'] == null ? null : readDate(j['startDate']),
+        collateral: asString(j['collateral']),
+        coBorrowers: asString(j['coBorrowers']),
       );
   Liability copyWith({
     bool? archived,
@@ -192,6 +508,12 @@ class Liability {
     int? ownershipBps,
     String? currency,
     DateTime? dueAt,
+    int? interestRateBps,
+    int? monthlyPaymentUgx,
+    int? paymentDayOfMonth,
+    DateTime? startDate,
+    String? collateral,
+    String? coBorrowers,
   }) =>
       Liability(
         id: id,
@@ -208,6 +530,12 @@ class Liability {
         dueAt: dueAt ?? this.dueAt,
         notes: notes,
         archived: archived ?? this.archived,
+        interestRateBps: interestRateBps ?? this.interestRateBps,
+        monthlyPaymentUgx: monthlyPaymentUgx ?? this.monthlyPaymentUgx,
+        paymentDayOfMonth: paymentDayOfMonth ?? this.paymentDayOfMonth,
+        startDate: startDate ?? this.startDate,
+        collateral: collateral ?? this.collateral,
+        coBorrowers: coBorrowers ?? this.coBorrowers,
       );
 }
 
@@ -572,68 +900,110 @@ class AttachmentRef {
     addedAt:addedAt,serverId:id);
 }
 
-/// A single itemized line on an [ExpenseRecord] (e.g. "2.5 kg Beef @ UGX 18,000").
+/// Single purchased line item on an itemized [ExpenseRecord]. Multiple items
+/// can share one receipt while each tracking its own quantity, unit, unit
+/// cost, optional per-item category (for mixed receipts), discount, tax, and
+/// notes.
 class ExpenseLineItem {
+  final String id;
   final String name;
+  final String category; // Optional; falls back to parent ExpenseRecord.category
   final double quantity;
   final String unit;
   final int unitCostUgx;
+  final int discountUgx;
+  final int taxUgx;
+  final String notes;
 
   const ExpenseLineItem({
+    this.id = '',
     required this.name,
+    this.category = '',
     this.quantity = 1,
     this.unit = 'pcs',
     required this.unitCostUgx,
+    this.discountUgx = 0,
+    this.taxUgx = 0,
+    this.notes = '',
   });
 
-  int get lineTotalUgx => (quantity * unitCostUgx).round();
+  int get grossTotalUgx => (quantity * unitCostUgx).round();
+
+  int get lineTotalUgx {
+    final gross = grossTotalUgx;
+    final afterDiscount = (gross - discountUgx).clamp(0, gross);
+    return afterDiscount + (taxUgx > 0 ? taxUgx : 0);
+  }
+
+  String effectiveCategory(String parentCategory) =>
+      category.trim().isNotEmpty ? category.trim() : parentCategory.trim();
 
   Json toJson() => {
+        if (id.isNotEmpty) 'id': id,
         'name': name,
+        if (category.isNotEmpty) 'category': category,
         'quantity': quantity,
         'unit': unit,
         'unitCostUgx': unitCostUgx,
+        if (discountUgx > 0) 'discountUgx': discountUgx,
+        if (taxUgx > 0) 'taxUgx': taxUgx,
+        if (notes.isNotEmpty) 'notes': notes,
       };
 
   factory ExpenseLineItem.fromJson(Json j) => ExpenseLineItem(
+        id: asString(j['id']),
         name: asString(j['name']),
+        category: asString(j['category']),
         quantity: (j['quantity'] is num)
             ? (j['quantity'] as num).toDouble()
             : double.tryParse(j['quantity']?.toString() ?? '') ?? 1,
         unit: asString(j['unit'], 'pcs'),
         unitCostUgx: asInt(j['unitCostUgx']),
+        discountUgx: asInt(j['discountUgx']),
+        taxUgx: asInt(j['taxUgx']),
+        notes: asString(j['notes']),
       );
 
   ExpenseLineItem copyWith({
+    String? id,
     String? name,
+    String? category,
     double? quantity,
     String? unit,
     int? unitCostUgx,
+    int? discountUgx,
+    int? taxUgx,
+    String? notes,
   }) =>
       ExpenseLineItem(
+        id: id ?? this.id,
         name: name ?? this.name,
+        category: category ?? this.category,
         quantity: quantity ?? this.quantity,
         unit: unit ?? this.unit,
         unitCostUgx: unitCostUgx ?? this.unitCostUgx,
+        discountUgx: discountUgx ?? this.discountUgx,
+        taxUgx: taxUgx ?? this.taxUgx,
+        notes: notes ?? this.notes,
       );
 }
 
-/// Daily purchase / expense record. Separate from LedgerEvent because an
-/// expense is consumer-facing (receipt, merchant, category, payment
-/// method, unit cost, quantities, line items) and users think of it as
-/// "what did I spend today", not an entry on the portfolio ledger. When
-/// `assetId` is set the matching asset's current value is reduced by
-/// `amountUgx` on write — mirrors the Record-deposit button on AssetDetails.
+/// Daily purchase / expense record. Supports both single purchases and
+/// multi-item purchases sharing a single receipt, where each [ExpenseLineItem]
+/// carries its own quantity, unit, unit cost, optional category, discount,
+/// tax, and notes. When `assetId` is set the matching asset's current value is
+/// reduced by `amountUgx` on write.
 class ExpenseRecord {
   final String id;
   final String description;
-  final String category; // Food, Transport, Housing, …
+  final String category; // Primary / default category (Food, Transport, Housing, …)
   final String merchant;
   final int amountUgx;
   final double? quantity;
   final String unit; // pcs, kg, L, hrs, days, pack, box, trip, month…
   final int? unitCostUgx;
-  final int taxUgx;
+  final int discountUgx; // Receipt-level discount
+  final int taxUgx; // Receipt-level tax / VAT
   final String receiptNumber;
   final String currency;
   final List<ExpenseLineItem> items;
@@ -652,6 +1022,7 @@ class ExpenseRecord {
     this.quantity,
     this.unit = '',
     this.unitCostUgx,
+    this.discountUgx = 0,
     this.taxUgx = 0,
     this.receiptNumber = '',
     this.currency = 'UGX',
@@ -667,6 +1038,27 @@ class ExpenseRecord {
   bool get hasItemizedDetails =>
       items.isNotEmpty || (quantity != null && unitCostUgx != null);
 
+  bool get isMultiItem => items.length >= 2;
+
+  int get itemCount => items.isNotEmpty ? items.length : 1;
+
+  /// Normalized list of purchased items so receipts, exports, and analytics
+  /// can always iterate over items uniformly (1 synthetic item for legacy
+  /// single-item records, or the exact [items] list for multi-item receipts).
+  List<ExpenseLineItem> get effectiveItems {
+    if (items.isNotEmpty) return items;
+    return [
+      ExpenseLineItem(
+        name: description,
+        category: category,
+        quantity: quantity ?? 1,
+        unit: unit.isEmpty ? 'pcs' : unit,
+        unitCostUgx: unitCostUgx ?? subtotalUgx,
+      ),
+    ];
+  }
+
+  /// Sum of all purchased item totals before receipt-level discount & tax.
   int get subtotalUgx {
     if (items.isNotEmpty) {
       return items.fold<int>(0, (s, item) => s + item.lineTotalUgx);
@@ -674,7 +1066,84 @@ class ExpenseRecord {
     if (quantity != null && unitCostUgx != null) {
       return (quantity! * unitCostUgx!).round();
     }
-    return (amountUgx - taxUgx).clamp(0, amountUgx);
+    return (amountUgx - taxUgx + discountUgx).clamp(0, amountUgx + discountUgx);
+  }
+
+  /// Total computed from items/quantity − receipt discount + receipt tax.
+  int get computedTotalUgx {
+    final afterDiscount = (subtotalUgx - discountUgx).clamp(0, subtotalUgx);
+    return afterDiscount + (taxUgx > 0 ? taxUgx : 0);
+  }
+
+  int get totalItemDiscountsUgx =>
+      items.fold<int>(0, (s, item) => s + item.discountUgx);
+
+  int get totalItemTaxUgx =>
+      items.fold<int>(0, (s, item) => s + item.taxUgx);
+
+  /// All distinct categories represented across this receipt (parent + item overrides).
+  Set<String> get allCategories {
+    if (items.isEmpty) {
+      return category.trim().isEmpty ? const {} : {category.trim()};
+    }
+    final out = <String>{};
+    for (final item in items) {
+      final c = item.effectiveCategory(category);
+      if (c.isNotEmpty) out.add(c);
+    }
+    if (out.isEmpty && category.trim().isNotEmpty) {
+      out.add(category.trim());
+    }
+    return out;
+  }
+
+  bool get hasMixedCategories => allCategories.length >= 2;
+
+  /// Allocates [amountUgx] across categories based on each item's cost.
+  /// Any receipt-level tax, discount, or rounding delta is distributed
+  /// proportionally so the category values sum exactly to [amountUgx].
+  Map<String, int> categoryBreakdownUgx() {
+    final fallbackCat = category.trim().isEmpty ? 'Uncategorized' : category.trim();
+    if (items.isEmpty) {
+      return {fallbackCat: amountUgx};
+    }
+    final raw = <String, int>{};
+    var rawSum = 0;
+    for (final item in items) {
+      final cat = item.effectiveCategory(fallbackCat);
+      final key = cat.isEmpty ? fallbackCat : cat;
+      raw[key] = (raw[key] ?? 0) + item.lineTotalUgx;
+      rawSum += item.lineTotalUgx;
+    }
+    if (raw.length <= 1) {
+      final singleKey = raw.isEmpty ? fallbackCat : raw.keys.first;
+      return {singleKey: amountUgx};
+    }
+    if (rawSum <= 0) {
+      return {fallbackCat: amountUgx};
+    }
+    if (rawSum == amountUgx) return raw;
+
+    // Proportional allocation with largest-category remainder adjustment so
+    // the split reconciles to the exact receipt total.
+    final scaled = <String, int>{};
+    var allocated = 0;
+    String largestKey = raw.keys.first;
+    var largestRaw = -1;
+    for (final entry in raw.entries) {
+      if (entry.value > largestRaw) {
+        largestRaw = entry.value;
+        largestKey = entry.key;
+      }
+      final share = ((amountUgx * entry.value) / rawSum).round();
+      scaled[entry.key] = share;
+      allocated += share;
+    }
+    final diff = amountUgx - allocated;
+    if (diff != 0) {
+      scaled[largestKey] = (scaled[largestKey]! + diff).clamp(0, amountUgx);
+    }
+    return scaled;
   }
 
   /// Auto-generates a clean, deterministic receipt reference when the user
@@ -701,6 +1170,7 @@ class ExpenseRecord {
         if (quantity != null) 'quantity': quantity,
         if (unit.isNotEmpty) 'unit': unit,
         if (unitCostUgx != null) 'unitCostUgx': unitCostUgx,
+        if (discountUgx > 0) 'discountUgx': discountUgx,
         if (taxUgx > 0) 'taxUgx': taxUgx,
         if (receiptNumber.isNotEmpty) 'receiptNumber': receiptNumber,
         if (currency != 'UGX') 'currency': currency,
@@ -723,6 +1193,7 @@ class ExpenseRecord {
             : double.tryParse(j['quantity']?.toString() ?? ''),
         unit: asString(j['unit']),
         unitCostUgx: j['unitCostUgx'] == null ? null : asInt(j['unitCostUgx']),
+        discountUgx: asInt(j['discountUgx']),
         taxUgx: asInt(j['taxUgx']),
         receiptNumber: asString(j['receiptNumber']),
         currency: asString(j['currency'], 'UGX'),
@@ -746,6 +1217,7 @@ class ExpenseRecord {
     double? quantity,
     String? unit,
     int? unitCostUgx,
+    int? discountUgx,
     int? taxUgx,
     String? receiptNumber,
     String? currency,
@@ -760,6 +1232,7 @@ class ExpenseRecord {
         quantity: quantity ?? this.quantity,
         unit: unit ?? this.unit,
         unitCostUgx: unitCostUgx ?? this.unitCostUgx,
+        discountUgx: discountUgx ?? this.discountUgx,
         taxUgx: taxUgx ?? this.taxUgx,
         receiptNumber: receiptNumber ?? this.receiptNumber,
         currency: currency ?? this.currency,

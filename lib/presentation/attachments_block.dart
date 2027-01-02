@@ -237,12 +237,14 @@ Future<void> shareEncryptedAttachment(
   }
 }
 
-/// Displays recognized on-device OCR text in a clean bottom sheet so users can
-/// inspect, copy, or verify extracted text from a scanned receipt or document.
+/// Displays recognized on-device OCR fields, decoded line items, and raw text
+/// in a structured bottom sheet so users can verify or apply extracted details
+/// from printed or handwritten receipts and documents.
 Future<void> showOcrTextSheet(
   BuildContext context, {
   required String title,
   required OcrScanResult result,
+  VoidCallback? onApply,
 }) =>
     showModalBottomSheet<void>(
       context: context,
@@ -252,17 +254,27 @@ Future<void> showOcrTextSheet(
       builder: (sheetCtx) => SafeArea(
         child: DraggableScrollableSheet(
           expand: false,
-          initialChildSize: 0.55,
-          maxChildSize: 0.85,
-          minChildSize: 0.35,
+          initialChildSize: 0.65,
+          maxChildSize: 0.9,
+          minChildSize: 0.4,
           builder: (_, controller) => ListView(
             controller: controller,
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
             children: [
               Row(children: [
                 Expanded(
-                  child: Text(title,
-                      style: Theme.of(sheetCtx).textTheme.titleMedium),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: Theme.of(sheetCtx).textTheme.titleMedium),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${result.looksHandwritten ? 'Handwritten' : 'Typed / printed'} · ${result.targetLabel}',
+                        style: const TextStyle(color: LG.muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: () {
@@ -277,21 +289,146 @@ Future<void> showOcrTextSheet(
                 ),
               ]),
               if (result.hasExtractedFields) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
+                Text('DECODED FIELDS', style: LG.eyebrow()),
+                const SizedBox(height: 6),
                 SoftCard(
-                  color: LG.sageSoft,
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    'Extracted: ${result.summary()}',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: LG.navy,
-                    ),
-                  ),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  child: Column(children: [
+                    if (result.referenceNumber != null)
+                      InfoLabel(
+                        label: 'Receipt / Ref No.',
+                        value: result.referenceNumber!,
+                      ),
+                    if (result.merchant != null)
+                      InfoLabel(label: 'Merchant', value: result.merchant!),
+                    if (result.documentTitle != null &&
+                        result.merchant == null)
+                      InfoLabel(label: 'Title', value: result.documentTitle!),
+                    if (result.date != null)
+                      InfoLabel(label: 'Date', value: LG.date(result.date!)),
+                    if (result.expiryDate != null)
+                      InfoLabel(
+                          label: 'Expiry',
+                          value: LG.date(result.expiryDate!)),
+                    if (result.category != null)
+                      InfoLabel(label: 'Category', value: result.category!),
+                    if (result.documentCategory != null)
+                      InfoLabel(
+                        label: 'Document type',
+                        value: result.documentCategory!,
+                      ),
+                    if (result.paymentMethod != null)
+                      InfoLabel(
+                          label: 'Payment', value: result.paymentMethod!),
+                    if (result.subtotalUgx != null)
+                      InfoLabel(
+                        label: 'Subtotal',
+                        value: LG.moneyIn(
+                            result.subtotalUgx!, result.currency ?? 'UGX'),
+                      ),
+                    if (result.discountUgx != null && result.discountUgx! > 0)
+                      InfoLabel(
+                        label: 'Discount',
+                        value:
+                            '- ${LG.moneyIn(result.discountUgx!, result.currency ?? 'UGX')}',
+                      ),
+                    if (result.taxUgx != null && result.taxUgx! > 0)
+                      InfoLabel(
+                        label: 'Tax / VAT',
+                        value: LG.moneyIn(
+                            result.taxUgx!, result.currency ?? 'UGX'),
+                      ),
+                    if (result.amountUgx != null)
+                      InfoLabel(
+                        label: 'Total',
+                        value: LG.moneyIn(
+                            result.amountUgx!, result.currency ?? 'UGX'),
+                      ),
+                  ]),
                 ),
               ],
-              const SizedBox(height: 12),
+              if (result.items.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'DECODED LINE ITEMS (${result.items.length})',
+                  style: LG.eyebrow(),
+                ),
+                const SizedBox(height: 6),
+                SoftCard(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 8),
+                  child: Column(children: [
+                    for (var i = 0; i < result.items.length; i++) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    result.items[i].name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                      color: LG.navy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    [
+                                      '${ExpenseRecord.formatQty(result.items[i].quantity)} ${result.items[i].unit} × ${LG.moneyIn(result.items[i].unitCostUgx, result.currency ?? 'UGX')}',
+                                      if (result.items[i].category.isNotEmpty &&
+                                          result.items[i].category !=
+                                              result.category)
+                                        result.items[i].category,
+                                    ].join(' · '),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: LG.muted,
+                                      fontFeatures: LG.tabular,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              LG.moneyIn(result.items[i].lineTotalUgx,
+                                  result.currency ?? 'UGX'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                color: LG.navy,
+                                fontFeatures: LG.tabular,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (i < result.items.length - 1)
+                        const Divider(height: 1),
+                    ],
+                  ]),
+                ),
+              ],
+              if (onApply != null) ...[
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  onPressed: () {
+                    onApply();
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Apply decoded fields to form'),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Text('RAW RECOGNIZED TEXT', style: LG.eyebrow()),
+              const SizedBox(height: 6),
               SoftCard(
                 padding: const EdgeInsets.all(14),
                 child: SelectableText(

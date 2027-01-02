@@ -203,7 +203,7 @@ class LiabilityDetailScreen extends StatelessWidget {
                     Text('OUTSTANDING BALANCE',
                         style: LG.eyebrow(color: LG.onDarkMuted)),
                     const SizedBox(height: 8),
-                    Text(LG.money(current.outstandingUgx),
+                    Text(LG.moneyIn(current.outstandingUgx, current.currency),
                         style: LG.financialHero(size: 28)),
                     const SizedBox(height: 6),
                     Text('As of ${LG.date(current.asOf)}',
@@ -226,14 +226,45 @@ class LiabilityDetailScreen extends StatelessWidget {
                       value: '${(current.ownershipBps / 100).toStringAsFixed(1)}%'),
                   InfoLabel(
                       label: 'Attributable debt',
-                      value: LG.money(current.attributableUgx)),
+                      value: LG.moneyIn(current.attributableUgx, current.currency)),
                 ],
-                if (current.principalUgx > 0)
+                if (current.principalUgx > 0) ...[
                   InfoLabel(
                       label: 'Original principal',
-                      value: LG.money(current.principalUgx)),
+                      value: LG.moneyIn(current.principalUgx, current.currency)),
+                  if (current.paidOffPct != null)
+                    InfoLabel(
+                        label: 'Principal repaid',
+                        value:
+                            '${LG.moneyIn(current.paidOffUgx!, current.currency)} (${current.paidOffPct!.toStringAsFixed(1)}%)'),
+                ],
+                if (current.interestRateBps > 0)
+                  InfoLabel(
+                      label: 'Annual APR',
+                      value:
+                          '${(current.interestRateBps / 100).toStringAsFixed(2)}% p.a.'),
+                if (current.monthlyPaymentUgx != null &&
+                    current.monthlyPaymentUgx! > 0)
+                  InfoLabel(
+                      label: 'Monthly payment',
+                      value: LG.moneyIn(
+                          current.monthlyPaymentUgx!, current.currency)),
+                if (current.paymentDayOfMonth != null)
+                  InfoLabel(
+                      label: 'Monthly due day',
+                      value: 'Day ${current.paymentDayOfMonth} of each month'),
+                if (current.startDate != null)
+                  InfoLabel(
+                      label: 'Origination date',
+                      value: LG.date(current.startDate!)),
                 if (current.dueAt != null)
-                  InfoLabel(label: 'Due', value: LG.date(current.dueAt!)),
+                  InfoLabel(label: 'Maturity / due', value: LG.date(current.dueAt!)),
+                if (current.collateral.isNotEmpty)
+                  InfoLabel(label: 'Collateral', value: current.collateral),
+                if (current.coBorrowers.isNotEmpty)
+                  InfoLabel(
+                      label: 'Co-borrowers / guarantors',
+                      value: current.coBorrowers),
                 if (linkedProperty != null)
                   InfoLabel(
                       label: 'Linked property', value: linkedProperty.name),

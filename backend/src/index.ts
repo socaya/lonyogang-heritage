@@ -5,8 +5,22 @@ import { assembleServices, buildServer } from './http/server.js';
 
 async function main() {
   const config = loadConfig();
-  if (config.NODE_ENV === 'production' && config.KMS_PROVIDER === 'local') {
-    throw new Error('Refusing to boot NODE_ENV=production with KMS_PROVIDER=local');
+  if (config.NODE_ENV === 'production') {
+    if (config.KMS_PROVIDER === 'local') {
+      throw new Error('Refusing to boot NODE_ENV=production with KMS_PROVIDER=local');
+    }
+    if (!config.OPS_SHARED_SECRET || config.OPS_SHARED_SECRET.length < 16) {
+      throw new Error('Refusing to boot NODE_ENV=production without a >=16-char OPS_SHARED_SECRET');
+    }
+    if (config.PASSWORD_PEPPER.length < 16 || config.PASSWORD_PEPPER === 'change-me-please') {
+      throw new Error('Refusing to boot NODE_ENV=production with a weak PASSWORD_PEPPER');
+    }
+    if (config.FX_PROVIDER === 'mock') {
+      throw new Error('Refusing to boot NODE_ENV=production with FX_PROVIDER=mock');
+    }
+    if (config.TRANSPARENCY_NOTARY === 'in_memory') {
+      throw new Error('Refusing to boot NODE_ENV=production with TRANSPARENCY_NOTARY=in_memory');
+    }
   }
   const db = createPool(config);
   const kms = createKeyStore({

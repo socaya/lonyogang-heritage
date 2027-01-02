@@ -192,9 +192,10 @@ create table push_tokens (
   unique (device_id, platform)
 );
 
-create table schema_migrations (
+create table if not exists schema_migrations (
   version     text primary key,
   applied_at  timestamptz not null default now()
 );
 
-insert into schema_migrations(version) values ('0001_initial');
+insert into schema_migrations(version) values ('0001_initial')
+on conflict (version) do nothing;

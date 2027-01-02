@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/design.dart';
+import '../data/app_lock.dart';
 import '../data/portfolio_store.dart';
+import 'app_lock_screen.dart';
 import 'components.dart';
 import 'online_scope.dart';
 import 'widgets.dart';
@@ -1129,6 +1131,13 @@ class _PortfolioSetupScreenState extends State<PortfolioSetupScreen> {
     setState(() => saving = true);
     try {
       await widget.store.setOwner(name.text);
+      if (!mounted) return;
+      final appLock = AppLockScope.maybeOf(context);
+      if (appLock != null && !appLock.isEnabled) {
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => AppLockSetupScreen(appLock: appLock, allowSkip: true),
+        ));
+      }
       if (!mounted) return;
       Navigator.of(context).popUntil((r) => r.isFirst);
     } finally {

@@ -30,10 +30,15 @@ class SyncReducer {
   final AttachmentSyncer? attachmentSyncer;
   SyncReducer(this.store, {this.attachmentSyncer});
 
-  Future<bool> apply(RemoteSyncEventRecord record) async {
+  Future<bool> apply(
+    RemoteSyncEventRecord record, {
+    bool ignoreDeviceEcho = false,
+  }) async {
     final vaultKey = store.vault.activeKey;
     if (vaultKey == null) return false; // Vault locked; defer until unlock.
-    if (record.deviceId == store.deviceId) return true; // Our own write.
+    if (!ignoreDeviceEcho && record.deviceId == store.deviceId) {
+      return true; // Our own write on incremental pull.
+    }
 
     final contentKey =
         store.vault.contentKey ?? await SyncOutbox.deriveContentKey(vaultKey);
@@ -279,8 +284,9 @@ class SyncReducer {
     if (remote == null || remote.serverId == null || syncer == null) {
       return remote;
     }
-    if (existing?.serverId == remote.serverId &&
-        existing?.relativePath.isNotEmpty == true) {
+    if (existing != null &&
+        existing.serverId == remote.serverId &&
+        await store.attachments.exists(existing)) {
       return existing;
     }
     try {
@@ -333,16 +339,7 @@ class SyncReducer {
   }
 
   Future<void> _replaceBeneficiaries(List<BeneficiaryRecord> replacement) async {
-    // We don't have a bulk setter so we clear then re-add. The combined bps
-    // guard on upsertBeneficiary continues to apply.
-    for (final existing in [...store.state.beneficiaries]) {
-      if (!replacement.any((r) => r.id == existing.id)) {
-        await store.deleteBeneficiary(existing.id);
-      }
-    }
-    for (final person in replacement) {
-      await store.upsertBeneficiary(person);
-    }
+    await store.replaceBeneficiaries(replacement);
   }
 
   /// Compare two attachment lists by their sha + path (cheap proxy for

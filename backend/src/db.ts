@@ -9,7 +9,7 @@ export type Db = pg.Pool;
  * constructor argument so tests can swap in a Testcontainers-backed pool.
  */
 export function createPool(config: AppConfig): Db {
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: config.DATABASE_URL,
     max: 20,
     idleTimeoutMillis: 30_000,
@@ -17,6 +17,10 @@ export function createPool(config: AppConfig): Db {
     statement_timeout: 30_000,
     ssl: config.DB_SSL ? { rejectUnauthorized: true } : undefined,
   });
+  pool.on('error', (err) => {
+    console.error('[db] unexpected idle client error:', err.message);
+  });
+  return pool;
 }
 
 /**

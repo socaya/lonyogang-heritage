@@ -8,10 +8,12 @@ import 'package:intl/intl.dart';
 class LG {
   LG._();
 
-  // ── Brand Core (Theme 1) ──────────────────────────────────────────────────
+  // ── Brand Core (Theme 1 — Granary Navy, Heritage Gold & Institutional Sage)
   static const navy = Color(0xFF102D3F);
   static const navyDark = Color(0xFF0C2738);
   static const gold = Color(0xFFB58A3A);
+  static const goldDeep = Color(0xFF8F6A26); // AA accessible gold text on light
+  static const goldLight = Color(0xFFD8B064); // AAA warm gold on dark navy
   static const sage = Color(0xFF62816B);
 
   // ── Surfaces & Borders ────────────────────────────────────────────────────
@@ -21,9 +23,12 @@ class LG {
   static const line = Color(0xFFE2E7E4);
   static const lineStrong = Color(0xFFCDD5D1);
 
-  // Backward-compatible neutral surface aliases (never pastel fills).
-  static const sageSoft = surfaceSubtle;
-  static const goldSoft = surfaceSubtle;
+  // Soft institutional brand tints (subtle 6–8% washes, WCAG AA+ compliant).
+  static const sageSoft = Color(0xFFEDF3EF);
+  static const sageLine = Color(0xFFCDE0D3);
+  static const goldSoft = Color(0xFFF7F2E6);
+  static const goldLine = Color(0xFFE4D3AF);
+  static const negativeSoft = Color(0xFFFAF0EF);
 
   // ── Ink & Contrast Hierarchy (WCAG AA+) ───────────────────────────────────
   static const ink = navy;
@@ -255,7 +260,7 @@ class LG {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         height: 66,
-        indicatorColor: const Color(0x14102D3F),
+        indicatorColor: goldSoft,
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
@@ -263,7 +268,7 @@ class LG {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? navy : muted,
+            color: selected ? gold : muted,
             size: 22,
           );
         }),
@@ -322,7 +327,7 @@ class LG {
           borderRadius: BorderRadius.circular(rControl),
         ),
         focusedBorder: OutlineInputBorder(
-          borderSide: const BorderSide(color: navy, width: 1.4),
+          borderSide: const BorderSide(color: gold, width: 1.5),
           borderRadius: BorderRadius.circular(rControl),
         ),
         errorBorder: OutlineInputBorder(
@@ -386,7 +391,7 @@ class LG {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: ink,
+          foregroundColor: goldDeep,
           textStyle: const TextStyle(
               fontFamily: uiFont, fontSize: 14, fontWeight: FontWeight.w600),
         ),
@@ -396,20 +401,20 @@ class LG {
           (states) => states.contains(WidgetState.selected) ? white : muted,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? navy : line,
+          (states) => states.contains(WidgetState.selected) ? sage : line,
         ),
         trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? navy : white,
+          (states) => states.contains(WidgetState.selected) ? sage : white,
         ),
         checkColor: WidgetStateProperty.all(white),
         side: const BorderSide(color: lineStrong, width: 1.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: navy,
+        color: sage,
         linearTrackColor: line,
       ),
       bottomSheetTheme: const BottomSheetThemeData(
@@ -457,6 +462,17 @@ class LG {
       return 'UGX ${(amount / 1000000).toStringAsFixed(1)}M';
     }
     return 'UGX ${NumberFormat('#,##0').format(amount)}';
+  }
+
+  static String moneyIn(int amount,
+      [String currency = 'UGX', bool compact = false]) {
+    if (compact && amount.abs() >= 1000000000) {
+      return '$currency ${(amount / 1000000000).toStringAsFixed(2)}B';
+    }
+    if (compact && amount.abs() >= 1000000) {
+      return '$currency ${(amount / 1000000).toStringAsFixed(1)}M';
+    }
+    return '$currency ${NumberFormat('#,##0').format(amount)}';
   }
 
   static String date(DateTime date) => DateFormat('dd MMM yyyy').format(date);

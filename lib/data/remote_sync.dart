@@ -127,7 +127,7 @@ class RemoteSyncEventRecord {
 
 typedef OutboxLoader = Future<List<RemoteSyncEvent>> Function();
 typedef OutboxAck = Future<void> Function(Iterable<String> ids);
-typedef PullHandler = Future<void> Function(RemoteSyncEventRecord record);
+typedef PullHandler = Future<dynamic> Function(RemoteSyncEventRecord record);
 
 /// Real implementation of [SyncService] talking to the LonyoGang backend.
 /// Handles chunked outbox pushing + acknowledgement, keyset-paginated event
@@ -289,7 +289,14 @@ class RemoteSyncService implements SyncService {
       if (events.isEmpty) break;
       for (final event in events) {
         try {
-          await pullHandler(event);
+          final outcome = await pullHandler(event);
+          if (outcome == false) {
+            // Vault is locked or content key unavailable — stop here so the
+            // cursor never advances past undecrypted events.
+            return (!advanced || cursor == null || cursorId == null)
+                ? null
+                : (receivedAt: cursor, eventId: cursorId);
+          }
         } catch (err) {
           // Never wedge the sync cursor on a single malformed peer event.
           debugPrint('[remote_sync] skipped event ${event.id}: $err');
@@ -671,7 +678,8 @@ class RemoteSyncService implements SyncService {
 
   // ---------- Shamir Recovery ----------
 
-  Future<({String deviceShare, String printableShare})> enrollRecovery({
+  Future<({Uint8List wrapKey, String deviceShare, String printableShare})>
+      enrollRecovery({
     required String password,
   }) async {
     final creds = await credentialsLoader();
@@ -681,12 +689,34 @@ class RemoteSyncService implements SyncService {
         body: jsonEncode({'password': password}));
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     return (
+      wrapKey: decoded['wrapKey'] is String
+          ? base64Decode(decoded['wrapKey'] as String)
+          : Uint8List(0),
       deviceShare: decoded['deviceShare'] as String,
       printableShare: decoded['printableShare'] as String,
     );
   }
 
-  Future<Uint8List> redeemRecovery({
+  Future<void> putRecoveryEnvelope(Uint8List recoveryWrappedKey) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri.resolve('/recovery/envelope');
+    await _request(
+      'PUT',
+      uri,
+      creds,
+      body: jsonEncode({
+        'recoveryWrappedKey': base64Encode(recoveryWrappedKey),
+      }),
+    );
+  }
+
+  Future<
+      ({
+        Uint8List wrapKey,
+        String serverShare,
+        Uint8List? recoveryWrappedKey,
+      })> redeemRecoveryEnvelope({
     required String printableShare,
     required String password,
   }) async {
@@ -703,7 +733,28 @@ class RemoteSyncService implements SyncService {
       }),
     );
     final decoded = jsonDecode(text) as Map<String, dynamic>;
-    return base64Decode(decoded['wrapKey'] as String);
+    final rawWrap = decoded['wrapKey'] as String?;
+    final rawShare = decoded['serverShare'] as String? ?? '';
+    final rawWrapped = decoded['recoveryWrappedKey'] as String?;
+    return (
+      wrapKey: rawWrap != null ? base64Decode(rawWrap) : Uint8List(0),
+      serverShare: rawShare,
+      recoveryWrappedKey:
+          rawWrapped != null && rawWrapped.isNotEmpty
+              ? base64Decode(rawWrapped)
+              : null,
+    );
+  }
+
+  Future<Uint8List> redeemRecovery({
+    required String printableShare,
+    required String password,
+  }) async {
+    final res = await redeemRecoveryEnvelope(
+      printableShare: printableShare,
+      password: password,
+    );
+    return res.wrapKey;
   }
 
   // ---------- Resources REST Layer ----------
@@ -780,7 +831,8 @@ class RemoteSyncService implements SyncService {
   }) async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/resources/$kind/$id');
+    final encodedId = Uri.encodeComponent(id);
+    final uri = _baseUri.resolve('/resources/$kind/$encodedId');
     final body = jsonEncode({
       'ciphertext': base64Encode(ciphertext),
       if (integrity != null) 'integrity': integrity,
@@ -812,7 +864,8 @@ class RemoteSyncService implements SyncService {
   }) async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/resources/$kind/$id');
+    final encodedId = Uri.encodeComponent(id);
+    final uri = _baseUri.resolve('/resources/$kind/$encodedId');
     await _request('DELETE', uri, creds,
         body: jsonEncode({'deviceId': deviceId}));
   }
@@ -916,8 +969,17 @@ class RemoteSyncService implements SyncService {
   Future<void> markBankImportDone(String importId, String eventId) async {
     final creds = await credentialsLoader();
     if (creds == null) throw StateError('Not signed in');
-    final uri = _baseUri.resolve('/bank/pending-imports/$importId/imported');
+    final uri = _baseUri
+        .resolve('/bank/pending-imports/${Uri.encodeComponent(importId)}/imported');
     await _request('POST', uri, creds, body: jsonEncode({'eventId': eventId}));
+  }
+
+  Future<void> dismissBankImport(String importId) async {
+    final creds = await credentialsLoader();
+    if (creds == null) throw StateError('Not signed in');
+    final uri = _baseUri
+        .resolve('/bank/pending-imports/${Uri.encodeComponent(importId)}/dismiss');
+    await _request('POST', uri, creds);
   }
 
   // ---------- Audit & Transparency ----------

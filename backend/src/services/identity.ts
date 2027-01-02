@@ -393,22 +393,25 @@ export class IdentityService {
       id: string;
       account_id: string;
       device_id: string;
+      created_at: Date;
       expires_at: Date;
       revoked_at: Date | null;
       account_status: string;
     }>(
       this.db,
-      `select s.id, s.account_id, s.device_id, s.expires_at, s.revoked_at,
+      `select s.id, s.account_id, s.device_id, s.created_at, s.expires_at, s.revoked_at,
               a.status as account_status
          from sessions s
          join accounts a on a.id = s.account_id
         where s.refresh_hash = $1`,
       [hash],
     );
+    const maxSessionAgeMs = 90 * 24 * 60 * 60 * 1000;
     if (
       !row ||
       row.revoked_at ||
       row.expires_at.getTime() < Date.now() ||
+      Date.now() - row.created_at.getTime() > maxSessionAgeMs ||
       row.account_status !== 'active'
     ) {
       // Burn the same CPU the happy path spends (issueRefresh +
@@ -426,11 +429,22 @@ export class IdentityService {
       throw new ClientError('bad_refresh', 'Refresh token is not valid');
     }
     const { token: nextRefresh, hash: nextHash } = this.tokens.issueRefresh();
-    const expiresAt = new Date(Date.now() + this.config.JWT_REFRESH_TTL_SECONDS * 1000);
-    await this.db.query(
-      `update sessions set refresh_hash = $1, refreshed_at = now(), expires_at = $2 where id = $3`,
-      [nextHash, expiresAt, row.id],
+    const expiresAt = new Date(
+      Math.min(
+        Date.now() + this.config.JWT_REFRESH_TTL_SECONDS * 1000,
+        row.created_at.getTime() + maxSessionAgeMs,
+      ),
     );
+    // Conditional atomic rotation prevents concurrent refresh race conditions.
+    const rotated = await this.db.query(
+      `update sessions
+          set refresh_hash = $1, refreshed_at = now(), expires_at = $2
+        where id = $3 and refresh_hash = $4 and revoked_at is null`,
+      [nextHash, expiresAt, row.id, hash],
+    );
+    if ((rotated.rowCount ?? 0) === 0) {
+      throw new ClientError('bad_refresh', 'Refresh token is not valid');
+    }
     const accessToken = await this.tokens.signAccess({
       accountId: row.account_id,
       sessionId: row.id,

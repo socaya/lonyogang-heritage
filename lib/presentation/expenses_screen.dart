@@ -104,13 +104,20 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
           final query = _search.text.trim().toLowerCase();
           final filtered = byPeriod.where((e) {
-            if (_filter != null && e.category != _filter) return false;
+            if (_filter != null &&
+                e.category != _filter &&
+                !e.allCategories.contains(_filter)) {
+              return false;
+            }
             if (query.isEmpty) return true;
             return e.description.toLowerCase().contains(query) ||
                 e.merchant.toLowerCase().contains(query) ||
                 e.category.toLowerCase().contains(query) ||
                 e.receiptNumber.toLowerCase().contains(query) ||
-                e.items.any((it) => it.name.toLowerCase().contains(query)) ||
+                e.items.any((it) =>
+                    it.name.toLowerCase().contains(query) ||
+                    it.category.toLowerCase().contains(query) ||
+                    it.notes.toLowerCase().contains(query)) ||
                 e.notes.toLowerCase().contains(query);
           }).toList();
 
@@ -122,13 +129,19 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               .fold<int>(0, (acc, e) => acc + e.amountUgx);
           final periodTotal =
               byPeriod.fold<int>(0, (acc, e) => acc + e.amountUgx);
-          final categories = all.map((e) => e.category).toSet().toList()
+          final categories = all
+              .expand((e) => e.allCategories)
+              .where((c) => c.isNotEmpty)
+              .toSet()
+              .toList()
             ..sort();
 
+          // Allocate mixed multi-item receipts to each item's category.
           final catTotals = <String, int>{};
           for (final ex in byPeriod) {
-            catTotals[ex.category] =
-                (catTotals[ex.category] ?? 0) + ex.amountUgx;
+            for (final entry in ex.categoryBreakdownUgx().entries) {
+              catTotals[entry.key] = (catTotals[entry.key] ?? 0) + entry.value;
+            }
           }
           final topCategories = catTotals.entries.toList()
             ..sort((a, b) => b.value.compareTo(a.value));
@@ -198,8 +211,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         ),
                         const SizedBox(height: 14),
                         Container(
-                            height: 1,
-                            color: LG.white.withValues(alpha: 0.12)),
+                            height: 1.5,
+                            color: LG.gold.withValues(alpha: 0.45)),
                         const SizedBox(height: 12),
                         Row(children: [
                           Expanded(
@@ -343,7 +356,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                     : (entry.value / periodTotal)
                                         .clamp(0.0, 1.0),
                                 minHeight: 5,
-                                color: LG.navy,
+                                color: LG.sage,
                                 backgroundColor: LG.line,
                               ),
                             ),
@@ -403,8 +416,16 @@ class _ExpenseTile extends StatelessWidget {
   const _ExpenseTile({required this.store, required this.expense});
 
   String? _unitSummary() {
-    if (expense.items.isNotEmpty) {
-      return '${expense.items.length} ${expense.items.length == 1 ? 'item' : 'items'}';
+    if (expense.isMultiItem) {
+      final preview = expense.items.take(2).map((i) => i.name).join(', ');
+      final extra = expense.items.length > 2 ? ' +${expense.items.length - 2}' : '';
+      return '${expense.items.length} items ($preview$extra)';
+    }
+    if (expense.items.length == 1) {
+      final it = expense.items.first;
+      final qty = ExpenseRecord.formatQty(it.quantity);
+      final u = it.unit.isNotEmpty ? ' ${it.unit}' : '';
+      return '$qty$u × ${LG.money(it.unitCostUgx, compact: true)}';
     }
     if (expense.quantity != null && expense.unitCostUgx != null) {
       final qty = ExpenseRecord.formatQty(expense.quantity!);
@@ -418,9 +439,11 @@ class _ExpenseTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final unitText = _unitSummary();
     final subtitle = [
-      if (expense.category.isNotEmpty) expense.category,
+      if (expense.hasMixedCategories)
+        '${expense.allCategories.length} categories'
+      else if (expense.category.isNotEmpty)
+        expense.category,
       if (expense.merchant.isNotEmpty) expense.merchant,
-      if (unitText != null) unitText,
       LG.date(expense.occurredAt),
     ].join(' · ');
     return SoftCard(
@@ -443,6 +466,13 @@ class _ExpenseTile extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: LG.muted, fontSize: 12)),
+          if (unitText != null) ...[
+            const SizedBox(height: 2),
+            Text(unitText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: LG.subtle, fontSize: 11.5)),
+          ],
         ])),
         const SizedBox(width: 10),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -523,7 +553,9 @@ class ExpenseDetailScreen extends StatelessWidget {
                 children: [
                   PageHeading(
                     current.description,
-                    subtitle: current.effectiveReceiptNumber,
+                    subtitle: current.isMultiItem
+                        ? '${current.effectiveReceiptNumber} · ${current.items.length} items on 1 receipt'
+                        : current.effectiveReceiptNumber,
                     showSubtitleInline: true,
                   ),
                   // Dark-navy total paid banner
@@ -546,7 +578,9 @@ class ExpenseDetailScreen extends StatelessWidget {
                                 color: LG.onDarkMuted, fontSize: 12),
                           ),
                         ]),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
+                        Container(width: 28, height: 2, color: LG.gold),
+                        const SizedBox(height: 8),
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
@@ -583,7 +617,10 @@ class ExpenseDetailScreen extends StatelessWidget {
                       children: [
                         if (current.items.isNotEmpty) ...[
                           for (var i = 0; i < current.items.length; i++) ...[
-                            _LineItemRow(item: current.items[i]),
+                            _LineItemRow(
+                              item: current.items[i],
+                              parentCategory: current.category,
+                            ),
                             if (i < current.items.length - 1) const Divider(),
                           ],
                         ] else if (current.quantity != null &&
@@ -595,6 +632,7 @@ class ExpenseDetailScreen extends StatelessWidget {
                               unit: current.unit,
                               unitCostUgx: current.unitCostUgx!,
                             ),
+                            parentCategory: current.category,
                           ),
                         ] else ...[
                           InfoLabel(
@@ -607,6 +645,11 @@ class ExpenseDetailScreen extends StatelessWidget {
                           label: 'Subtotal',
                           value: LG.money(current.subtotalUgx),
                         ),
+                        if (current.discountUgx > 0)
+                          InfoLabel(
+                            label: 'Discount',
+                            value: '- ${LG.money(current.discountUgx)}',
+                          ),
                         if (current.taxUgx > 0)
                           InfoLabel(
                             label: 'Tax / VAT',
@@ -619,6 +662,26 @@ class ExpenseDetailScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (current.hasMixedCategories) ...[
+                    const SizedBox(height: 18),
+                    const SectionTitle(
+                      'Category split on this receipt',
+                      hint:
+                          'Spend across mixed categories on a single receipt is allocated proportionally to each item.',
+                    ),
+                    SoftCard(
+                      child: Column(
+                        children: [
+                          for (final entry
+                              in current.categoryBreakdownUgx().entries)
+                            InfoLabel(
+                              label: entry.key,
+                              value: LG.money(entry.value),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   const SectionTitle('Transaction details'),
                   SoftCard(
@@ -722,12 +785,21 @@ class ExpenseDetailScreen extends StatelessWidget {
 
 class _LineItemRow extends StatelessWidget {
   final ExpenseLineItem item;
-  const _LineItemRow({required this.item});
+  final String parentCategory;
+  const _LineItemRow({required this.item, this.parentCategory = ''});
 
   @override
   Widget build(BuildContext context) {
     final qty = ExpenseRecord.formatQty(item.quantity);
     final unit = item.unit.isNotEmpty ? ' ${item.unit}' : '';
+    final showCat = item.category.trim().isNotEmpty &&
+        item.category.trim() != parentCategory.trim();
+    final meta = [
+      '$qty$unit × ${LG.money(item.unitCostUgx)}',
+      if (item.discountUgx > 0) '- ${LG.money(item.discountUgx)} disc',
+      if (item.taxUgx > 0) '+ ${LG.money(item.taxUgx)} tax',
+      if (showCat) item.category.trim(),
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -746,12 +818,21 @@ class _LineItemRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$qty$unit × ${LG.money(item.unitCostUgx)}',
+                  meta,
                   style: const TextStyle(
                       color: LG.muted,
                       fontSize: 12,
                       fontFeatures: LG.tabular),
                 ),
+                if (item.notes.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    item.notes.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: LG.subtle, fontSize: 11.5),
+                  ),
+                ],
               ],
             ),
           ),
@@ -778,11 +859,13 @@ class ExpenseForm extends StatefulWidget {
   final PortfolioStore store;
   final ExpenseRecord? existing;
   final bool autoTriggerScan;
+  final OcrScanResult? initialOcr;
   const ExpenseForm({
     super.key,
     required this.store,
     this.existing,
     this.autoTriggerScan = false,
+    this.initialOcr,
   });
   @override
   State<ExpenseForm> createState() => _ExpenseFormState();
@@ -807,6 +890,10 @@ class _ExpenseFormState extends State<ExpenseForm> {
       text: widget.existing?.unitCostUgx == null
           ? ''
           : widget.existing!.unitCostUgx.toString());
+  late final discountCtrl = TextEditingController(
+      text: (widget.existing?.discountUgx ?? 0) > 0
+          ? widget.existing!.discountUgx.toString()
+          : '');
   late final taxCtrl = TextEditingController(
       text: (widget.existing?.taxUgx ?? 0) > 0
           ? widget.existing!.taxUgx.toString()
@@ -844,6 +931,10 @@ class _ExpenseFormState extends State<ExpenseForm> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialOcr != null) {
+      _ocrResult = widget.initialOcr;
+      _applyOcrValues(widget.initialOcr!, overwrite: false);
+    }
     if (widget.autoTriggerScan && widget.existing == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _attachFromCamera();
@@ -874,6 +965,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
     amount.dispose();
     quantityCtrl.dispose();
     unitCostCtrl.dispose();
+    discountCtrl.dispose();
     taxCtrl.dispose();
     receiptNumberCtrl.dispose();
     customCategory.dispose();
@@ -882,169 +974,77 @@ class _ExpenseFormState extends State<ExpenseForm> {
   }
 
   /// Automatically recalculates total amount when line items or quantity × unit
-  /// cost + tax are edited.
+  /// cost − discount + tax are edited.
   void _recalculateTotal() {
+    final discount = parseDecimalAmount(discountCtrl.text) ?? 0;
     final tax = parseDecimalAmount(taxCtrl.text) ?? 0;
     if (_items.isNotEmpty) {
       final sub = _items.fold<int>(0, (s, item) => s + item.lineTotalUgx);
-      amount.text = (sub + tax).toString();
+      final afterDisc = (sub - discount).clamp(0, sub);
+      amount.text = (afterDisc + tax).toString();
       return;
     }
     final q = double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
     final u = parseDecimalAmount(unitCostCtrl.text);
     if (q != null && q > 0 && u != null && u >= 0) {
-      final total = (q * u).round() + tax;
-      amount.text = total.toString();
+      final gross = (q * u).round();
+      final afterDisc = (gross - discount).clamp(0, gross);
+      amount.text = (afterDisc + tax).toString();
     }
   }
 
-  Future<void> _openLineItemSheet({ExpenseLineItem? existing, int? index}) async {
-    final itemName = TextEditingController(text: existing?.name ?? '');
-    final itemQty = TextEditingController(
-        text: existing == null
-            ? '1'
-            : ExpenseRecord.formatQty(existing.quantity));
-    final itemUnitCost = TextEditingController(
-        text: existing == null ? '' : existing.unitCostUgx.toString());
-    var itemUnit = existing != null && _kUnits.contains(existing.unit)
-        ? existing.unit
-        : 'pcs';
-    final sheetForm = GlobalKey<FormState>();
+  /// Promotes an already-entered single item into Item #1 when the user taps
+  /// "Add item" to convert a single purchase into a multi-item receipt.
+  void _promoteSingleEntryToFirstItemIfNeeded() {
+    if (_items.isNotEmpty) return;
+    final name = description.text.trim();
+    final q = double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
+    final u = parseDecimalAmount(unitCostCtrl.text);
+    if (name.isNotEmpty && u != null && u > 0) {
+      _items.add(ExpenseLineItem(
+        id: makeId(),
+        name: name,
+        quantity: (q != null && q > 0) ? q : 1,
+        unit: unit,
+        unitCostUgx: u,
+      ));
+      quantityCtrl.clear();
+      unitCostCtrl.clear();
+    }
+  }
 
-    final savedItem = await showModalBottomSheet<ExpenseLineItem>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: LG.white,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              4,
-              20,
-              20 + MediaQuery.of(ctx).viewInsets.bottom,
-            ),
-            child: Form(
-              key: sheetForm,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    existing == null ? 'Add line item' : 'Edit line item',
-                    style: Theme.of(ctx).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 14),
-                  FormFieldBlock(
-                    title: 'Item name',
-                    required: true,
-                    child: TextFormField(
-                      controller: itemName,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                          hintText: 'e.g. Cooking oil 5L, Petrol'),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'Required' : null,
-                    ),
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: FormFieldBlock(
-                          title: 'Quantity',
-                          required: true,
-                          child: TextFormField(
-                            controller: itemQty,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                  RegExp(r'[\d.]')),
-                            ],
-                            validator: (v) {
-                              final n = double.tryParse(v?.trim() ?? '');
-                              return n == null || n <= 0 ? 'Invalid' : null;
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FormFieldBlock(
-                          title: 'Unit',
-                          child: DropdownButtonFormField<String>(
-                            initialValue: itemUnit,
-                            isExpanded: true,
-                            items: _kUnits
-                                .map((u) =>
-                                    DropdownMenuItem(value: u, child: Text(u)))
-                                .toList(),
-                            onChanged: (v) =>
-                                setModalState(() => itemUnit = v ?? itemUnit),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  FormFieldBlock(
-                    title: 'Unit cost (UGX)',
-                    required: true,
-                    child: TextFormField(
-                      controller: itemUnitCost,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                      ],
-                      decoration: const InputDecoration(hintText: '0'),
-                      validator: requireDecimalAmount,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  ElevatedButton(
-                    onPressed: () {
-                      if (!sheetForm.currentState!.validate()) return;
-                      final qty = double.parse(itemQty.text.trim());
-                      final cost = parseDecimalAmount(itemUnitCost.text) ?? 0;
-                      Navigator.pop(
-                        ctx,
-                        ExpenseLineItem(
-                          name: itemName.text.trim(),
-                          quantity: qty,
-                          unit: itemUnit,
-                          unitCostUgx: cost,
-                        ),
-                      );
-                    },
-                    child: Text(existing == null ? 'Add item' : 'Update item'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    itemName.dispose();
-    itemQty.dispose();
-    itemUnitCost.dispose();
-    if (savedItem == null || !mounted) return;
+  void _commitLineItem(ExpenseLineItem savedItem, {int? index}) {
     setState(() {
       if (index != null) {
         _items[index] = savedItem;
       } else {
+        _promoteSingleEntryToFirstItemIfNeeded();
         _items.add(savedItem);
       }
-      if (description.text.trim().isEmpty) {
+      if (description.text.trim().isEmpty ||
+          (_items.length >= 2 && description.text.trim() == _items.first.name)) {
+        final m = merchant.text.trim();
         description.text = _items.length == 1
             ? savedItem.name
-            : '${_items.first.name} + ${_items.length - 1} more';
+            : (m.isNotEmpty
+                ? '$m (${_items.length} items)'
+                : '${_items.first.name} + ${_items.length - 1} more');
       }
       _recalculateTotal();
     });
+  }
+
+  Future<void> _openLineItemSheet({ExpenseLineItem? existing, int? index}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: LG.white,
+      builder: (ctx) => _LineItemEditorSheet(
+        existing: existing,
+        onCommit: (item) => _commitLineItem(item, index: index),
+      ),
+    );
   }
 
   @override
@@ -1091,8 +1091,11 @@ class _ExpenseFormState extends State<ExpenseForm> {
                     if (_ocrResult != null) {
                       showOcrTextSheet(
                         context,
-                        title: 'Receipt text (OCR)',
+                        title: 'Decoded receipt (OCR)',
                         result: _ocrResult!,
+                        onApply: _ocrResult!.hasExtractedFields
+                            ? () => _applyOcr(_ocrResult!, overwrite: true)
+                            : null,
                       );
                     }
                   },
@@ -1213,7 +1216,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
               SectionTitle(
                 'Line items (${_items.length})',
                 hint:
-                    'Optional itemized breakdown for multi-item purchases and PDF receipts.',
+                    'Add every purchased item that shares this receipt — each with its own quantity, unit cost, optional category, and discount.',
                 action: TextButton.icon(
                   onPressed: () => _openLineItemSheet(),
                   icon: const Icon(Icons.add, size: 17),
@@ -1231,7 +1234,12 @@ class _ExpenseFormState extends State<ExpenseForm> {
                           child: InkWell(
                             onTap: () => _openLineItemSheet(
                                 existing: _items[i], index: i),
-                            child: _LineItemRow(item: _items[i]),
+                            child: _LineItemRow(
+                              item: _items[i],
+                              parentCategory: category == kOtherSentinel
+                                  ? customCategory.text.trim()
+                                  : category,
+                            ),
                           ),
                         ),
                         IconButton(
@@ -1246,34 +1254,79 @@ class _ExpenseFormState extends State<ExpenseForm> {
                       ]),
                       if (i < _items.length - 1) const Divider(height: 1),
                     ],
+                    const Divider(height: 12),
+                    InfoLabel(
+                      label: 'Items subtotal (${_items.length})',
+                      value: LG.money(_items.fold<int>(
+                          0, (s, item) => s + item.lineTotalUgx)),
+                    ),
+                    Builder(builder: (_) {
+                      final sub = _items.fold<int>(
+                          0, (s, item) => s + item.lineTotalUgx);
+                      final disc = parseDecimalAmount(discountCtrl.text) ?? 0;
+                      final tax = parseDecimalAmount(taxCtrl.text) ?? 0;
+                      final expected =
+                          (sub - disc).clamp(0, sub) + (tax > 0 ? tax : 0);
+                      final entered = parseDecimalAmount(amount.text) ?? 0;
+                      final delta = entered - expected;
+                      if (delta == 0) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(children: [
+                          Expanded(
+                            child: Text(
+                              'Total differs from items by ${LG.money(delta.abs())}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: LG.warning),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(_recalculateTotal),
+                            child: const Text('Sync total'),
+                          ),
+                        ]),
+                      );
+                    }),
                   ]),
                 ),
                 const SizedBox(height: 14),
               ],
 
+              FormFieldBlock(
+                title: 'Total amount (UGX)',
+                required: true,
+                child: TextFormField(
+                  controller: amount,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                  ],
+                  decoration: const InputDecoration(hintText: '0'),
+                  onChanged: (_) => setState(() {}),
+                  validator: requireDecimalAmount,
+                ),
+              ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    flex: 3,
                     child: FormFieldBlock(
-                      title: 'Total amount (UGX)',
-                      required: true,
+                      title: 'Discount (UGX)',
                       child: TextFormField(
-                        controller: amount,
+                        controller: discountCtrl,
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
                         inputFormatters: [
                           FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
                         ],
                         decoration: const InputDecoration(hintText: '0'),
-                        validator: requireDecimalAmount,
+                        onChanged: (_) => setState(_recalculateTotal),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    flex: 2,
                     child: FormFieldBlock(
                       title: 'Tax / VAT (UGX)',
                       child: TextFormField(
@@ -1549,36 +1602,81 @@ class _ExpenseFormState extends State<ExpenseForm> {
 
   void _applyOcr(OcrScanResult ocr, {required bool overwrite}) {
     setState(() {
-      if (ocr.amountUgx != null && (overwrite || amount.text.trim().isEmpty)) {
-        amount.text = ocr.amountUgx.toString();
-      }
-      if (ocr.merchant != null && (overwrite || merchant.text.trim().isEmpty)) {
-        merchant.text = ocr.merchant!;
-      }
-      if (ocr.description != null &&
-          (overwrite || description.text.trim().isEmpty)) {
-        description.text = ocr.description!;
-      }
-      if (ocr.category != null &&
-          _kExpenseCategories.contains(ocr.category) &&
-          (overwrite || category.isEmpty)) {
-        category = ocr.category!;
-      }
-      if (ocr.paymentMethod != null &&
-          _kPaymentMethods.contains(ocr.paymentMethod) &&
-          (overwrite || paymentMethod == 'Cash')) {
-        paymentMethod = ocr.paymentMethod!;
-      }
-      if (ocr.date != null &&
-          !ocr.date!.isAfter(DateTime.now()) &&
-          (overwrite || widget.existing == null)) {
-        date = ocr.date!;
-      }
-      if (ocr.referenceNumber != null &&
-          (overwrite || receiptNumberCtrl.text.trim().isEmpty)) {
-        receiptNumberCtrl.text = ocr.referenceNumber!;
-      }
+      _applyOcrValues(ocr, overwrite: overwrite);
     });
+  }
+
+  void _applyOcrValues(OcrScanResult ocr, {required bool overwrite}) {
+    // Allocate decoded line items (multi-item receipts populate Line items;
+    // single-item receipts populate Quantity × Unit cost).
+    if (ocr.items.length >= 2) {
+      if (overwrite || _items.isEmpty) {
+        _items
+          ..clear()
+          ..addAll(ocr.items);
+        quantityCtrl.clear();
+        unitCostCtrl.clear();
+      }
+    } else if (ocr.items.length == 1) {
+      final item = ocr.items.first;
+      if (_items.isNotEmpty && overwrite) {
+        _items
+          ..clear()
+          ..add(item);
+      } else if (_items.isEmpty &&
+          (overwrite ||
+              (quantityCtrl.text.trim().isEmpty &&
+                  unitCostCtrl.text.trim().isEmpty))) {
+        quantityCtrl.text = ExpenseRecord.formatQty(item.quantity);
+        if (_kUnits.contains(item.unit)) {
+          unit = item.unit;
+        }
+        unitCostCtrl.text = item.unitCostUgx.toString();
+      }
+    }
+
+    if (ocr.discountUgx != null &&
+        ocr.discountUgx! > 0 &&
+        (overwrite || discountCtrl.text.trim().isEmpty)) {
+      discountCtrl.text = ocr.discountUgx.toString();
+    }
+    if (ocr.taxUgx != null &&
+        ocr.taxUgx! > 0 &&
+        (overwrite || taxCtrl.text.trim().isEmpty)) {
+      taxCtrl.text = ocr.taxUgx.toString();
+    }
+    if (ocr.amountUgx != null && (overwrite || amount.text.trim().isEmpty)) {
+      amount.text = ocr.amountUgx.toString();
+    } else if (ocr.items.isNotEmpty &&
+        (overwrite || amount.text.trim().isEmpty)) {
+      _recalculateTotal();
+    }
+    if (ocr.merchant != null && (overwrite || merchant.text.trim().isEmpty)) {
+      merchant.text = ocr.merchant!;
+    }
+    if (ocr.description != null &&
+        (overwrite || description.text.trim().isEmpty)) {
+      description.text = ocr.description!;
+    }
+    if (ocr.category != null &&
+        _kExpenseCategories.contains(ocr.category) &&
+        (overwrite || category.isEmpty)) {
+      category = ocr.category!;
+    }
+    if (ocr.paymentMethod != null &&
+        _kPaymentMethods.contains(ocr.paymentMethod) &&
+        (overwrite || paymentMethod == 'Cash')) {
+      paymentMethod = ocr.paymentMethod!;
+    }
+    if (ocr.date != null &&
+        !ocr.date!.isAfter(DateTime.now()) &&
+        (overwrite || widget.existing == null)) {
+      date = ocr.date!;
+    }
+    if (ocr.referenceNumber != null &&
+        (overwrite || receiptNumberCtrl.text.trim().isEmpty)) {
+      receiptNumberCtrl.text = ocr.referenceNumber!;
+    }
   }
 
   Future<void> _previewReceipt() async {
@@ -1615,6 +1713,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
           : double.tryParse(quantityCtrl.text.replaceAll(',', '').trim());
       final parsedUnitCost =
           _items.isNotEmpty ? null : parseDecimalAmount(unitCostCtrl.text);
+      final parsedDiscount = parseDecimalAmount(discountCtrl.text) ?? 0;
       final parsedTax = parseDecimalAmount(taxCtrl.text) ?? 0;
 
       var record = ExpenseRecord(
@@ -1626,6 +1725,7 @@ class _ExpenseFormState extends State<ExpenseForm> {
         quantity: parsedQty != null && parsedQty > 0 ? parsedQty : null,
         unit: parsedQty != null && parsedQty > 0 ? unit : '',
         unitCostUgx: parsedUnitCost,
+        discountUgx: parsedDiscount > 0 ? parsedDiscount : 0,
         taxUgx: parsedTax > 0 ? parsedTax : 0,
         receiptNumber: receiptNumberCtrl.text.trim(),
         items: List<ExpenseLineItem>.unmodifiable(_items),
@@ -1761,16 +1861,39 @@ class _ReceiptPicker extends StatelessWidget {
                     color: LG.navy, size: 18),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    ocrResult!.hasExtractedFields
-                        ? 'OCR: ${ocrResult!.summary()}'
-                        : 'Text recognized — tap to view',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: LG.navy),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ocrResult!.hasExtractedFields
+                            ? ocrResult!.summary()
+                            : 'Text recognized — tap to inspect',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: LG.navy),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          ocrResult!.looksHandwritten
+                              ? 'Handwritten'
+                              : 'Typed / printed',
+                          ocrResult!.targetLabel,
+                          if (ocrResult!.items.isNotEmpty)
+                            '${ocrResult!.items.length} ${ocrResult!.items.length == 1 ? 'item' : 'items'}',
+                          'Tap to review',
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: LG.muted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (ocrResult!.hasExtractedFields)
@@ -1802,5 +1925,302 @@ class _ReceiptPicker extends StatelessWidget {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
+/// Dedicated StatefulWidget for adding or editing a purchased line item on an
+/// expense receipt. Owns its own [TextEditingController] lifecycle so closing
+/// animations never touch disposed controllers, and supports rapid multi-item
+/// entry via "Add & next".
+class _LineItemEditorSheet extends StatefulWidget {
+  final ExpenseLineItem? existing;
+  final ValueChanged<ExpenseLineItem> onCommit;
+
+  const _LineItemEditorSheet({
+    this.existing,
+    required this.onCommit,
+  });
+
+  @override
+  State<_LineItemEditorSheet> createState() => _LineItemEditorSheetState();
+}
+
+class _LineItemEditorSheetState extends State<_LineItemEditorSheet> {
+  final _sheetForm = GlobalKey<FormState>();
+  late final TextEditingController _name =
+      TextEditingController(text: widget.existing?.name ?? '');
+  late final TextEditingController _qty = TextEditingController(
+      text: widget.existing == null
+          ? '1'
+          : ExpenseRecord.formatQty(widget.existing!.quantity));
+  late final TextEditingController _unitCost = TextEditingController(
+      text: widget.existing == null
+          ? ''
+          : widget.existing!.unitCostUgx.toString());
+  late final TextEditingController _discount = TextEditingController(
+      text: (widget.existing?.discountUgx ?? 0) > 0
+          ? widget.existing!.discountUgx.toString()
+          : '');
+  late final TextEditingController _notes =
+      TextEditingController(text: widget.existing?.notes ?? '');
+
+  late String _unit = widget.existing != null &&
+          _kUnits.contains(widget.existing!.unit)
+      ? widget.existing!.unit
+      : 'pcs';
+  late String _category = widget.existing != null &&
+          widget.existing!.category.isNotEmpty &&
+          _kExpenseCategories.contains(widget.existing!.category)
+      ? widget.existing!.category
+      : '';
+  int _addedCount = 0;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _qty.dispose();
+    _unitCost.dispose();
+    _discount.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  int _previewTotal() {
+    final q = double.tryParse(_qty.text.trim()) ?? 0;
+    final c = parseDecimalAmount(_unitCost.text) ?? 0;
+    final d = parseDecimalAmount(_discount.text) ?? 0;
+    final gross = (q * c).round();
+    return (gross - d).clamp(0, gross);
+  }
+
+  ExpenseLineItem _buildCurrentItem() {
+    final qty = double.parse(_qty.text.trim());
+    final cost = parseDecimalAmount(_unitCost.text) ?? 0;
+    final disc = parseDecimalAmount(_discount.text) ?? 0;
+    return ExpenseLineItem(
+      id: widget.existing?.id.isNotEmpty == true
+          ? widget.existing!.id
+          : makeId(),
+      name: _name.text.trim(),
+      category: _category,
+      quantity: qty,
+      unit: _unit,
+      unitCostUgx: cost,
+      discountUgx: disc > 0 ? disc : 0,
+      notes: _notes.text.trim(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = widget.existing == null;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          20 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Form(
+          key: _sheetForm,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isNew ? 'Add purchased item' : 'Edit purchased item',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (_addedCount > 0)
+                        Text(
+                          '$_addedCount ${_addedCount == 1 ? 'item' : 'items'} added to receipt',
+                          style: const TextStyle(
+                              color: LG.positive,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600),
+                        ),
+                    ],
+                  ),
+                ),
+                Text(
+                  LG.money(_previewTotal()),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14.5,
+                    color: LG.navy,
+                    fontFeatures: LG.tabular,
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 14),
+              FormFieldBlock(
+                title: 'Item name',
+                required: true,
+                child: TextFormField(
+                  controller: _name,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                      hintText: 'e.g. Cooking oil 5L, Cement, Soap'),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'Required' : null,
+                ),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Quantity',
+                      required: true,
+                      child: TextFormField(
+                        controller: _qty,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
+                        ],
+                        onChanged: (_) => setState(() {}),
+                        validator: (v) {
+                          final n = double.tryParse(v?.trim() ?? '');
+                          return n == null || n <= 0 ? 'Invalid' : null;
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Unit',
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _unit,
+                        isExpanded: true,
+                        items: _kUnits
+                            .map((u) =>
+                                DropdownMenuItem(value: u, child: Text(u)))
+                            .toList(),
+                        onChanged: (v) =>
+                            setState(() => _unit = v ?? _unit),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: FormFieldBlock(
+                      title: 'Unit cost (UGX)',
+                      required: true,
+                      child: TextFormField(
+                        controller: _unitCost,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                        onChanged: (_) => setState(() {}),
+                        validator: requireDecimalAmount,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FormFieldBlock(
+                      title: 'Discount (UGX)',
+                      child: TextFormField(
+                        controller: _discount,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              FormFieldBlock(
+                title: 'Item category (optional)',
+                help:
+                    'Use when one receipt covers multiple categories (e.g. groceries + personal care).',
+                child: DropdownButtonFormField<String>(
+                  initialValue: _category,
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(
+                        value: '', child: Text('Same as receipt category')),
+                    ..._kExpenseCategories.map(
+                        (c) => DropdownMenuItem(value: c, child: Text(c))),
+                  ],
+                  onChanged: (v) => setState(() => _category = v ?? ''),
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Item note (optional)',
+                child: TextFormField(
+                  controller: _notes,
+                  decoration: const InputDecoration(
+                      hintText: 'Brand, size, warranty, or spec'),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (isNew)
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        if (!_sheetForm.currentState!.validate()) return;
+                        widget.onCommit(_buildCurrentItem());
+                        setState(() {
+                          _addedCount++;
+                          _name.clear();
+                          _qty.text = '1';
+                          _unitCost.clear();
+                          _discount.clear();
+                          _notes.clear();
+                          _category = '';
+                        });
+                      },
+                      child: const Text('Add & next'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if (!_sheetForm.currentState!.validate()) return;
+                        widget.onCommit(_buildCurrentItem());
+                        Navigator.pop(context);
+                      },
+                      child: const Text('Add item'),
+                    ),
+                  ),
+                ])
+              else
+                ElevatedButton(
+                  onPressed: () {
+                    if (!_sheetForm.currentState!.validate()) return;
+                    widget.onCommit(_buildCurrentItem());
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Update item'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

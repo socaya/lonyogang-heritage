@@ -43,12 +43,15 @@ class ReportGenerator {
 
   static const _navy = PdfColor.fromInt(0xFF102D3F);
   static const _gold = PdfColor.fromInt(0xFFB58A3A);
+  static const _sage = PdfColor.fromInt(0xFF62816B);
+  static const _positive = PdfColor.fromInt(0xFF2E6F4E);
   static const _muted = PdfColor.fromInt(0xFF5A6B74);
   static const _line = PdfColor.fromInt(0xFFE2E7E4);
   static const _surface = PdfColor.fromInt(0xFFF6F8F7);
   static const _negative = PdfColor.fromInt(0xFFAB4E46);
   static const _onDarkMuted = PdfColor.fromInt(0xFFB8C7CE);
   static const _white = PdfColors.white;
+  static _PdfFonts? _cachedFonts;
 
   static String _money(int amount) =>
       'UGX ${NumberFormat('#,##0').format(amount)}';
@@ -179,6 +182,42 @@ class ReportGenerator {
             if (periodExpenses.isEmpty)
               _emptyNote('No daily expenses recorded for this period.', fonts)
             else ...[
+              () {
+                final catTotals = <String, int>{};
+                var grand = 0;
+                for (final ex in periodExpenses) {
+                  grand += ex.amountUgx;
+                  for (final entry in ex.categoryBreakdownUgx().entries) {
+                    catTotals[entry.key] =
+                        (catTotals[entry.key] ?? 0) + entry.value;
+                  }
+                }
+                final sortedCats = catTotals.entries.toList()
+                  ..sort((a, b) => b.value.compareTo(a.value));
+                return _dataTable(
+                  headers: const ['Category', 'Spend', 'Share'],
+                  alignments: const [
+                    pw.Alignment.centerLeft,
+                    pw.Alignment.centerRight,
+                    pw.Alignment.centerRight,
+                  ],
+                  rows: [
+                    for (final c in sortedCats)
+                      [
+                        c.key,
+                        _money(c.value),
+                        grand <= 0
+                            ? '0.0%'
+                            : '${((c.value / grand) * 100).toStringAsFixed(1)}%',
+                      ],
+                  ],
+                  fonts: fonts,
+                );
+              }(),
+              pw.SizedBox(height: 12),
+              _sectionHeading(
+                  'Receipts & Itemized Entries (${periodExpenses.length})',
+                  fonts),
               _expensesTable(periodExpenses.take(100).toList(), fonts),
               if (periodExpenses.length > 100)
                 _emptyNote(
@@ -333,23 +372,51 @@ class ReportGenerator {
           'Class',
           'Category',
           'Institution',
-          'Full Value (UGX)',
+          'Currency',
+          'Identifier (Ticker / Title / Reg)',
+          'Units',
+          'Unit Price',
+          'Full Value',
+          'Original Cost',
           'Ownership (%)',
-          'Attributable Value (UGX)',
+          'Attributable Value',
           'Valuation Date',
+          'Acquired At',
+          'Maturity / Lease Expiry',
+          'Tenure / Occupancy',
+          'Monthly Rent',
+          'Liquidity',
+          'Location',
+          'Insured Value',
           'Status',
         ],
       ]);
       for (final a in state.assets.where((x) => !x.archived)) {
+        final expiry = a.maturityDate ?? a.leaseExpiryDate;
+        final propMeta = [a.tenureType, a.occupancyStatus]
+            .where((s) => s.isNotEmpty)
+            .join(' · ');
         rows.add([
           a.name,
           a.kind.name,
           a.category,
           a.institution,
+          a.currency,
+          a.primaryIdentifier,
+          a.units == null ? '' : ExpenseRecord.formatQty(a.units!),
+          a.unitPriceUgx?.toString() ?? '',
           a.valueUgx.toString(),
+          a.costUgx > 0 ? a.costUgx.toString() : '',
           (a.ownershipBps / 100).toStringAsFixed(2),
           a.attributableUgx.toString(),
           _isoDay(a.valuedAt),
+          a.acquiredAt == null ? '' : _isoDay(a.acquiredAt!),
+          expiry == null ? '' : _isoDay(expiry),
+          propMeta,
+          (a.monthlyRentUgx ?? 0) > 0 ? a.monthlyRentUgx.toString() : '',
+          a.liquidity,
+          a.location,
+          (a.insuredValueUgx ?? 0) > 0 ? a.insuredValueUgx.toString() : '',
           a.status.name,
         ]);
       }
@@ -360,9 +427,17 @@ class ReportGenerator {
           'Name',
           'Category',
           'Lender',
-          'Outstanding (UGX)',
+          'Currency',
+          'Outstanding',
+          'Principal',
+          'APR (%)',
+          'Monthly Payment',
           'Ownership (%)',
-          'Attributable (UGX)',
+          'Attributable',
+          'Start Date',
+          'Due Date',
+          'Collateral',
+          'Co-borrowers',
           'As Of',
         ],
       ]);
@@ -371,9 +446,19 @@ class ReportGenerator {
           l.name,
           l.category,
           l.lender,
+          l.currency,
           l.outstandingUgx.toString(),
+          l.principalUgx > 0 ? l.principalUgx.toString() : '',
+          l.interestRateBps > 0
+              ? (l.interestRateBps / 100).toStringAsFixed(2)
+              : '',
+          (l.monthlyPaymentUgx ?? 0) > 0 ? l.monthlyPaymentUgx.toString() : '',
           (l.ownershipBps / 100).toStringAsFixed(2),
           l.attributableUgx.toString(),
+          l.startDate == null ? '' : _isoDay(l.startDate!),
+          l.dueAt == null ? '' : _isoDay(l.dueAt!),
+          l.collateral,
+          l.coBorrowers,
           _isoDay(l.asOf),
         ]);
       }
@@ -433,37 +518,48 @@ class ReportGenerator {
           .toList()
         ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
       rows.addAll([
-        ['SECTION', 'Daily Expenses (${_periodLabel(periodDays)})'],
+        ['SECTION', 'Daily Expenses — Itemized Ledger (${_periodLabel(periodDays)})'],
         [
           'Date',
           'Receipt No.',
-          'Category',
-          'Description',
           'Merchant',
+          'Category',
+          'Item / Description',
           'Qty',
           'Unit',
           'Unit Cost (UGX)',
-          'Tax (UGX)',
+          'Item Discount (UGX)',
+          'Item Total (UGX)',
+          'Receipt Discount (UGX)',
+          'Receipt Tax (UGX)',
+          'Receipt Total (UGX)',
           'Method',
-          'Total (UGX)',
           'Notes',
         ],
       ]);
       for (final ex in expenses) {
-        rows.add([
-          _isoDay(ex.occurredAt),
-          ex.effectiveReceiptNumber,
-          ex.category,
-          ex.description,
-          ex.merchant,
-          ex.quantity == null ? '' : ExpenseRecord.formatQty(ex.quantity!),
-          ex.unit,
-          ex.unitCostUgx?.toString() ?? '',
-          ex.taxUgx > 0 ? ex.taxUgx.toString() : '',
-          ex.paymentMethod,
-          ex.amountUgx.toString(),
-          ex.notes,
-        ]);
+        final lineItems = ex.effectiveItems;
+        for (var i = 0; i < lineItems.length; i++) {
+          final item = lineItems[i];
+          final isFirst = i == 0;
+          rows.add([
+            _isoDay(ex.occurredAt),
+            ex.effectiveReceiptNumber,
+            ex.merchant,
+            item.effectiveCategory(ex.category),
+            item.name,
+            ExpenseRecord.formatQty(item.quantity),
+            item.unit,
+            item.unitCostUgx.toString(),
+            item.discountUgx > 0 ? item.discountUgx.toString() : '',
+            item.lineTotalUgx.toString(),
+            isFirst && ex.discountUgx > 0 ? ex.discountUgx.toString() : '',
+            isFirst && ex.taxUgx > 0 ? ex.taxUgx.toString() : '',
+            isFirst ? ex.amountUgx.toString() : '',
+            ex.paymentMethod,
+            item.notes.isNotEmpty ? item.notes : (isFirst ? ex.notes : ''),
+          ]);
+        }
       }
       rows.add([]);
     }
@@ -608,7 +704,9 @@ class ReportGenerator {
         ..writeln('  • Entries logged:   ${expenses.length}');
       final byCat = <String, int>{};
       for (final ex in expenses) {
-        byCat[ex.category] = (byCat[ex.category] ?? 0) + ex.amountUgx;
+        for (final entry in ex.categoryBreakdownUgx().entries) {
+          byCat[entry.key] = (byCat[entry.key] ?? 0) + entry.value;
+        }
       }
       final top = byCat.entries.toList()
         ..sort((a, b) => b.value.compareTo(a.value));
@@ -672,13 +770,20 @@ class ReportGenerator {
   }
 
   static String _csvEscape(String value) {
-    if (value.contains(',') ||
-        value.contains('"') ||
-        value.contains('\n') ||
-        value.contains('\r')) {
-      return '"${value.replaceAll('"', '""')}"';
+    // Guard against spreadsheet CSV formula injection (=, +, -, @, tab, CR)
+    var safe = value;
+    if (safe.isNotEmpty &&
+        const ['=', '+', '-', '@', '\t', '\r'].contains(safe[0]) &&
+        double.tryParse(safe) == null) {
+      safe = "'$safe";
     }
-    return value;
+    if (safe.contains(',') ||
+        safe.contains('"') ||
+        safe.contains('\n') ||
+        safe.contains('\r')) {
+      return '"${safe.replaceAll('"', '""')}"';
+    }
+    return safe;
   }
 
   // ── PDF Visual Components ─────────────────────────────────────────────────
@@ -756,7 +861,7 @@ class ReportGenerator {
             ],
           ),
           pw.SizedBox(height: 12),
-          pw.Container(height: 1, color: _line),
+          pw.Container(height: 1.5, color: _gold),
           pw.SizedBox(height: 12),
           pw.Text(
             kind.title,
@@ -959,13 +1064,20 @@ class ReportGenerator {
   static pw.Widget _sectionHeading(String text, _PdfFonts fonts) =>
       pw.Padding(
         padding: const pw.EdgeInsets.only(bottom: 6),
-        child: pw.Text(
-          text,
-          style: pw.TextStyle(
-            font: fonts.displayBold,
-            fontSize: 11.5,
-            color: _navy,
-          ),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Container(width: 2.5, height: 11, color: _sage),
+            pw.SizedBox(width: 6),
+            pw.Text(
+              text,
+              style: pw.TextStyle(
+                font: fonts.displayBold,
+                fontSize: 11.5,
+                color: _navy,
+              ),
+            ),
+          ],
         ),
       );
 
@@ -990,7 +1102,12 @@ class ReportGenerator {
             false,
             totals.liabilities > 0 ? _negative : _navy,
           ),
-          ('Net Worth', _money(totals.netWorth), true, _navy),
+          (
+            'Net Worth',
+            _money(totals.netWorth),
+            true,
+            totals.netWorth >= 0 ? _positive : _negative,
+          ),
         ],
         fonts,
       );
@@ -1126,8 +1243,12 @@ class ReportGenerator {
           for (final ex in expenses)
             [
               _date(ex.occurredAt),
-              ex.category,
-              ex.description,
+              ex.hasMixedCategories
+                  ? '${ex.category} (+${ex.allCategories.length - 1})'
+                  : ex.category,
+              ex.isMultiItem
+                  ? '${ex.description} (${ex.items.length} items)'
+                  : ex.description,
               _money(ex.amountUgx),
             ],
         ],
@@ -1365,8 +1486,14 @@ class ReportGenerator {
       for (final item in expense.items) {
         final qty = ExpenseRecord.formatQty(item.quantity);
         final unitPart = item.unit.isNotEmpty ? ' ${item.unit}' : '';
+        final discPart =
+            item.discountUgx > 0 ? ' - ${_money(item.discountUgx)} disc' : '';
+        final catPart = item.category.isNotEmpty &&
+                item.category != expense.category
+            ? ' [${item.category}]'
+            : '';
         buf.writeln(
-            '• ${item.name}: $qty$unitPart × ${_money(item.unitCostUgx)} = ${_money(item.lineTotalUgx)}');
+            '• ${item.name}$catPart: $qty$unitPart × ${_money(item.unitCostUgx)}$discPart = ${_money(item.lineTotalUgx)}');
       }
     } else if (expense.quantity != null && expense.unitCostUgx != null) {
       final qty = ExpenseRecord.formatQty(expense.quantity!);
@@ -1377,10 +1504,14 @@ class ReportGenerator {
       buf.writeln('• ${expense.description}: ${_money(expense.amountUgx)}');
     }
     buf.writeln('────────────────────────────────────────');
-    if (expense.taxUgx > 0) {
-      buf
-        ..writeln('Subtotal:    ${_money(expense.subtotalUgx)}')
-        ..writeln('Tax / VAT:   ${_money(expense.taxUgx)}');
+    if (expense.discountUgx > 0 || expense.taxUgx > 0) {
+      buf.writeln('Subtotal:    ${_money(expense.subtotalUgx)}');
+      if (expense.discountUgx > 0) {
+        buf.writeln('Discount:    - ${_money(expense.discountUgx)}');
+      }
+      if (expense.taxUgx > 0) {
+        buf.writeln('Tax / VAT:   ${_money(expense.taxUgx)}');
+      }
     }
     buf.writeln('TOTAL PAID:  ${_money(expense.amountUgx)}');
     if (expense.notes.trim().isNotEmpty) {
@@ -1407,8 +1538,15 @@ class ReportGenerator {
     final itemRows = <List<String>>[];
     if (expense.items.isNotEmpty) {
       for (final item in expense.items) {
-        itemRows.add([
+        final labelParts = <String>[
           item.name,
+          if (item.category.isNotEmpty && item.category != expense.category)
+            '[${item.category}]',
+          if (item.discountUgx > 0) '(disc -${_money(item.discountUgx)})',
+          if (item.notes.isNotEmpty) '— ${item.notes}',
+        ];
+        itemRows.add([
+          labelParts.join(' '),
           ExpenseRecord.formatQty(item.quantity),
           item.unit.isEmpty ? '—' : item.unit,
           _money(item.unitCostUgx),
@@ -1529,7 +1667,7 @@ class ReportGenerator {
             ],
           ),
           pw.SizedBox(height: 12),
-          pw.Divider(color: _line, thickness: 0.8),
+          pw.Container(height: 1.5, color: _gold),
           pw.SizedBox(height: 10),
 
           // Dark-navy total paid banner
@@ -1632,6 +1770,8 @@ class ReportGenerator {
           _kvTable(
             [
               ('Subtotal', _money(expense.subtotalUgx), false, _navy),
+              if (expense.discountUgx > 0)
+                ('Discount', '- ${_money(expense.discountUgx)}', false, _navy),
               if (expense.taxUgx > 0)
                 ('Tax / VAT', _money(expense.taxUgx), false, _navy),
               ('Total Paid', _money(expense.amountUgx), true, _navy),
@@ -1683,6 +1823,7 @@ class ReportGenerator {
   }
 
   static Future<_PdfFonts> _loadFonts() async {
+    if (_cachedFonts != null) return _cachedFonts!;
     try {
       final interReg =
           pw.Font.ttf(await rootBundle.load('assets/fonts/Inter-Regular.ttf'));
@@ -1690,11 +1831,12 @@ class ReportGenerator {
           pw.Font.ttf(await rootBundle.load('assets/fonts/Inter-SemiBold.ttf'));
       final manropeBold =
           pw.Font.ttf(await rootBundle.load('assets/fonts/Manrope-Bold.ttf'));
-      return _PdfFonts(
+      _cachedFonts = _PdfFonts(
         uiRegular: interReg,
         uiSemi: interSemi,
         displayBold: manropeBold,
       );
+      return _cachedFonts!;
     } catch (_) {
       return _PdfFonts(
         uiRegular: pw.Font.helvetica(),

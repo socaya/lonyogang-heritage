@@ -34,7 +34,15 @@ const schema = z
 
     // Comma-separated allowed CORS origins for production (e.g. https://app.lonyogang.com).
     CORS_ORIGINS: z.string().optional(),
-    TRUST_PROXY: z.union([z.boolean(), z.string(), z.number()]).optional(),
+    TRUST_PROXY: z.preprocess((v) => {
+      if (v === undefined || v === null || v === '') return undefined;
+      if (typeof v === 'boolean' || typeof v === 'number') return v;
+      const s = String(v).trim().toLowerCase();
+      if (s === 'true') return true;
+      if (s === 'false') return false;
+      if (/^\d+$/.test(s)) return Number(s);
+      return v;
+    }, z.union([z.boolean(), z.number(), z.string()]).optional()),
 
     // WebAuthn relying party (RP_ORIGIN may be comma-separated for Web + Android + iOS).
     RP_ID: required('RP_ID'),

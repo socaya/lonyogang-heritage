@@ -311,10 +311,24 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
       messageIsError = false;
     });
     try {
+      final nextPass = newPassphrase.text;
       await widget.store.changePassphrase(
         currentPassphrase: passphrase.text,
-        newPassphrase: newPassphrase.text,
+        newPassphrase: nextPass,
       );
+      if (mounted) {
+        final remote = OnlineScope.maybeOf(context)?.sync;
+        if (remote != null) {
+          try {
+            final wrapped =
+                await widget.store.vault.exportSyncEnvelope(nextPass);
+            await remote.putEnvelope(
+              wrappedContentKey: wrapped,
+              version: widget.store.vault.metadata.envelopeVersion,
+            );
+          } catch (_) {}
+        }
+      }
       passphrase.clear();
       newPassphrase.clear();
       confirmNewPassphrase.clear();
@@ -351,7 +365,22 @@ class _EncryptionSetupScreenState extends State<EncryptionSetupScreen> {
       messageIsError = false;
     });
     try {
-      await widget.store.enablePassphrase(passphrase.text);
+      final chosenPass = passphrase.text;
+      await widget.store.enablePassphrase(chosenPass);
+      await widget.store.backfillAllRecordsToOutbox();
+      if (mounted) {
+        final remote = OnlineScope.maybeOf(context)?.sync;
+        if (remote != null) {
+          try {
+            final wrapped =
+                await widget.store.vault.exportSyncEnvelope(chosenPass);
+            await remote.putEnvelope(
+              wrappedContentKey: wrapped,
+              version: widget.store.vault.metadata.envelopeVersion,
+            );
+          } catch (_) {}
+        }
+      }
       passphrase.clear();
       confirm.clear();
       if (mounted) {

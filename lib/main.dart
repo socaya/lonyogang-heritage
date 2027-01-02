@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'core/design.dart';
+import 'data/app_lock.dart';
 import 'data/attachment_store.dart';
 import 'data/attachment_syncer.dart';
 import 'data/credentials_store.dart';
@@ -16,6 +17,7 @@ import 'data/sync.dart';
 import 'data/sync_outbox.dart';
 import 'data/sync_reducer.dart';
 import 'presentation/app.dart';
+import 'presentation/app_lock_screen.dart';
 import 'presentation/onboarding_screens.dart';
 import 'presentation/online_scope.dart';
 import 'presentation/security_screens.dart';
@@ -30,6 +32,8 @@ Future<void> main() async {
       kIsWeb ? NoopNotificationScheduler() : LocalNotificationScheduler();
   final credentials = CredentialsStore();
   final deviceId = await credentials.getOrCreateDeviceId();
+  final appLock = AppLockService();
+  await appLock.load();
 
   final backendBase = Uri.tryParse(
     const String.fromEnvironment('LONYOGANG_BACKEND_URL', defaultValue: ''),
@@ -77,17 +81,20 @@ Future<void> main() async {
     scheduler: scheduler,
     sync: sync,
     credentials: credentials,
+    appLock: appLock,
   ));
 }
 
 /// Root MaterialApp. Displays [SplashScreen] while the portfolio loads on
 /// first launch; thereafter renders [AppRoot], which gates on vault lock
-/// state and onboarding completion.
+/// state, PIN/biometric app lock, foreground idle auto-lock/auto-logout, and
+/// onboarding completion.
 class LonyoGangApp extends StatefulWidget {
   final PortfolioStore store;
   final NotificationScheduler? scheduler;
   final SyncService? sync;
   final CredentialsStore? credentials;
+  final AppLockService? appLock;
   final Duration? splashDuration;
   const LonyoGangApp({
     super.key,
@@ -95,6 +102,7 @@ class LonyoGangApp extends StatefulWidget {
     this.scheduler,
     this.sync,
     this.credentials,
+    this.appLock,
     this.splashDuration,
   });
   @override
@@ -103,15 +111,15 @@ class LonyoGangApp extends StatefulWidget {
 
 class _LonyoGangAppState extends State<LonyoGangApp>
     with WidgetsBindingObserver {
+  late final AppLockService _appLock = widget.appLock ?? AppLockService();
+  late final bool _ownsAppLock = widget.appLock == null;
+  late final CredentialsStore _credentials =
+      widget.credentials ?? CredentialsStore();
   bool _schedulerReady = false;
   Timer? _syncTimer;
   Timer? _syncDebounce;
+  Timer? _idleTimer;
   DateTime? _backgroundedAt;
-
-  /// Grace period before locking a passphrase-protected vault after
-  /// backgrounding so brief OS pickers (camera/file picker/authenticator app)
-  /// do not immediately lock the user out while returning from them.
-  static const Duration _autoLockGrace = Duration(seconds: 60);
 
   @override
   void initState() {
@@ -119,7 +127,14 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     WidgetsBinding.instance.addObserver(this);
     widget.store.addListener(_syncScheduler);
     widget.store.addListener(_scheduleRemoteSync);
+    _appLock.addListener(_onLockConfigChanged);
+    if (!_appLock.isLoaded) {
+      unawaited(_appLock.load().then((_) {
+        if (mounted) _resetIdleTimer();
+      }));
+    }
     _startSyncTimer();
+    _resetIdleTimer();
   }
 
   @override
@@ -127,12 +142,65 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     WidgetsBinding.instance.removeObserver(this);
     widget.store.removeListener(_syncScheduler);
     widget.store.removeListener(_scheduleRemoteSync);
+    _appLock.removeListener(_onLockConfigChanged);
     _syncTimer?.cancel();
     _syncDebounce?.cancel();
+    _schedulerDebounce?.cancel();
+    _idleTimer?.cancel();
+    if (_ownsAppLock) _appLock.dispose();
     final sync = widget.sync;
     if (sync is RemoteSyncService) sync.close();
     widget.store.attachmentSyncer?.close();
     super.dispose();
+  }
+
+  void _onLockConfigChanged() {
+    if (_appLock.isLocked) {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+    } else {
+      _resetIdleTimer();
+    }
+  }
+
+  bool get _hasAnyProtection =>
+      _appLock.isEnabled || widget.store.vault.hasPassphrase;
+
+  void _resetIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    if (!_hasAnyProtection || _appLock.isLocked || !widget.store.isUnlocked) {
+      return;
+    }
+    final timeout = _appLock.idleTimeout.duration;
+    if (timeout == null) return;
+    _idleTimer = Timer(timeout, () {
+      unawaited(_lockNow(reason: LockReason.idle));
+    });
+  }
+
+  Future<void> _lockNow({LockReason reason = LockReason.manual}) async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    var loggedOutOnline = false;
+    if (reason == LockReason.idle && _appLock.autoLogoutOnIdle) {
+      try {
+        final existing = await _credentials.load();
+        if (existing != null) {
+          await _credentials.clear();
+          final sync = widget.sync;
+          if (sync is RemoteSyncService) {
+            await sync.wipeLocalCredentials();
+          }
+          loggedOutOnline = true;
+        }
+      } catch (_) {}
+    }
+    _appLock.lock(
+      reason: reason,
+      loggedOutOnlineSession: loggedOutOnline,
+    );
+    await widget.store.lockVault();
   }
 
   void _startSyncTimer() {
@@ -143,6 +211,8 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     );
   }
 
+  bool _privacyObscured = false;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -151,28 +221,49 @@ class _LonyoGangAppState extends State<LonyoGangApp>
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
         _backgroundedAt ??= DateTime.now();
+        if (_hasAnyProtection && !_privacyObscured && mounted) {
+          setState(() => _privacyObscured = true);
+        }
         _syncTimer?.cancel();
         _syncTimer = null;
         _syncDebounce?.cancel();
         _syncDebounce = null;
+        _idleTimer?.cancel();
+        _idleTimer = null;
         unawaited(AttachmentStore.cleanupTempPreviews());
-        if (state == AppLifecycleState.detached &&
-            widget.store.vault.hasPassphrase) {
-          unawaited(widget.store.lockVault());
+        if (state == AppLifecycleState.detached && _hasAnyProtection) {
+          unawaited(_lockNow(reason: LockReason.background));
         }
         break;
       case AppLifecycleState.resumed:
+        if (_privacyObscured && mounted) {
+          setState(() => _privacyObscured = false);
+        }
         final pausedAt = _backgroundedAt;
         _backgroundedAt = null;
-        if (pausedAt != null &&
-            widget.store.vault.hasPassphrase &&
-            DateTime.now().difference(pausedAt) >= _autoLockGrace) {
-          unawaited(widget.store.lockVault());
+        if (pausedAt != null && _hasAnyProtection) {
+          final away = DateTime.now().difference(pausedAt);
+          final idleDur = _appLock.idleTimeout.duration;
+          final hitBackgroundLock =
+              _appLock.lockOnBackground && away >= _appLock.backgroundGrace.duration;
+          final hitIdleTimeout = idleDur != null && away >= idleDur;
+          if (hitIdleTimeout) {
+            unawaited(_lockNow(reason: LockReason.idle));
+          } else if (hitBackgroundLock) {
+            unawaited(_lockNow(reason: LockReason.background));
+          } else {
+            _resetIdleTimer();
+          }
+        } else {
+          _resetIdleTimer();
         }
         unawaited(_runRemoteSync());
         _startSyncTimer();
         break;
       case AppLifecycleState.inactive:
+        if (_hasAnyProtection && !_privacyObscured && mounted) {
+          setState(() => _privacyObscured = true);
+        }
         break;
     }
   }
@@ -185,6 +276,11 @@ class _LonyoGangAppState extends State<LonyoGangApp>
   Future<void> _runRemoteSync() async {
     final sync = widget.sync;
     if (sync == null) return;
+    if (!widget.store.isUnlocked || widget.store.vault.activeKey == null) {
+      return;
+    }
+    final creds = await _credentials.load();
+    if (creds == null) return;
     try {
       await widget.store.retryPendingAttachments();
       await sync.sync();
@@ -193,13 +289,18 @@ class _LonyoGangAppState extends State<LonyoGangApp>
     }
   }
 
+  Timer? _schedulerDebounce;
+
   Future<void> _syncScheduler() async {
     final scheduler = widget.scheduler;
     if (scheduler == null || !_schedulerReady) return;
-    try {
-      await scheduler.syncWith(
-          computeScheduledAlerts(widget.store.state, DateTime.now()));
-    } catch (_) {}
+    _schedulerDebounce?.cancel();
+    _schedulerDebounce = Timer(const Duration(milliseconds: 1200), () async {
+      try {
+        await scheduler.syncWith(
+            computeScheduledAlerts(widget.store.state, DateTime.now()));
+      } catch (_) {}
+    });
   }
 
   Future<void> _primeScheduler() async {
@@ -235,69 +336,94 @@ class _LonyoGangAppState extends State<LonyoGangApp>
   Widget build(BuildContext context) {
     final syncService = widget.sync;
     final remote = syncService is RemoteSyncService ? syncService : null;
-    return OnlineScope(
-      sync: remote,
-      credentials: widget.credentials ?? CredentialsStore(),
-      onSignInSuccess: remote == null
-          ? null
-          : () async {
-              final s = widget.store.state;
-              final looksEmpty = s.assets.isEmpty &&
-                  s.liabilities.isEmpty &&
-                  s.events.isEmpty &&
-                  s.goals.isEmpty &&
-                  s.documents.isEmpty &&
-                  s.scheduled.isEmpty &&
-                  s.expenses.isEmpty;
-              if (widget.store.isUnlocked &&
-                  widget.store.vault.activeKey != null &&
-                  looksEmpty) {
-                try {
-                  await ResourceHydrator(
-                    remote: remote,
-                    reducer: SyncReducer(widget.store,
-                        attachmentSyncer: widget.store.attachmentSyncer),
-                  ).hydrate();
-                } catch (_) {}
-              }
-              try {
-                final me = await remote.fetchMe();
-                final name = me['displayName']?.toString().trim();
-                if (name != null &&
-                    name.isNotEmpty &&
-                    widget.store.state.ownerName.isEmpty) {
-                  await widget.store.setOwner(name);
+    return AppLockScope(
+      service: _appLock,
+      onLockNow: _lockNow,
+      child: OnlineScope(
+        sync: remote,
+        credentials: _credentials,
+        onSignInSuccess: remote == null
+            ? null
+            : () async {
+                final s = widget.store.state;
+                final looksEmpty = s.assets.isEmpty &&
+                    s.liabilities.isEmpty &&
+                    s.events.isEmpty &&
+                    s.goals.isEmpty &&
+                    s.documents.isEmpty &&
+                    s.scheduled.isEmpty &&
+                    s.expenses.isEmpty;
+                if (widget.store.isUnlocked &&
+                    widget.store.vault.activeKey != null &&
+                    looksEmpty) {
+                  try {
+                    await ResourceHydrator(
+                      remote: remote,
+                      reducer: SyncReducer(widget.store,
+                          attachmentSyncer: widget.store.attachmentSyncer),
+                    ).hydrate();
+                  } catch (_) {}
                 }
-              } catch (_) {}
-              await remote.sync(force: true);
-            },
-      child: MaterialApp(
-        title: 'LonyoGang Heritage',
-        debugShowCheckedModeBanner: false,
-        theme: LG.theme,
-        onGenerateRoute: _onGenerateRoute,
-        builder: (context, child) => AnimatedBuilder(
-          animation: widget.store.vault,
-          builder: (context, _) {
-            if (widget.store.isLoaded && !widget.store.isUnlocked) {
-              return UnlockScreen(store: widget.store);
-            }
-            return child ?? const SizedBox.shrink();
-          },
+                try {
+                  final me = await remote.fetchMe();
+                  final name = me['displayName']?.toString().trim();
+                  if (name != null &&
+                      name.isNotEmpty &&
+                      widget.store.state.ownerName.isEmpty) {
+                    await widget.store.setOwner(name);
+                  }
+                } catch (_) {}
+                await remote.sync(force: true);
+              },
+        child: MaterialApp(
+          title: 'LonyoGang Heritage',
+          debugShowCheckedModeBanner: false,
+          theme: LG.theme,
+          onGenerateRoute: _onGenerateRoute,
+          builder: (context, child) => Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _resetIdleTimer(),
+            onPointerMove: (_) => _resetIdleTimer(),
+            onPointerSignal: (_) => _resetIdleTimer(),
+            child: AnimatedBuilder(
+              animation: Listenable.merge([widget.store.vault, _appLock]),
+              builder: (context, _) {
+                if (_appLock.isLocked) {
+                  return AppLockScreen(
+                    store: widget.store,
+                    appLock: _appLock,
+                  );
+                }
+                if (_privacyObscured) {
+                  return const Scaffold(
+                    backgroundColor: LG.navy,
+                    body: Center(
+                      child: Icon(Icons.lock_outline_rounded,
+                          color: LG.gold, size: 42),
+                    ),
+                  );
+                }
+                if (widget.store.isLoaded && !widget.store.isUnlocked) {
+                  return UnlockScreen(store: widget.store);
+                }
+                return child ?? const SizedBox.shrink();
+              },
+            ),
+          ),
+          home: widget.store.isLoaded
+              ? AppRoot(store: widget.store)
+              : SplashScreen(
+                  store: widget.store,
+                  minimumVisible:
+                      widget.splashDuration ?? const Duration(milliseconds: 650),
+                  onReady: (context) async {
+                    await _primeScheduler();
+                    if (!context.mounted) return;
+                    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+                        builder: (_) => AppRoot(store: widget.store)));
+                  },
+                ),
         ),
-        home: widget.store.isLoaded
-            ? AppRoot(store: widget.store)
-            : SplashScreen(
-                store: widget.store,
-                minimumVisible:
-                    widget.splashDuration ?? const Duration(milliseconds: 650),
-                onReady: (context) async {
-                  await _primeScheduler();
-                  if (!context.mounted) return;
-                  Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-                      builder: (_) => AppRoot(store: widget.store)));
-                },
-              ),
       ),
     );
   }

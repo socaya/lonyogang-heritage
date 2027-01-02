@@ -293,20 +293,19 @@ class PortfolioStore extends ChangeNotifier {
     var history = _state.valuations;
     // Skip fabricating a fresh local ValuationRecord while replaying a remote
     // asset event — the authoring device emits its own `valuation` event.
+    ValuationRecord? newValuation;
     if (!_suppressOutbox &&
         !asset.archived &&
         (i < 0 ||
             list[i].valueUgx != _state.assets[i].valueUgx ||
             list[i].valuedAt != _state.assets[i].valuedAt)) {
-      history = [
-        ...history,
-        ValuationRecord(
-            id: makeId(),
-            assetId: asset.id,
-            fullValueUgx: asset.valueUgx,
-            asOf: asset.valuedAt,
-            source: asset.status.name)
-      ];
+      newValuation = ValuationRecord(
+          id: makeId(),
+          assetId: asset.id,
+          fullValueUgx: asset.valueUgx,
+          asOf: asset.valuedAt,
+          source: asset.status.name);
+      history = [...history, newValuation];
     }
     // Grow the known-institutions set so a subsequent form sees this
     // name as a pickable option.
@@ -326,6 +325,12 @@ class PortfolioStore extends ChangeNotifier {
       payload: asset.toJson(),
       integrity: {'ownership_bps': asset.ownershipBps},
     );
+    if (newValuation != null) {
+      await _recordOutbox(
+        payloadType: 'valuation',
+        payload: newValuation.toJson(),
+      );
+    }
   }
 
   void _validateAttachment(List<int> bytes, String mimeType) {
@@ -823,12 +828,16 @@ class PortfolioStore extends ChangeNotifier {
     return updated;
   }
 
+  bool _retryingAttachments = false;
+
   /// Sweeps documents, assets, ledger events, and expenses for attachments
   /// missing a [serverId] and retries the three-phase presign upload.
   Future<int> retryPendingAttachments() async {
     final syncer = attachmentSyncer;
-    if (syncer == null) return 0;
+    if (syncer == null || _retryingAttachments) return 0;
+    _retryingAttachments = true;
     var retried = 0;
+    try {
 
     for (final doc in [..._state.documents]) {
       final ref = doc.attachment;
@@ -896,7 +905,10 @@ class PortfolioStore extends ChangeNotifier {
       }
     }
 
-    return retried;
+      return retried;
+    } finally {
+      _retryingAttachments = false;
+    }
   }
 
   Future<void> removeAttachment(DocumentRecord document) async {
@@ -932,6 +944,103 @@ class PortfolioStore extends ChangeNotifier {
       payload: {'beneficiaries': entries.map((e) => e.toJson()).toList()},
       integrity: {'combined_bps': total},
     );
+  }
+
+  /// Atomically replaces the full beneficiaries list (used during cross-device
+  /// sync/hydration so swapping 100% allocations never triggers a transient >100% error).
+  Future<void> replaceBeneficiaries(List<BeneficiaryRecord> entries) async {
+    for (final person in entries) {
+      if (person.name.trim().isEmpty ||
+          person.relationship.trim().isEmpty ||
+          person.intendedShareBps < 0 ||
+          person.intendedShareBps > 10000) {
+        throw ArgumentError('Invalid beneficiary planning note');
+      }
+    }
+    final total = entries.fold<int>(0, (sum, x) => sum + x.intendedShareBps);
+    if (total > 10000) {
+      throw ArgumentError('Combined planned allocation exceeds 100%');
+    }
+    _state = _replace(beneficiaries: List<BeneficiaryRecord>.from(entries));
+    await _save();
+    await _recordOutbox(
+      payloadType: 'beneficiary_batch',
+      payload: {'beneficiaries': entries.map((e) => e.toJson()).toList()},
+      integrity: {'combined_bps': total},
+    );
+  }
+
+  /// Removes a single dismissed alert key (used by tombstone hydration).
+  Future<void> removeDismissedAlertKey(String key) async {
+    if (!_state.dismissedAlertKeys.contains(key)) return;
+    final next = {..._state.dismissedAlertKeys}..remove(key);
+    _state = _replace(dismissedAlertKeys: next);
+    await _save();
+  }
+
+  /// Enqueues all existing local records into the encrypted outbox + REST
+  /// resources publisher (used after enabling a vault passphrase so records
+  /// created offline before sync are uploaded to the cloud).
+  Future<int> backfillAllRecordsToOutbox() async {
+    if (outbox == null || vault.activeKey == null) return 0;
+    var count = 0;
+    for (final a in _state.assets) {
+      await _recordOutbox(
+        payloadType: 'asset',
+        payload: a.toJson(),
+        integrity: {'ownership_bps': a.ownershipBps},
+      );
+      count++;
+    }
+    for (final l in _state.liabilities) {
+      await _recordOutbox(payloadType: 'liability', payload: l.toJson());
+      count++;
+    }
+    for (final e in _state.events) {
+      await _recordOutbox(
+        payloadType: 'ledger_event',
+        payload: e.toJson(),
+        integrity: {'amount_ugx': e.amountUgx},
+      );
+      count++;
+    }
+    for (final ex in _state.expenses) {
+      await _recordOutbox(
+        payloadType: 'expense',
+        payload: ex.toJson(),
+        integrity: {'amount_ugx': ex.amountUgx},
+      );
+      count++;
+    }
+    for (final g in _state.goals) {
+      await _recordOutbox(payloadType: 'goal', payload: g.toJson());
+      count++;
+    }
+    for (final d in _state.documents) {
+      await _recordOutbox(payloadType: 'document_record', payload: d.toJson());
+      count++;
+    }
+    for (final v in _state.valuations) {
+      await _recordOutbox(payloadType: 'valuation', payload: v.toJson());
+      count++;
+    }
+    for (final s in _state.scheduled) {
+      await _recordOutbox(payloadType: 'schedule', payload: s.toJson());
+      count++;
+    }
+    if (_state.beneficiaries.isNotEmpty) {
+      final total = _state.beneficiaries
+          .fold<int>(0, (sum, x) => sum + x.intendedShareBps);
+      await _recordOutbox(
+        payloadType: 'beneficiary_batch',
+        payload: {
+          'beneficiaries': _state.beneficiaries.map((e) => e.toJson()).toList()
+        },
+        integrity: {'combined_bps': total},
+      );
+      count++;
+    }
+    return count;
   }
 
   Future<void> deleteBeneficiary(String id) async {

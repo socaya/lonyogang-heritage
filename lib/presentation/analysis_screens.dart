@@ -431,7 +431,6 @@ class ScheduledContributionsScreen extends StatelessWidget {
                             label: s.active ? 'Pause schedule' : 'Resume schedule',
                             child: Switch.adaptive(
                                 value: s.active,
-                                activeTrackColor: LG.sageSoft,
                                 onChanged: (v) =>
                                     store.pauseSchedule(s.id, active: v)),
                           ),
@@ -733,7 +732,7 @@ class AssetPerformanceScreen extends StatelessWidget {
                             letterSpacing: 1.1,
                             fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
-                    Text(LG.money(asset.attributableUgx),
+                    Text(LG.moneyIn(current.attributableUgx, current.currency),
                         style: const TextStyle(
                             color: LG.onDark,
                             fontSize: 28,
@@ -741,7 +740,12 @@ class AssetPerformanceScreen extends StatelessWidget {
                             fontFeatures: LG.tabular)),
                     const SizedBox(height: 8),
                     Text(
-                        'Valued ${LG.date(asset.valuedAt)} · ${asset.status.name}',
+                        'Valued ${LG.date(current.valuedAt)} · ${switch (current.status) {
+                          RecordStatus.estimated => 'Estimated',
+                          RecordStatus.userEntered => 'User-entered',
+                          RecordStatus.verified => 'Verified',
+                          RecordStatus.stale => 'Stale',
+                        }}',
                         style: const TextStyle(
                             color: LG.onDarkMuted, fontSize: 12)),
                   ])),

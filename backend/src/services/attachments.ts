@@ -109,12 +109,14 @@ export class AttachmentService {
       [attachmentId, accountId],
     );
     if (!row) throw new Error('attachment not found or already committed');
-    const bytes = await this.fetchBytes(row.bucket_key);
-
-    // Verify uploaded byte count and SHA-256 against the metadata declared at presign.
     const declaredSize = Number(row.size_bytes);
-    const actualSha = createHash('sha256').update(bytes).digest();
-    const sizeMatches = bytes.length === declaredSize;
+    const needsBytesForScan = this.scanner.constructor.name !== 'NoopVirusScanner';
+    const { actualSize, actualSha, bytes } = await this.streamVerify(
+      row.bucket_key,
+      needsBytesForScan,
+    );
+
+    const sizeMatches = actualSize === declaredSize;
     const shaMatches =
       row.sha256.length === actualSha.length && timingSafeEqual(actualSha, row.sha256);
     if (!sizeMatches || !shaMatches) {
@@ -132,12 +134,12 @@ export class AttachmentService {
       });
       throw new AttachmentRejectedError(
         !sizeMatches
-          ? `attachment size mismatch: declared ${declaredSize}, uploaded ${bytes.length}`
+          ? `attachment size mismatch: declared ${declaredSize}, uploaded ${actualSize}`
           : 'attachment SHA-256 digest mismatch',
       );
     }
 
-    const scan = await this.scanner.scan(bytes);
+    const scan = await this.scanner.scan(bytes ?? Buffer.alloc(0));
     if (!scan.clean) {
       await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: row.bucket_key }));
       await this.db.query(
@@ -185,15 +187,29 @@ export class AttachmentService {
     return stale.length;
   }
 
-  private async fetchBytes(bucketKey: string): Promise<Buffer> {
+  private async streamVerify(
+    bucketKey: string,
+    collectBytes: boolean,
+  ): Promise<{ actualSize: number; actualSha: Buffer; bytes?: Buffer }> {
     const response = await this.s3.send(
       new GetObjectCommand({ Bucket: this.bucket, Key: bucketKey }),
     );
     const body = response.Body as unknown as AsyncIterable<Uint8Array> | undefined;
     if (!body) throw new Error('attachment stream not returned');
+    const hash = createHash('sha256');
+    let actualSize = 0;
     const chunks: Buffer[] = [];
-    for await (const chunk of body) chunks.push(Buffer.from(chunk));
-    return Buffer.concat(chunks);
+    for await (const chunk of body) {
+      const buf = Buffer.from(chunk);
+      actualSize += buf.length;
+      hash.update(buf);
+      if (collectBytes) chunks.push(buf);
+    }
+    return {
+      actualSize,
+      actualSha: hash.digest(),
+      ...(collectBytes ? { bytes: Buffer.concat(chunks) } : {}),
+    };
   }
 
   /** Issues a presigned GET URL for a committed attachment. */

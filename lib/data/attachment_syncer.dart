@@ -122,8 +122,14 @@ class AttachmentSyncer {
   }
 
   Future<void> deleteRemote(String serverId) async {
-    final uri = _baseUri.resolve('/sync/attachments/$serverId');
-    await _controlRequest('DELETE', uri);
+    final uri = _baseUri.resolve('/sync/attachments/${Uri.encodeComponent(serverId)}');
+    final res = await _controlRequest('DELETE', uri);
+    if (res.statusCode != 204 &&
+        res.statusCode != 200 &&
+        res.statusCode != 404) {
+      throw HttpException('delete HTTP ${res.statusCode}: ${res.body}',
+          uri: uri);
+    }
   }
 
   Future<RemoteSyncCredentials> _requireCreds() async {

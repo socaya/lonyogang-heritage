@@ -104,9 +104,14 @@ class InvestmentOverviewScreen extends StatelessWidget {
   final PortfolioStore store;
   const InvestmentOverviewScreen({super.key,required this.store});
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:store,builder:(context,_){
+    final now = DateTime.now();
+    final rates = store.state.fxRates;
+    int ugxValue(WealthAsset a) =>
+        convertToUgx(a.attributableUgx, a.currency, now, rates) ??
+        a.attributableUgx;
     final assets=store.state.assets.where((x)=>!x.archived&&(x.kind==AssetKind.investment||x.kind==AssetKind.savings)).toList();
-    final invested=assets.where((x)=>x.kind==AssetKind.investment).fold<int>(0,(a,x)=>a+x.attributableUgx);
-    final saved=assets.where((x)=>x.kind==AssetKind.savings).fold<int>(0,(a,x)=>a+x.attributableUgx);
+    final invested=assets.where((x)=>x.kind==AssetKind.investment).fold<int>(0,(a,x)=>a+ugxValue(x));
+    final saved=assets.where((x)=>x.kind==AssetKind.savings).fold<int>(0,(a,x)=>a+ugxValue(x));
     return WealthPage(title:'Financial holdings',subtitle:'Investments, deposits and savings recorded in your portfolio.',children:[
       Row(children:[
         Expanded(child:SoftCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -141,17 +146,27 @@ class _PortfolioSearchScreenState extends State<PortfolioSearchScreen> {
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:widget.store,builder:(context,_){
     final q=search.text.trim().toLowerCase();
     final assets=widget.store.state.assets.where((a)=>!a.archived&&(a.name.toLowerCase().contains(q)||
-      a.category.toLowerCase().contains(q)||a.institution.toLowerCase().contains(q))).toList();
+      a.category.toLowerCase().contains(q)||a.institution.toLowerCase().contains(q)||
+      a.ticker.toLowerCase().contains(q)||a.titleNumber.toLowerCase().contains(q)||
+      a.serialOrRegNumber.toLowerCase().contains(q))).toList();
     final debts=widget.store.state.liabilities.where((d)=>!d.archived&&(d.name.toLowerCase().contains(q)||
-      d.lender.toLowerCase().contains(q))).toList();
-    final events=widget.store.state.events.where((e)=>e.description.toLowerCase().contains(q)).toList()
+      d.lender.toLowerCase().contains(q)||d.collateral.toLowerCase().contains(q))).toList();
+    final events=widget.store.state.events.where((e)=>e.description.toLowerCase().contains(q)||
+      e.notes.toLowerCase().contains(q)||e.kind.name.toLowerCase().contains(q)).toList()
       ..sort((a,b)=>b.occurredAt.compareTo(a.occurredAt));
-    return WealthPage(title:'Search your wealth',subtitle:'Find assets, liabilities and activity quickly.',children:[
+    final expenses=widget.store.state.expenses.where((x)=>!x.archived&&(q.isEmpty||
+      x.description.toLowerCase().contains(q)||x.category.toLowerCase().contains(q)||
+      x.merchant.toLowerCase().contains(q)||x.receiptNumber.toLowerCase().contains(q)||
+      x.items.any((it)=>it.name.toLowerCase().contains(q)))).toList();
+    final docs=widget.store.state.documents.where((x)=>!x.archived&&(q.isEmpty||
+      x.title.toLowerCase().contains(q)||x.category.toLowerCase().contains(q)||
+      x.notes.toLowerCase().contains(q))).toList();
+    return WealthPage(title:'Search your wealth',subtitle:'Find assets, liabilities, expenses, documents and activity quickly.',children:[
       TextField(controller:search,onChanged:(_)=>setState((){}),autofocus:false,
         decoration:const InputDecoration(prefixIcon:Icon(Icons.search,color:LG.sage),hintText:'Search your portfolio')),
       const SizedBox(height:16),
       SizedBox(height:38,child:ListView(scrollDirection:Axis.horizontal,children:[
-        for(final name in ['All','Assets','Debts','Activity'])
+        for(final name in ['All','Assets','Debts','Expenses','Documents','Activity'])
           Padding(padding:const EdgeInsets.only(right:8),child:LGFilterChip(label:name,selected:filter==name,
             onTap:()=>setState(()=>filter=name))),
       ])),
@@ -168,8 +183,34 @@ class _PortfolioSearchScreenState extends State<PortfolioSearchScreen> {
           onTap:()=>openWealthPage(context,LiabilityDetailScreen(store:widget.store,liability:d)),
           child:Row(children:[const Icon(Icons.account_balance_outlined,color:LG.sage),
             const SizedBox(width:12),Expanded(child:Text(d.name)),
-            Text(LG.money(d.attributableUgx,compact:true),style:const TextStyle(fontWeight:FontWeight.w800))])))),
+            Text(LG.moneyIn(d.attributableUgx,d.currency,true),style:const TextStyle(fontWeight:FontWeight.w800))])))),
         if(debts.isEmpty)const Text('No matching liabilities',style:TextStyle(color:LG.muted)),
+      ],
+      if(filter=='All'||filter=='Expenses')...[
+        if(expenses.isNotEmpty||filter=='Expenses')...[
+          SectionTitle('Daily expenses (${expenses.length})'),
+          if(expenses.isEmpty)const Text('No matching expenses',style:TextStyle(color:LG.muted))
+          else ...expenses.take(20).map((ex)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
+            onTap:()=>openWealthPage(context,ExpenseDetailScreen(store:widget.store,expense:ex)),
+            child:Row(children:[
+              const Icon(Icons.shopping_bag_outlined,color:LG.gold),const SizedBox(width:12),
+              Expanded(child:Text(ex.description,style:const TextStyle(fontWeight:FontWeight.w700))),
+              Text(LG.money(ex.amountUgx,compact:true),style:const TextStyle(color:LG.negative,fontWeight:FontWeight.w700)),
+            ])))),
+        ],
+      ],
+      if(filter=='All'||filter=='Documents')...[
+        if(docs.isNotEmpty||filter=='Documents')...[
+          SectionTitle('Documents (${docs.length})'),
+          if(docs.isEmpty)const Text('No matching documents',style:TextStyle(color:LG.muted))
+          else ...docs.take(20).map((doc)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
+            onTap:()=>openWealthPage(context,DocumentDetailScreen(store:widget.store,document:doc)),
+            child:Row(children:[
+              const Icon(Icons.description_outlined,color:LG.sage),const SizedBox(width:12),
+              Expanded(child:Text(doc.title,style:const TextStyle(fontWeight:FontWeight.w700))),
+              Text(doc.category,style:const TextStyle(color:LG.muted,fontSize:12)),
+            ])))),
+        ],
       ],
       if(filter=='All'||filter=='Activity')...[
         SectionTitle('Transactions (${events.length})'),
@@ -182,37 +223,6 @@ class _PortfolioSearchScreenState extends State<PortfolioSearchScreen> {
             Text(LG.date(e.occurredAt),style:const TextStyle(color:LG.muted,fontSize:12))])),
           Text(LG.money(e.amountUgx,compact:true),style:const TextStyle(fontWeight:FontWeight.w700))])))),
         if(events.isEmpty)const Text('No matching transactions',style:TextStyle(color:LG.muted)),
-      ],
-      if(filter=='All')...[
-        ...(){
-          final q=search.text.trim().toLowerCase();
-          final expenses=widget.store.state.expenses.where((x)=>!x.archived&&(q.isEmpty||
-            x.description.toLowerCase().contains(q)||x.category.toLowerCase().contains(q)||x.merchant.toLowerCase().contains(q))).toList();
-          final docs=widget.store.state.documents.where((x)=>!x.archived&&(q.isEmpty||
-            x.title.toLowerCase().contains(q)||x.category.toLowerCase().contains(q))).toList();
-          return [
-            if(expenses.isNotEmpty)...[
-              SectionTitle('Daily expenses (${expenses.length})'),
-              ...expenses.take(10).map((ex)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
-                onTap:()=>openWealthPage(context,ExpenseForm(store:widget.store,existing:ex)),
-                child:Row(children:[
-                  const Icon(Icons.shopping_bag_outlined,color:LG.gold),const SizedBox(width:12),
-                  Expanded(child:Text(ex.description,style:const TextStyle(fontWeight:FontWeight.w700))),
-                  Text(LG.money(ex.amountUgx,compact:true),style:const TextStyle(color:LG.negative,fontWeight:FontWeight.w700)),
-                ])))),
-            ],
-            if(docs.isNotEmpty)...[
-              SectionTitle('Documents (${docs.length})'),
-              ...docs.take(10).map((doc)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(
-                onTap:()=>openWealthPage(context,DocumentDetailScreen(store:widget.store,document:doc)),
-                child:Row(children:[
-                  const Icon(Icons.description_outlined,color:LG.sage),const SizedBox(width:12),
-                  Expanded(child:Text(doc.title,style:const TextStyle(fontWeight:FontWeight.w700))),
-                  Text(doc.category,style:const TextStyle(color:LG.muted,fontSize:12)),
-                ])))),
-            ],
-          ];
-        }(),
       ],
     ]);
   });
@@ -446,24 +456,24 @@ class ArchivedRecordsScreen extends StatelessWidget {
     return WealthPage(title:'Archived records',subtitle:'Restore items without re-entering them.',children:[
       const SectionTitle('Assets'),
       if(assets.isEmpty)const Text('No archived assets',style:TextStyle(color:LG.muted))
-      else ...assets.map((a)=>SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
-        title:Text(a.name),subtitle:Text(LG.money(a.attributableUgx)),
-        trailing:TextButton(onPressed:()=>store.restoreAsset(a),child:const Text('Restore'))))),
+      else ...assets.map((a)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
+        title:Text(a.name),subtitle:Text(LG.moneyIn(a.attributableUgx,a.currency)),
+        trailing:TextButton(onPressed:()=>store.restoreAsset(a),child:const Text('Restore')))))),
       const SizedBox(height:16),const SectionTitle('Liabilities'),
       if(debts.isEmpty)const Text('No archived debts',style:TextStyle(color:LG.muted))
-      else ...debts.map((d)=>SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
-        title:Text(d.name),subtitle:Text(LG.money(d.attributableUgx)),
-        trailing:TextButton(onPressed:()=>store.restoreLiability(d),child:const Text('Restore'))))),
+      else ...debts.map((d)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
+        title:Text(d.name),subtitle:Text(LG.moneyIn(d.attributableUgx,d.currency)),
+        trailing:TextButton(onPressed:()=>store.restoreLiability(d),child:const Text('Restore')))))),
       const SizedBox(height:16),const SectionTitle('Document records'),
       if(docs.isEmpty)const Text('No archived document records',style:TextStyle(color:LG.muted))
-      else ...docs.map((d)=>SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
+      else ...docs.map((d)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
         title:Text(d.title),subtitle:Text(d.category),
-        trailing:TextButton(onPressed:()=>store.restoreDocument(d),child:const Text('Restore'))))),
+        trailing:TextButton(onPressed:()=>store.restoreDocument(d),child:const Text('Restore')))))),
       const SizedBox(height:16),const SectionTitle('Daily expenses'),
       if(expenses.isEmpty)const Text('No archived expenses',style:TextStyle(color:LG.muted))
-      else ...expenses.map((ex)=>SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
+      else ...expenses.map((ex)=>Padding(padding:const EdgeInsets.only(bottom:8),child:SoftCard(child:ListTile(contentPadding:EdgeInsets.zero,
         title:Text(ex.description),subtitle:Text(LG.money(ex.amountUgx)),
-        trailing:TextButton(onPressed:()=>store.restoreExpense(ex),child:const Text('Restore'))))),
+        trailing:TextButton(onPressed:()=>store.restoreExpense(ex),child:const Text('Restore')))))),
     ]);
   });
 }

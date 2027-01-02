@@ -38,12 +38,22 @@ class _AppRootState extends State<AppRoot> {
         ),
         child:NavigationBar(selectedIndex:tab,onDestinationSelected:(idx){
           if(idx==2){openCreateSheet(context,widget.store);}else{setState(()=>tab=idx);}
-        },destinations:const [
-          NavigationDestination(icon:Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded),label:'Home'),
-          NavigationDestination(icon:Icon(Icons.pie_chart_outline),selectedIcon:Icon(Icons.pie_chart_rounded),label:'Portfolio'),
-          NavigationDestination(icon:Icon(Icons.add_circle_outline,color:LG.navy,size:26),label:'Add'),
-          NavigationDestination(icon:Icon(Icons.bar_chart_outlined),selectedIcon:Icon(Icons.bar_chart_rounded),label:'Reports'),
-          NavigationDestination(icon:Icon(Icons.more_horiz_rounded),label:'More'),
+        },destinations:[
+          const NavigationDestination(icon:Icon(Icons.home_outlined),selectedIcon:Icon(Icons.home_rounded),label:'Home'),
+          const NavigationDestination(icon:Icon(Icons.pie_chart_outline),selectedIcon:Icon(Icons.pie_chart_rounded),label:'Portfolio'),
+          NavigationDestination(
+            icon:Container(
+              width:34,height:28,
+              decoration:BoxDecoration(
+                color:LG.gold,
+                borderRadius:BorderRadius.circular(9),
+              ),
+              child:const Icon(Icons.add_rounded,color:LG.white,size:20),
+            ),
+            label:'Add',
+          ),
+          const NavigationDestination(icon:Icon(Icons.bar_chart_outlined),selectedIcon:Icon(Icons.bar_chart_rounded),label:'Reports'),
+          const NavigationDestination(icon:Icon(Icons.more_horiz_rounded),label:'More'),
         ]),
       ),
     );

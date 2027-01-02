@@ -15,6 +15,7 @@
     "migrate": "tsx src/scripts/migrate.ts",
     "migrate:reset": "tsx src/scripts/migrate.ts --reset",
     "anchor": "tsx src/scripts/anchor.ts",
+    "housekeeping": "tsx src/scripts/housekeeping.ts",
     "ropa": "tsx src/scripts/ropa.ts",
     "lint": "eslint --ext .ts src tests",
     "test": "vitest run",

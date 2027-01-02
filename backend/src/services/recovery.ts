@@ -57,17 +57,46 @@ export class RecoveryService {
     };
   }
 
+  /** Stores the client's AES-GCM wrapped vault content key encrypted under the
+   *  Shamir `wrapKey` returned by `enroll()`. The server never sees the raw
+   *  content key. */
+  async storeRecoveryEnvelope(accountId: string, recoveryWrappedKey: Buffer): Promise<void> {
+    await this.db.query(
+      `insert into vault_envelopes (account_id, wrapped_content_key, recovery_wrapped_key, version)
+       values ($1, $2, $3, 1)
+       on conflict (account_id) do update
+         set recovery_wrapped_key = excluded.recovery_wrapped_key,
+             rotated_at = now()`,
+      [accountId, Buffer.alloc(0), recoveryWrappedKey],
+    );
+    await this.audit.record({
+      accountId,
+      actor: { kind: 'user', id: accountId },
+      action: 'recovery.envelope_stored',
+      resource: `account:${accountId}`,
+    });
+  }
+
   /** Redeems the server share after re-authentication. The caller must prove
    *  possession of the printable share by supplying it; the server verifies
-   *  its hash against the stored one. Returns the server's share so the
-   *  client can reconstruct the wrap key locally. */
+   *  its hash against the stored one. Returns the server share, the combined
+   *  wrapKey (since the caller just proved possession of printableShare), and
+   *  any stored recoveryWrappedKey so the client can unwrap its content key. */
   async redeem(input: {
     accountId: string;
     printableShare: string;
-  }): Promise<{ serverShare: string }> {
-    const row = await queryOne<{ server_recovery_share: Buffer; recovery_sheet_hash: Buffer }>(
+  }): Promise<{
+    serverShare: string;
+    wrapKey: string;
+    recoveryWrappedKey: string | null;
+  }> {
+    const row = await queryOne<{
+      server_recovery_share: Buffer;
+      recovery_sheet_hash: Buffer;
+      recovery_wrapped_key: Buffer | null;
+    }>(
       this.db,
-      `select server_recovery_share, recovery_sheet_hash
+      `select server_recovery_share, recovery_sheet_hash, recovery_wrapped_key
          from vault_envelopes where account_id = $1`,
       [input.accountId],
     );
@@ -90,13 +119,22 @@ export class RecoveryService {
       row.server_recovery_share,
       Buffer.from(input.accountId, 'utf8'),
     );
+    const serverShareB64 = serverShare.toString('base64');
+    const wrapKey = RecoveryService.combine([input.printableShare, serverShareB64]);
     await this.audit.record({
       accountId: input.accountId,
       actor: { kind: 'user', id: input.accountId },
       action: 'recovery.redeemed',
       resource: `account:${input.accountId}`,
     });
-    return { serverShare: serverShare.toString('base64') };
+    return {
+      serverShare: serverShareB64,
+      wrapKey: wrapKey.toString('base64'),
+      recoveryWrappedKey:
+        row.recovery_wrapped_key && row.recovery_wrapped_key.length > 0
+          ? row.recovery_wrapped_key.toString('base64')
+          : null,
+    };
   }
 
   /** For tests: reconstructs the wrap key from any two base64 shares. */

@@ -16,6 +16,7 @@ import 'attachments_block.dart';
 import 'bank_providers_screen.dart';
 import 'components.dart';
 import 'online_scope.dart';
+import 'wealth_screens.dart';
 import 'widgets.dart';
 import 'screens.dart';
 
@@ -103,10 +104,58 @@ const Map<AssetKind, List<String>> _kCategoryOptions = {
   AssetKind.other: [
     'Vehicle',
     'Equipment',
+    'Business equity',
+    'Livestock / agricultural',
+    'Precious metals / jewellery',
     'Collectible',
     'Intellectual property',
   ],
 };
+
+const List<String> _kTenureTypes = [
+  'Freehold',
+  'Mailo',
+  'Leasehold',
+  'Customary',
+  'Condominium / Strata',
+];
+
+const List<String> _kOccupancyStatuses = [
+  'Owner-occupied',
+  'Rented / tenanted',
+  'Vacant',
+  'Under development',
+  'Family residence',
+];
+
+const List<String> _kLiquidityOptions = [
+  'Liquid',
+  'Semi-liquid',
+  'Illiquid',
+  'Locked-in',
+];
+
+const List<String> _kRiskProfiles = [
+  'Low',
+  'Moderate',
+  'Growth',
+  'High',
+];
+
+const List<String> _kAssetConditions = [
+  'New',
+  'Excellent',
+  'Good',
+  'Fair',
+  'Needs repair',
+];
+
+String _recordStatusLabel(RecordStatus s) => switch (s) {
+      RecordStatus.estimated => 'Estimated',
+      RecordStatus.userEntered => 'User-entered',
+      RecordStatus.verified => 'Verified',
+      RecordStatus.stale => 'Stale',
+    };
 
 /// Common Ugandan institutions pre-populated on the dropdown. Users can
 /// still enter a name not in the list via the "Other…" option and that
@@ -172,7 +221,100 @@ class _AssetFormState extends State<AssetForm> {
           ? ''
           : (widget.existing!.interestRateBps / 100).toStringAsFixed(2));
   late String currency = widget.existing?.currency ?? 'UGX';
+
+  // Common institutional / heritage controllers
+  late DateTime? acquiredAt = widget.existing?.acquiredAt;
+  late final coOwners =
+      TextEditingController(text: widget.existing?.coOwners ?? '');
+  late String liquidity = _kLiquidityOptions.contains(widget.existing?.liquidity)
+      ? widget.existing!.liquidity
+      : '';
+  late final custodianContact =
+      TextEditingController(text: widget.existing?.custodianContact ?? '');
+  late final insuredValue = TextEditingController(
+      text: (widget.existing?.insuredValueUgx ?? 0) > 0
+          ? widget.existing!.insuredValueUgx.toString()
+          : '');
+  late final insurancePolicyRef =
+      TextEditingController(text: widget.existing?.insurancePolicyRef ?? '');
+
+  // Investment controllers
+  late final ticker =
+      TextEditingController(text: widget.existing?.ticker ?? '');
+  late final unitsCtrl = TextEditingController(
+      text: widget.existing?.units == null
+          ? ''
+          : ExpenseRecord.formatQty(widget.existing!.units!));
+  late final unitPriceCtrl = TextEditingController(
+      text: widget.existing?.unitPriceUgx == null
+          ? ''
+          : widget.existing!.unitPriceUgx.toString());
+  late DateTime? maturityDate = widget.existing?.maturityDate;
+  late final dividendYieldCtrl = TextEditingController(
+      text: (widget.existing?.dividendYieldBps ?? 0) > 0
+          ? (widget.existing!.dividendYieldBps / 100).toStringAsFixed(2)
+          : '');
+  late String riskProfile =
+      _kRiskProfiles.contains(widget.existing?.riskProfile)
+          ? widget.existing!.riskProfile
+          : '';
+
+  // Property controllers
+  late String tenureType = _kTenureTypes.contains(widget.existing?.tenureType)
+      ? widget.existing!.tenureType
+      : '';
+  late final titleNumber =
+      TextEditingController(text: widget.existing?.titleNumber ?? '');
+  late final landSize =
+      TextEditingController(text: widget.existing?.landSize ?? '');
+  late String occupancyStatus =
+      _kOccupancyStatuses.contains(widget.existing?.occupancyStatus)
+          ? widget.existing!.occupancyStatus
+          : '';
+  late final monthlyRentCtrl = TextEditingController(
+      text: (widget.existing?.monthlyRentUgx ?? 0) > 0
+          ? widget.existing!.monthlyRentUgx.toString()
+          : '');
+  late final tenantName =
+      TextEditingController(text: widget.existing?.tenantName ?? '');
+  late DateTime? leaseExpiryDate = widget.existing?.leaseExpiryDate;
+  late final annualPropertyTaxCtrl = TextEditingController(
+      text: (widget.existing?.annualPropertyTaxUgx ?? 0) > 0
+          ? widget.existing!.annualPropertyTaxUgx.toString()
+          : '');
+
+  // Savings controllers
+  late final branchOrChannel =
+      TextEditingController(text: widget.existing?.branchOrChannel ?? '');
+  late final minimumBalanceCtrl = TextEditingController(
+      text: (widget.existing?.minimumBalanceUgx ?? 0) > 0
+          ? widget.existing!.minimumBalanceUgx.toString()
+          : '');
+  late bool isEmergencyFund = widget.existing?.isEmergencyFund ?? false;
+
+  // Other-asset controllers
+  late final serialOrRegNumber =
+      TextEditingController(text: widget.existing?.serialOrRegNumber ?? '');
+  late final makeModelYear =
+      TextEditingController(text: widget.existing?.makeModelYear ?? '');
+  late String condition =
+      _kAssetConditions.contains(widget.existing?.condition)
+          ? widget.existing!.condition
+          : '';
+  late final depreciationRateCtrl = TextEditingController(
+      text: (widget.existing?.depreciationRateBps ?? 0) > 0
+          ? (widget.existing!.depreciationRateBps / 100).toStringAsFixed(2)
+          : '');
+
   bool saving = false;
+
+  void _syncValueFromUnits() {
+    final u = double.tryParse(unitsCtrl.text.replaceAll(',', '').trim());
+    final p = parseDecimalAmount(unitPriceCtrl.text);
+    if (u != null && u > 0 && p != null && p > 0) {
+      amount.text = (u * p).round().toString();
+    }
+  }
 
   bool _isCustomCategory(String? value) {
     if (value == null || value.isEmpty) return false;
@@ -221,6 +363,24 @@ class _AssetFormState extends State<AssetForm> {
       location,
       notes,
       interestRate,
+      coOwners,
+      custodianContact,
+      insuredValue,
+      insurancePolicyRef,
+      ticker,
+      unitsCtrl,
+      unitPriceCtrl,
+      dividendYieldCtrl,
+      titleNumber,
+      landSize,
+      monthlyRentCtrl,
+      tenantName,
+      annualPropertyTaxCtrl,
+      branchOrChannel,
+      minimumBalanceCtrl,
+      serialOrRegNumber,
+      makeModelYear,
+      depreciationRateCtrl,
     ]) {
       c.dispose();
     }
@@ -341,7 +501,7 @@ class _AssetFormState extends State<AssetForm> {
                 ),
               ),
               FormFieldBlock(
-                title: 'Acquisition / original cost (UGX)',
+                title: 'Acquisition / original cost ($currency)',
                 child: TextFormField(
                   controller: cost,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -355,15 +515,353 @@ class _AssetFormState extends State<AssetForm> {
                       v == null || v.trim().isEmpty ? null : _validateDecimalAmount(v),
                 ),
               ),
-              if (widget.kind == AssetKind.property)
+              if (widget.kind == AssetKind.investment) ...[
+                const SectionTitle('Investment details',
+                    hint:
+                        'Optional security code, share count, unit price, yield, risk profile, and bond/T-bill maturity.'),
+                FormFieldBlock(
+                  title: 'Ticker / ISIN / security code',
+                  child: TextFormField(
+                    controller: ticker,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                        hintText: 'e.g. MTNUG, SBU, UG0000001533, VOO'),
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Units / shares',
+                        child: TextFormField(
+                          controller: unitsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration: const InputDecoration(hintText: 'e.g. 500'),
+                          onChanged: (_) => setState(_syncValueFromUnits),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Unit price ($currency)',
+                        child: TextFormField(
+                          controller: unitPriceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration: const InputDecoration(hintText: '0'),
+                          onChanged: (_) => setState(_syncValueFromUnits),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Dividend / yield (% p.a.)',
+                        child: TextFormField(
+                          controller: dividendYieldCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration: const InputDecoration(hintText: 'e.g. 8.5'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Risk profile',
+                        child: DropdownButtonFormField<String>(
+                          initialValue: riskProfile,
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('Unspecified')),
+                            ..._kRiskProfiles.map((r) =>
+                                DropdownMenuItem(value: r, child: Text(r))),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => riskProfile = v ?? ''),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                _optionalDatePickerBlock(
+                  title: 'Maturity date (bonds / T-bills, optional)',
+                  value: maturityDate,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2100),
+                  onChanged: (d) => setState(() => maturityDate = d),
+                ),
+              ],
+              if (widget.kind == AssetKind.property) ...[
+                const SectionTitle('Property & title details',
+                    hint:
+                        'Capture land tenure, title/block & plot reference, size, occupancy, and expected rental income.'),
                 FormFieldBlock(
                   title: 'Property location',
                   child: TextFormField(
                     controller: location,
-                    decoration:
-                        const InputDecoration(hintText: 'District / area'),
+                    decoration: const InputDecoration(
+                        hintText: 'District / suburb / plot address'),
                   ),
                 ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Land tenure',
+                        child: DropdownButtonFormField<String>(
+                          initialValue: tenureType,
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('Unspecified')),
+                            ..._kTenureTypes.map((t) =>
+                                DropdownMenuItem(value: t, child: Text(t))),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => tenureType = v ?? ''),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Land / floor area',
+                        child: TextFormField(
+                          controller: landSize,
+                          decoration: const InputDecoration(
+                              hintText: 'e.g. 25 decimals, 240 sqm'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                FormFieldBlock(
+                  title: 'Title / Block & Plot number',
+                  child: TextFormField(
+                    controller: titleNumber,
+                    decoration: const InputDecoration(
+                        hintText: 'e.g. Kyadondo Block 244 Plot 1812 / LRV'),
+                  ),
+                ),
+                FormFieldBlock(
+                  title: 'Occupancy status',
+                  child: DropdownButtonFormField<String>(
+                    initialValue: occupancyStatus,
+                    isExpanded: true,
+                    items: [
+                      const DropdownMenuItem(
+                          value: '', child: Text('Unspecified')),
+                      ..._kOccupancyStatuses.map(
+                          (o) => DropdownMenuItem(value: o, child: Text(o))),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => occupancyStatus = v ?? ''),
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Monthly rent ($currency)',
+                        child: TextFormField(
+                          controller: monthlyRentCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration: const InputDecoration(hintText: '0'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Annual rates ($currency)',
+                        child: TextFormField(
+                          controller: annualPropertyTaxCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration: const InputDecoration(hintText: '0'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                FormFieldBlock(
+                  title: 'Tenant / property manager',
+                  child: TextFormField(
+                    controller: tenantName,
+                    decoration: const InputDecoration(
+                        hintText: 'Current tenant or managing agent'),
+                  ),
+                ),
+                _optionalDatePickerBlock(
+                  title: 'Lease / tenancy expiry (optional)',
+                  value: leaseExpiryDate,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2150),
+                  onChanged: (d) => setState(() => leaseExpiryDate = d),
+                ),
+              ],
+              if (widget.kind == AssetKind.savings) ...[
+                const SectionTitle('Savings & deposit terms'),
+                FormFieldBlock(
+                  title: 'Branch / wallet channel',
+                  child: TextFormField(
+                    controller: branchOrChannel,
+                    decoration: const InputDecoration(
+                        hintText: 'e.g. Acacia Branch, MTN MoMo Wallet'),
+                  ),
+                ),
+                FormFieldBlock(
+                  title: 'Minimum / locked balance ($currency)',
+                  child: TextFormField(
+                    controller: minimumBalanceCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    decoration: const InputDecoration(hintText: '0'),
+                  ),
+                ),
+                _optionalDatePickerBlock(
+                  title: 'Maturity date (fixed deposits, optional)',
+                  value: maturityDate,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2100),
+                  onChanged: (d) => setState(() => maturityDate = d),
+                ),
+                SoftCard(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Emergency reserve fund',
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: LG.navy),
+                    ),
+                    subtitle: const Text(
+                      'Mark as part of household emergency savings',
+                      style: TextStyle(fontSize: 12, color: LG.muted),
+                    ),
+                    value: isEmergencyFund,
+                    onChanged: (v) => setState(() => isEmergencyFund = v),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (widget.kind == AssetKind.other) ...[
+                const SectionTitle('Asset specifications',
+                    hint:
+                        'Registration plate, serial/VIN number, make & model, physical condition, and storage location.'),
+                FormFieldBlock(
+                  title: 'Make, model & year',
+                  child: TextFormField(
+                    controller: makeModelYear,
+                    decoration: const InputDecoration(
+                        hintText: 'e.g. Toyota Land Cruiser Prado 2019'),
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Reg / serial / VIN no.',
+                        child: TextFormField(
+                          controller: serialOrRegNumber,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration:
+                              const InputDecoration(hintText: 'e.g. UBK 412C'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Condition',
+                        child: DropdownButtonFormField<String>(
+                          initialValue: condition,
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('Unspecified')),
+                            ..._kAssetConditions.map((c) =>
+                                DropdownMenuItem(value: c, child: Text(c))),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => condition = v ?? ''),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Annual depreciation (%)',
+                        child: TextFormField(
+                          controller: depreciationRateCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]')),
+                          ],
+                          decoration:
+                              const InputDecoration(hintText: 'e.g. 10'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FormFieldBlock(
+                        title: 'Location / custody',
+                        child: TextFormField(
+                          controller: location,
+                          decoration: const InputDecoration(
+                              hintText: 'Where it is kept'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (showInstitution) ...[
                 FormFieldBlock(
                   title: 'Institution or provider',
@@ -480,10 +978,80 @@ class _AssetFormState extends State<AssetForm> {
                 child: DropdownButtonFormField<RecordStatus>(
                   initialValue: status,
                   items: RecordStatus.values
-                      .map((x) =>
-                          DropdownMenuItem(value: x, child: Text(x.name)))
+                      .map((x) => DropdownMenuItem(
+                          value: x, child: Text(_recordStatusLabel(x))))
                       .toList(),
                   onChanged: (v) => setState(() => status = v ?? status),
+                ),
+              ),
+              const SectionTitle('Ownership, custody & insurance (optional)',
+                  hint:
+                      'Useful for joint ownership, liquidity planning, insurance tracking, and family continuity.'),
+              _optionalDatePickerBlock(
+                title: 'Acquisition / purchase date',
+                value: acquiredAt,
+                firstDate: DateTime(1950),
+                lastDate: DateTime.now(),
+                onChanged: (d) => setState(() => acquiredAt = d),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Liquidity',
+                      child: DropdownButtonFormField<String>(
+                        initialValue: liquidity,
+                        isExpanded: true,
+                        items: [
+                          const DropdownMenuItem(
+                              value: '', child: Text('Unspecified')),
+                          ..._kLiquidityOptions.map((l) =>
+                              DropdownMenuItem(value: l, child: Text(l))),
+                        ],
+                        onChanged: (v) => setState(() => liquidity = v ?? ''),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Insured value ($currency)',
+                      child: TextFormField(
+                        controller: insuredValue,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              FormFieldBlock(
+                title: 'Insurance policy ref',
+                child: TextFormField(
+                  controller: insurancePolicyRef,
+                  decoration: const InputDecoration(
+                      hintText: 'e.g. JUB-2027-88412'),
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Co-owners / joint holders',
+                child: TextFormField(
+                  controller: coOwners,
+                  decoration: const InputDecoration(
+                      hintText: 'Names & shares if jointly held'),
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Custodian / advisor contact',
+                child: TextFormField(
+                  controller: custodianContact,
+                  decoration: const InputDecoration(
+                      hintText: 'Relationship manager, broker, or advocate'),
                 ),
               ),
               FormFieldBlock(
@@ -507,6 +1075,49 @@ class _AssetFormState extends State<AssetForm> {
       ),
     );
   }
+
+  Widget _optionalDatePickerBlock({
+    required String title,
+    required DateTime? value,
+    required DateTime firstDate,
+    required DateTime lastDate,
+    required ValueChanged<DateTime?> onChanged,
+  }) =>
+      FormFieldBlock(
+        title: title,
+        child: SoftCard(
+          onTap: () async {
+            final now = DateTime.now();
+            final initial = value ??
+                (now.isAfter(lastDate)
+                    ? lastDate
+                    : (now.isBefore(firstDate) ? firstDate : now));
+            final picked = await showDatePicker(
+              context: context,
+              firstDate: firstDate,
+              lastDate: lastDate,
+              initialDate: initial,
+            );
+            if (picked != null && mounted) onChanged(picked);
+          },
+          child: Row(children: [
+            const Icon(Icons.calendar_today_outlined,
+                color: LG.sage, size: 18),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(value == null ? 'Not set' : LG.date(value)),
+            ),
+            if (value != null)
+              IconButton(
+                tooltip: 'Clear date',
+                onPressed: () => onChanged(null),
+                icon: const Icon(Icons.close, size: 18, color: LG.muted),
+              )
+            else
+              const Icon(Icons.chevron_right, color: LG.muted),
+          ]),
+        ),
+      );
 
   /// Accepts "1,500.50" / "1500.5" / "1500" etc. Rounds to the nearest
   /// whole UGX shilling because the backend model stores integers.
@@ -537,6 +1148,22 @@ class _AssetFormState extends State<AssetForm> {
           ? 0
           : ((double.tryParse(rawRate.replaceAll(',', '')) ?? 0) * 100)
               .round();
+      final parsedUnits =
+          double.tryParse(unitsCtrl.text.replaceAll(',', '').trim());
+      final parsedDivYieldBps = dividendYieldCtrl.text.trim().isEmpty
+          ? 0
+          : ((double.tryParse(dividendYieldCtrl.text.replaceAll(',', '')) ??
+                      0) *
+                  100)
+              .round()
+              .clamp(0, 100000);
+      final parsedDepBps = depreciationRateCtrl.text.trim().isEmpty
+          ? 0
+          : ((double.tryParse(depreciationRateCtrl.text.replaceAll(',', '')) ??
+                      0) *
+                  100)
+              .round()
+              .clamp(0, 10000);
       final a = WealthAsset(
           id: widget.existing?.id ?? makeId(),
           name: name.text.trim(),
@@ -557,7 +1184,34 @@ class _AssetFormState extends State<AssetForm> {
           archived: widget.existing?.archived ?? false,
           interestFrequency: interestFrequency,
           interestRateBps: rateBps,
-          attachments: widget.existing?.attachments ?? const []);
+          attachments: widget.existing?.attachments ?? const [],
+          acquiredAt: acquiredAt,
+          coOwners: coOwners.text.trim(),
+          liquidity: liquidity,
+          custodianContact: custodianContact.text.trim(),
+          insuredValueUgx: parseDecimalAmount(insuredValue.text),
+          insurancePolicyRef: insurancePolicyRef.text.trim(),
+          ticker: ticker.text.trim().toUpperCase(),
+          units: parsedUnits != null && parsedUnits > 0 ? parsedUnits : null,
+          unitPriceUgx: parseDecimalAmount(unitPriceCtrl.text),
+          maturityDate: maturityDate,
+          dividendYieldBps: parsedDivYieldBps,
+          riskProfile: riskProfile,
+          tenureType: tenureType,
+          titleNumber: titleNumber.text.trim(),
+          landSize: landSize.text.trim(),
+          occupancyStatus: occupancyStatus,
+          monthlyRentUgx: parseDecimalAmount(monthlyRentCtrl.text),
+          tenantName: tenantName.text.trim(),
+          leaseExpiryDate: leaseExpiryDate,
+          annualPropertyTaxUgx: parseDecimalAmount(annualPropertyTaxCtrl.text),
+          branchOrChannel: branchOrChannel.text.trim(),
+          minimumBalanceUgx: parseDecimalAmount(minimumBalanceCtrl.text),
+          isEmergencyFund: isEmergencyFund,
+          serialOrRegNumber: serialOrRegNumber.text.trim().toUpperCase(),
+          makeModelYear: makeModelYear.text.trim(),
+          condition: condition,
+          depreciationRateBps: parsedDepBps);
       await widget.store.upsertAsset(a);
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -603,6 +1257,23 @@ class _LiabilityFormState extends State<LiabilityForm> {
       text: widget.existing?.accountNumber ?? '');
   late final note =
       TextEditingController(text: widget.existing?.notes ?? '');
+  late final aprCtrl = TextEditingController(
+      text: (widget.existing?.interestRateBps ?? 0) > 0
+          ? (widget.existing!.interestRateBps / 100).toStringAsFixed(2)
+          : '');
+  late final monthlyPaymentCtrl = TextEditingController(
+      text: (widget.existing?.monthlyPaymentUgx ?? 0) > 0
+          ? widget.existing!.monthlyPaymentUgx.toString()
+          : '');
+  late final paymentDayCtrl = TextEditingController(
+      text: widget.existing?.paymentDayOfMonth == null
+          ? ''
+          : widget.existing!.paymentDayOfMonth.toString());
+  late final collateralCtrl =
+      TextEditingController(text: widget.existing?.collateral ?? '');
+  late final coBorrowersCtrl =
+      TextEditingController(text: widget.existing?.coBorrowers ?? '');
+  late DateTime? startDate = widget.existing?.startDate;
   late String category = _initialCategoryChoice();
   late String lender = _initialLenderChoice();
   late String _liabilityCurrency = widget.existing?.currency ?? 'UGX';
@@ -645,6 +1316,11 @@ class _LiabilityFormState extends State<LiabilityForm> {
     owned.dispose();
     accountNumber.dispose();
     note.dispose();
+    aprCtrl.dispose();
+    monthlyPaymentCtrl.dispose();
+    paymentDayCtrl.dispose();
+    collateralCtrl.dispose();
+    coBorrowersCtrl.dispose();
     super.dispose();
   }
 
@@ -761,10 +1437,10 @@ class _LiabilityFormState extends State<LiabilityForm> {
                 ),
               ),
               FormFieldBlock(
-                title: 'Outstanding balance (UGX)',
+                title: 'Outstanding balance ($_liabilityCurrency)',
                 required: true,
                 help:
-                    'Current amount owed. Decimals are rounded to the nearest shilling.',
+                    'Current amount owed. Decimals are rounded to the nearest unit.',
                 child: TextFormField(
                   controller: amount,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -793,7 +1469,7 @@ class _LiabilityFormState extends State<LiabilityForm> {
                 ),
               ),
               FormFieldBlock(
-                title: 'Original principal (UGX, optional)',
+                title: 'Original principal ($_liabilityCurrency, optional)',
                 help: 'Initial borrowed amount, if tracked separately from current balance.',
                 child: TextFormField(
                   controller: principal,
@@ -806,9 +1482,125 @@ class _LiabilityFormState extends State<LiabilityForm> {
                   validator: (v) {
                     if (v == null || v.trim().isEmpty) return null;
                     return parseDecimalAmount(v) == null
-                        ? 'Enter a valid UGX amount'
+                        ? 'Enter a valid amount'
                         : null;
                   },
+                ),
+              ),
+              const SectionTitle('Loan terms & security (optional)'),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Annual APR (%)',
+                      child: TextFormField(
+                        controller: aprCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration:
+                            const InputDecoration(hintText: 'e.g. 18.5'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Monthly payment',
+                      child: TextFormField(
+                        controller: monthlyPaymentCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                        ],
+                        decoration: const InputDecoration(hintText: '0'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FormFieldBlock(
+                      title: 'Due day (1–31)',
+                      child: TextFormField(
+                        controller: paymentDayCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: const InputDecoration(hintText: 'e.g. 25'),
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return null;
+                          final d = int.tryParse(v.trim());
+                          return (d == null || d < 1 || d > 31)
+                              ? '1–31'
+                              : null;
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FormFieldBlock(
+                      title: 'Origination date',
+                      child: SoftCard(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: startDate ?? DateTime.now(),
+                            firstDate: DateTime(1980),
+                            lastDate: DateTime.now(),
+                          );
+                          if (picked != null && mounted) {
+                            setState(() => startDate = picked);
+                          }
+                        },
+                        child: Row(children: [
+                          const Icon(Icons.calendar_today_outlined,
+                              color: LG.sage, size: 17),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              startDate == null
+                                  ? 'Not set'
+                                  : LG.date(startDate!),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (startDate != null)
+                            InkWell(
+                              onTap: () => setState(() => startDate = null),
+                              child: const Icon(Icons.close,
+                                  size: 16, color: LG.muted),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              FormFieldBlock(
+                title: 'Collateral / pledged security',
+                child: TextFormField(
+                  controller: collateralCtrl,
+                  decoration: const InputDecoration(
+                      hintText: 'e.g. Land title Block 244, Logbook, Unsecured'),
+                ),
+              ),
+              FormFieldBlock(
+                title: 'Co-borrowers / guarantors',
+                child: TextFormField(
+                  controller: coBorrowersCtrl,
+                  decoration: const InputDecoration(
+                      hintText: 'Joint borrowers or guarantors'),
                 ),
               ),
               FormFieldBlock(
@@ -895,6 +1687,16 @@ class _LiabilityFormState extends State<LiabilityForm> {
                                       100)
                                   .round()
                                   .clamp(0, 10000);
+                          final parsedAprBps = aprCtrl.text.trim().isEmpty
+                              ? 0
+                              : ((double.tryParse(
+                                              aprCtrl.text.replaceAll(',', '')) ??
+                                          0) *
+                                      100)
+                                  .round()
+                                  .clamp(0, 100000);
+                          final parsedPayDay =
+                              int.tryParse(paymentDayCtrl.text.trim());
                           await widget.store.upsertLiability(Liability(
                               id: widget.existing?.id ?? makeId(),
                               name: name.text.trim(),
@@ -912,7 +1714,18 @@ class _LiabilityFormState extends State<LiabilityForm> {
                               asOf: DateTime.now(),
                               dueAt: dueAt,
                               notes: note.text.trim(),
-                              archived: widget.existing?.archived ?? false));
+                              archived: widget.existing?.archived ?? false,
+                              interestRateBps: parsedAprBps,
+                              monthlyPaymentUgx:
+                                  parseDecimalAmount(monthlyPaymentCtrl.text),
+                              paymentDayOfMonth: parsedPayDay != null &&
+                                      parsedPayDay >= 1 &&
+                                      parsedPayDay <= 31
+                                  ? parsedPayDay
+                                  : null,
+                              startDate: startDate,
+                              collateral: collateralCtrl.text.trim(),
+                              coBorrowers: coBorrowersCtrl.text.trim()));
                           if (context.mounted) Navigator.pop(context);
                         } finally {
                           if (mounted) {
@@ -984,6 +1797,26 @@ class _EventFormState extends State<EventForm>{
         }
         if (ocr.date != null && !ocr.date!.isAfter(DateTime.now())) {
           day = ocr.date!;
+        }
+        if (ocr.suggestedEventKind != null && widget.initialKind == null) {
+          kind = ocr.suggestedEventKind!;
+        }
+        if (notes.text.trim().isEmpty) {
+          final noteLines = <String>[];
+          if (ocr.referenceNumber != null && ocr.referenceNumber!.isNotEmpty) {
+            noteLines.add('Receipt / Ref: ${ocr.referenceNumber}');
+          }
+          if (ocr.merchant != null && ocr.merchant!.isNotEmpty) {
+            noteLines.add('Payee: ${ocr.merchant}');
+          }
+          if (ocr.items.isNotEmpty) {
+            noteLines.add(
+              'Items: ${ocr.items.map((i) => '${i.name} (${ExpenseRecord.formatQty(i.quantity)} ${i.unit})').join(', ')}',
+            );
+          }
+          if (noteLines.isNotEmpty) {
+            notes.text = noteLines.join('\n');
+          }
         }
       });
       if (ocr.hasExtractedFields) {
@@ -1848,6 +2681,13 @@ class SettingsScreen extends StatelessWidget {
       }),
     ])),const SizedBox(height:22),const SectionTitle('Device state'),
     SoftCard(child:Column(children:[
+      ListTile(contentPadding:EdgeInsets.zero,
+        leading:const Icon(Icons.archive_outlined,color:LG.sage),
+        title:const Text('Archived records'),
+        subtitle:const Text('Restore archived assets, liabilities, documents and expenses'),
+        trailing:const Icon(Icons.chevron_right,color:LG.muted),
+        onTap:()=>push(context,ArchivedRecordsScreen(store:store))),
+      const Divider(),
       ListTile(contentPadding:EdgeInsets.zero,
         leading:const Icon(Icons.storage_outlined,color:LG.sage),
         title:const Text('Data & sync status'),

@@ -25,7 +25,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('Your portfolio'),findsOneWidget);
     expect(find.text('Rental Property'),findsOneWidget);
-    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.tap(find.byIcon(Icons.add_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Add to your wealth'),findsOneWidget);
     expect(find.text('Investment'),findsOneWidget);

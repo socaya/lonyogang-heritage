@@ -135,14 +135,15 @@ void main() {
       valueUgx: 10000000,
       valuedAt: DateTime(2026, 11, 1),
     ));
-    // Publisher is fire-and-forget; give it a moment.
-    for (var i = 0; i < 20 && backend.puts.isEmpty; i += 1) {
+    // Publisher is fire-and-forget; upsertAsset fans out both asset and initial valuation.
+    for (var i = 0; i < 20 && backend.puts.length < 2; i += 1) {
       await Future<void>.delayed(const Duration(milliseconds: 25));
     }
-    expect(backend.puts, hasLength(1));
-    expect(backend.puts.first.kind, 'asset');
-    expect(backend.puts.first.id, 'asset-1');
-    expect(backend.puts.first.body['integrity']?['ownership_bps'], 10000);
+    expect(backend.puts, hasLength(2));
+    final assetPut = backend.puts.firstWhere((p) => p.kind == 'asset');
+    expect(assetPut.id, 'asset-1');
+    expect(assetPut.body['integrity']?['ownership_bps'], 10000);
+    expect(backend.puts.any((p) => p.kind == 'valuation'), isTrue);
   });
 
   test('clearDismissedAlerts fans out to DELETE /resources/alert_dismissal (kind-wide)',

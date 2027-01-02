@@ -216,7 +216,7 @@ export class AggregationService {
               bt.occurred_at as "occurredAt", bc.provider
          from bank_transactions bt
          join bank_connections bc on bc.id = bt.connection_id
-        where bc.account_id = $1 and bt.imported_event is null
+        where bc.account_id = $1 and bt.imported_event is null and bt.dismissed_at is null
         order by bt.occurred_at desc`,
       [accountId],
     );
@@ -238,6 +238,19 @@ export class AggregationService {
           and bt.id = $2
           and bc.account_id = $3`,
       [eventId, bankTransactionId, accountId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async dismissPendingImport(accountId: string, bankTransactionId: string): Promise<boolean> {
+    const res = await this.db.query(
+      `update bank_transactions bt
+          set dismissed_at = now()
+         from bank_connections bc
+        where bt.connection_id = bc.id
+          and bt.id = $1
+          and bc.account_id = $2`,
+      [bankTransactionId, accountId],
     );
     return (res.rowCount ?? 0) > 0;
   }

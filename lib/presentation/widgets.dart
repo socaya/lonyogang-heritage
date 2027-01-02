@@ -520,6 +520,12 @@ IconData assetIcon(AssetKind kind) => switch (kind) {
       AssetKind.savings => Icons.savings_outlined,
       AssetKind.other => Icons.inventory_2_outlined,
     };
+Color assetIconColor(AssetKind kind) => switch (kind) {
+      AssetKind.investment => LG.navy,
+      AssetKind.property => LG.goldDeep,
+      AssetKind.savings => LG.sage,
+      AssetKind.other => LG.muted,
+    };
 String assetTitle(AssetKind kind) => switch (kind) {
       AssetKind.investment => 'Investments',
       AssetKind.property => 'Properties',
@@ -578,7 +584,7 @@ class AssetTile extends StatelessWidget {
         onTap: onTap,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         child: Row(children: [
-          Icon(assetIcon(asset.kind), color: LG.navy, size: 20),
+          Icon(assetIcon(asset.kind), color: assetIconColor(asset.kind), size: 20),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -622,7 +628,7 @@ class AssetTile extends StatelessWidget {
           const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(
-              LG.money(asset.attributableUgx, compact: true),
+              LG.moneyIn(asset.attributableUgx, asset.currency, true),
               style: const TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 14,
@@ -797,17 +803,23 @@ class FormFieldBlock extends StatelessWidget {
 class PrivacyBanner extends StatelessWidget {
   const PrivacyBanner({super.key});
   @override
-  Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 4),
-        child: Row(
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: LG.sageSoft,
+          border: Border.all(color: LG.sageLine, width: 1),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.shield_outlined, color: LG.muted, size: 15),
+            Icon(Icons.shield_outlined, color: LG.sage, size: 15),
             SizedBox(width: 6),
             Text(
               'AES-GCM local encryption',
               style: TextStyle(
-                  fontSize: 12, color: LG.muted, fontWeight: FontWeight.w500),
+                  fontSize: 12, color: LG.navy, fontWeight: FontWeight.w600),
             ),
             SizedBox(width: 4),
             InfoHint(

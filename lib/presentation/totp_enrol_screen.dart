@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr/qr.dart';
 
 import '../core/design.dart';
 import '../data/credentials_store.dart';
@@ -122,6 +123,26 @@ class _TotpEnrolScreenState extends State<TotpEnrolScreen> {
               onPressed: _enrol,
             )
           else ...[
+            SoftCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text('SCAN WITH AUTHENTICATOR APP',
+                      style: LG.eyebrow(color: LG.sage)),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: LG.white,
+                      border: Border.all(color: LG.line, width: 1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: _QrCodeBox(data: _otpauthUrl!, size: 176),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
             SoftCard(
               child:
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -273,4 +294,50 @@ class _TotpEnrolScreenState extends State<TotpEnrolScreen> {
       controller.dispose();
     }
   }
+}
+
+class _QrCodeBox extends StatelessWidget {
+  final String data;
+  final double size;
+  const _QrCodeBox({required this.data, this.size = 176});
+
+  @override
+  Widget build(BuildContext context) {
+    final code = QrCode.fromData(
+      data: data,
+      errorCorrectLevel: QrErrorCorrectLevel.M,
+    );
+    final qrImage = QrImage(code);
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _QrPainter(qrImage),
+    );
+  }
+}
+
+class _QrPainter extends CustomPainter {
+  final QrImage qrImage;
+  const _QrPainter(this.qrImage);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final count = qrImage.moduleCount;
+    if (count <= 0) return;
+    final cell = size.width / count;
+    final paint = Paint()..color = LG.navy;
+    for (var y = 0; y < count; y++) {
+      for (var x = 0; x < count; x++) {
+        if (qrImage.isDark(y, x)) {
+          canvas.drawRect(
+            Rect.fromLTWH(x * cell, y * cell, cell + 0.25, cell + 0.25),
+            paint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QrPainter oldDelegate) =>
+      oldDelegate.qrImage != qrImage;
 }

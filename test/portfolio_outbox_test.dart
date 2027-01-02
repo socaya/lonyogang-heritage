@@ -28,10 +28,12 @@ void main() {
       valuedAt: DateTime(2026, 11, 1),
     ));
     final after = await outbox.snapshot();
-    expect(after.length, before + 1);
-    final entry = after.last;
+    // upsertAsset emits both the asset mutation and its initial valuation snapshot.
+    expect(after.length, before + 2);
+    final entry = after[before];
     expect(entry.payloadType, 'asset');
     expect(entry.integrity?['ownership_bps'], 10000);
+    expect(after[before + 1].payloadType, 'valuation');
 
     // The ciphertext decrypts to the same asset JSON we handed in.
     final contentKey = await SyncOutbox.deriveContentKey(store.vault.activeKey!);

@@ -744,12 +744,34 @@ export function buildOpenApi(config: AppConfig): Record<string, unknown> {
           responses: { '200': { description: 'Provider list.' } },
         },
       },
+      '/recovery/envelope': {
+        put: {
+          tags: ['recovery'],
+          security: [{ bearer: [] }],
+          summary: 'Store client AES-GCM vault content key wrapped under Shamir wrapKey',
+          responses: { '204': { description: 'Recovery envelope stored.' } },
+        },
+      },
       '/bank/connections': {
+        get: {
+          tags: ['bank'],
+          security: [{ bearer: [] }],
+          summary: 'List linked bank connections',
+          responses: { '200': { description: 'Connection list.' } },
+        },
         post: {
           tags: ['bank'],
           security: [{ bearer: [] }],
           summary: 'Link a bank connection using an OAuth-issued token',
           responses: { '200': { description: 'Connection record.' } },
+        },
+      },
+      '/bank/pending-imports/{id}/dismiss': {
+        post: {
+          tags: ['bank'],
+          security: [{ bearer: [] }],
+          summary: 'Persistently dismiss a pending bank transaction import',
+          responses: { '204': { description: 'Import dismissed.' } },
         },
       },
       '/bank/connections/{id}/sync': {

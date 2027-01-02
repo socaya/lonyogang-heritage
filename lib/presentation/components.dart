@@ -213,7 +213,7 @@ class PrimaryCTA extends StatelessWidget {
                       if (showArrow) ...[
                         const SizedBox(width: 8),
                         const Icon(Icons.arrow_forward_rounded,
-                            size: 17, color: LG.onDarkMuted),
+                            size: 17, color: LG.gold),
                       ],
                     ],
                   ),
@@ -239,13 +239,13 @@ class SecurityNotice extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: LG.white,
-          border: Border.all(color: LG.line, width: 1),
+          color: LG.sageSoft,
+          border: Border.all(color: LG.sageLine, width: 1),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
           children: [
-            Icon(icon, color: LG.muted, size: 17),
+            Icon(icon, color: LG.sage, size: 17),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -271,23 +271,22 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = switch (tone) {
-      StatusTone.danger => LG.negative,
-      StatusTone.positive => LG.positive,
-      StatusTone.info => LG.navy,
-      StatusTone.warn => LG.warning,
-      StatusTone.neutral => LG.muted,
+    final (fg, bg, border) = switch (tone) {
+      StatusTone.danger => (
+          LG.negative,
+          LG.negativeSoft,
+          LG.negative.withValues(alpha: 0.3),
+        ),
+      StatusTone.positive => (LG.positive, LG.sageSoft, LG.sageLine),
+      StatusTone.info => (LG.navy, LG.surfaceSubtle, LG.line),
+      StatusTone.warn => (LG.goldDeep, LG.goldSoft, LG.goldLine),
+      StatusTone.neutral => (LG.muted, LG.white, LG.line),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: LG.white,
-        border: Border.all(
-          color: tone == StatusTone.danger
-              ? LG.negative.withValues(alpha: 0.35)
-              : LG.line,
-          width: 1,
-        ),
+        color: bg,
+        border: Border.all(color: border, width: 1),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(

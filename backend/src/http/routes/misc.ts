@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../../db.js';
+import type { AppConfig } from '../../config.js';
 import type { AuditService } from '../../services/audit.js';
 import type { FxService } from '../../services/fx.js';
 import type { RecoveryService } from '../../services/recovery.js';
@@ -17,6 +18,7 @@ export async function registerMiscRoutes(
   app: FastifyInstance,
   deps: {
     db?: Db;
+    config?: AppConfig;
     identity: IdentityService;
     audit: AuditService;
     fx: FxService;
@@ -153,11 +155,29 @@ export async function registerMiscRoutes(
         .object({ password: z.string().min(1).max(1024).optional() })
         .optional()
         .parse(req.body);
+      if (deps.config?.NODE_ENV === 'production' && !body?.password) {
+        return reply.code(401).send({ error: 'password_required' });
+      }
       if (body?.password) {
         const ok = await deps.identity.verifyAccountPassword(req.auth!.accountId, body.password);
         if (!ok) return reply.code(401).send({ error: 'reauth_failed' });
       }
       return deps.recovery.enroll(req.auth!.accountId);
+    },
+  );
+
+  app.put(
+    '/recovery/envelope',
+    { preHandler: auth, config: enrollRecoveryLimit },
+    async (req, reply) => {
+      const body = z
+        .object({ recoveryWrappedKey: z.string().min(16).max(4096) })
+        .parse(req.body);
+      await deps.recovery.storeRecoveryEnvelope(
+        req.auth!.accountId,
+        Buffer.from(body.recoveryWrappedKey, 'base64'),
+      );
+      return reply.code(204).send();
     },
   );
 
@@ -252,6 +272,16 @@ export async function registerMiscRoutes(
       req.auth!.accountId,
       params.id,
       body.eventId,
+    );
+    if (!updated) return reply.code(404).send({ error: 'not_found' });
+    return reply.code(204).send();
+  });
+
+  app.post('/bank/pending-imports/:id/dismiss', { preHandler: auth }, async (req, reply) => {
+    const params = z.object({ id: z.string().uuid() }).parse(req.params);
+    const updated = await deps.aggregation.dismissPendingImport(
+      req.auth!.accountId,
+      params.id,
     );
     if (!updated) return reply.code(404).send({ error: 'not_found' });
     return reply.code(204).send();

@@ -320,7 +320,25 @@ class _BankProvidersScreenState extends State<BankProvidersScreen> {
                         TextButton(
                           onPressed: _busy
                               ? null
-                              : () => setState(() => _pendingImports.remove(item)),
+                              : () async {
+                                  final id = item['id']?.toString();
+                                  setState(() => _busy = true);
+                                  try {
+                                    if (id != null && id.isNotEmpty) {
+                                      await widget.sync.dismissBankImport(id);
+                                    }
+                                    if (mounted) {
+                                      setState(
+                                          () => _pendingImports.remove(item));
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      setState(() => _error = '$e');
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busy = false);
+                                  }
+                                },
                           child: const Text('Dismiss',
                               style: TextStyle(color: LG.muted)),
                         ),

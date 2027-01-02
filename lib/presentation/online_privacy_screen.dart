@@ -1,8 +1,14 @@
 import 'dart:async';
 
+import 'dart:io';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../core/crypto.dart';
 import '../core/design.dart';
 import '../data/credentials_store.dart';
 import '../data/portfolio_store.dart';
@@ -88,11 +94,26 @@ class _OnlinePrivacyScreenState extends State<OnlinePrivacyScreen> {
     });
     try {
       final body = await _remote(context).exportMe();
-      await Clipboard.setData(ClipboardData(text: body));
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'DSAR export copied to clipboard. Save it somewhere safe before wiping the device.')));
+      try {
+        final dir = await getTemporaryDirectory();
+        final file = File(
+            '${dir.path}/lonyogang-dsar-export-${DateTime.now().millisecondsSinceEpoch}.json');
+        await file.writeAsString(body, flush: true);
+        await Share.shareXFiles(
+          [
+            XFile(file.path,
+                mimeType: 'application/json',
+                name: 'lonyogang-account-export.json')
+          ],
+          subject: 'LonyoGang Heritage — Account Data Export (DPPA 2019)',
+        );
+      } catch (_) {
+        await Clipboard.setData(ClipboardData(text: body));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'DSAR export copied to clipboard. Save it somewhere safe before wiping the device.')));
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -105,7 +126,7 @@ class _OnlinePrivacyScreenState extends State<OnlinePrivacyScreen> {
       context,
       title: 'Sign out of online account?',
       consequence:
-          'Clears online session tokens from this device and pauses cloud sync. Your local portfolio stays intact on this device.',
+          'Clears online session tokens and pending sync queue from this device and pauses cloud sync. Your local portfolio stays intact on this device.',
       confirmLabel: 'Sign out',
     );
     if (!confirmed || !mounted) return;
@@ -115,6 +136,7 @@ class _OnlinePrivacyScreenState extends State<OnlinePrivacyScreen> {
     });
     try {
       final remote = _remote(context);
+      await widget.store?.outbox?.clear();
       await widget.credentials.clear();
       await remote.wipeLocalCredentials();
       if (!mounted) return;
@@ -136,8 +158,19 @@ class _OnlinePrivacyScreenState extends State<OnlinePrivacyScreen> {
       _error = null;
     });
     try {
-      final shares =
-          await _remote(context).enrollRecovery(password: password);
+      final remote = _remote(context);
+      final shares = await remote.enrollRecovery(password: password);
+      // If a vault content key is active, wrap it under the Shamir wrapKey
+      // and store the recovery envelope so redemption restores vault access.
+      final contentKey = widget.store?.vault.contentKey;
+      if (contentKey != null && shares.wrapKey.length == 32) {
+        final rawContent = await contentKey.extractBytes();
+        final recoveryWrapped = await VaultCrypto.encryptBytes(
+          rawContent,
+          SecretKey(shares.wrapKey),
+        );
+        await remote.putRecoveryEnvelope(recoveryWrapped);
+      }
       if (!mounted) return;
       await showDialog<void>(
         context: context,
